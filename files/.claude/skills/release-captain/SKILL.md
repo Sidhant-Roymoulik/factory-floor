@@ -5,9 +5,7 @@ description: 'Ship the release queue from the one persistent cloud session title
 
 # Release captain
 
-`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`: `defaultBranch`
-and `repo` in `.claude/factory.json`, and the named sections of
-`.claude/project/skills/release.local.md`; a section the project lacks is skipped.
+`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`.
 
 Every other session ends at `stage-release` step 8 with a pushed branch and a ready (not draft) PR
 labeled `ready-to-ship`. That is the only way a change reaches `main`. The captain is the one
