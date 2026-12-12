@@ -3,6 +3,7 @@ name: Test
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -20,3 +21,29 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p ../fixture && node sync.mjs --target ../fixture
+      - uses: ./
+        with:
+          target: ../fixture
+      - run: echo edited >> ../fixture/.claude/rules/factory.md
+      - id: drifted
+        uses: ./
+        continue-on-error: true
+        with:
+          target: ../fixture
+      - if: steps.drifted.outcome != 'failure'
+        run: echo "the check passed a drifted project" && exit 1
+
+  tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          version=$(node -p 'require("./package.json").version')
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
