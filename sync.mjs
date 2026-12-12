@@ -34,13 +34,29 @@ const sorted = (value) =>
 const hashJson = (value) => sha(JSON.stringify(sorted(value ?? null)));
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 
-function readJson(path, missing) {
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isHooks = (v) =>
+  v === undefined ||
+  (isObject(v) &&
+    Object.values(v).every(
+      (groups) =>
+        Array.isArray(groups) &&
+        groups.every((g) => Array.isArray(g?.hooks) && g.hooks.every(isObject)),
+    ));
+
+const withHooks = (v) => isObject(v) && isHooks(v.hooks);
+const isLock = (v) => isObject(v) && (v.files === undefined || isObject(v.files));
+
+function readJson(path, missing, valid = withHooks) {
   if (!existsSync(path)) return missing;
+  let value;
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    value = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
     throw new Error(`${path} is not valid JSON: ${e.message}`);
   }
+  if (!valid(value)) throw new Error(`${path} is not the shape sync expects`);
+  return value;
 }
 
 function walk(dir, root = dir) {
@@ -70,14 +86,18 @@ function throughLink(target, path) {
   let at = target;
   for (const part of path.split("/")) {
     at = join(at, part);
-    if (!existsSync(at)) return false;
-    if (lstatSync(at).isSymbolicLink()) return true;
+    const entry = lstatSync(at, { throwIfNoEntry: false });
+    if (!entry) return false;
+    if (entry.isSymbolicLink()) return true;
   }
   return false;
 }
 
+const PROJECT_OWNED = /^\.claude\/(factory\.json|settings\.json|factory\.lock|project\/.*)$/;
+
 function unsafe(target, path) {
   if (!SYNCED_PATH.test(path)) return `${path}: not a path under .claude/ that sync writes`;
+  if (PROJECT_OWNED.test(path)) return `${path}: the project's own, never a factory file`;
   if (throughLink(target, path)) return `${path}: reached through a symlink`;
   return null;
 }
@@ -133,11 +153,14 @@ function hookChanges(settings, hooks, lock) {
 
 export function plan({ from = FACTORY, target }) {
   const files = factoryFiles(from);
-  const lock = readJson(join(target, LOCK), { files: {} });
+  const lock = readJson(join(target, LOCK), { files: {} }, isLock);
   const settings = readJson(join(target, SETTINGS), {});
   const projectHooks = readJson(join(target, CONFIG), {}).hooks;
   const hooks = mergedHooks(readJson(join(from, "hooks.json")).hooks, projectHooks);
   const changes = fileChanges(files, target, lock.files ?? {});
+  const ownFiles = [SETTINGS, LOCK].map(
+    (path) => throughLink(target, path) && `${path}: reached through a symlink`,
+  );
   const {
     conflict,
     settings: nextSettings = null,
@@ -151,7 +174,7 @@ export function plan({ from = FACTORY, target }) {
     target,
     files,
     ...changes,
-    conflicts: [...changes.conflicts, ...(conflict ? [conflict] : [])],
+    conflicts: [...changes.conflicts, ...ownFiles.filter(Boolean), ...(conflict ? [conflict] : [])],
     settings: nextSettings,
     dropped,
     lock: isDeepStrictEqual(lock, nextLock) ? null : nextLock,

@@ -113,6 +113,22 @@ describe("sync", () => {
     assert.deepEqual(Object.keys(json(target, LOCK).files), [".claude/hooks/guard.mjs"]);
   });
 
+  it("rewrites settings.json hooks when the factory's or factory.json's change", () => {
+    const { from, target } = setup();
+    sync(from, target);
+    const before = json(target, LOCK).hooks;
+    const stop = { Stop: [{ hooks: [{ type: "command", command: "node stop.mjs" }] }] };
+    put(from, "hooks.json", JSON.stringify({ hooks: { ...FACTORY_HOOKS, ...stop } }));
+    sync(from, target);
+    assert.deepEqual(json(target, ".claude/settings.json").hooks, {
+      ...FACTORY_HOOKS,
+      ...stop,
+      ...PROJECT_HOOKS,
+    });
+    assert.notEqual(json(target, LOCK).hooks, before);
+    assert.deepEqual(drift(plan({ from, target })), []);
+  });
+
   it("restores a factory file the project deleted, and works without factory.json", () => {
     const { from, target } = setup();
     rmSync(join(target, ".claude/factory.json"));
@@ -170,15 +186,6 @@ describe("sync", () => {
     rmSync(join(from, "files/.claude/hooks/owed.mjs"));
     assert.match(plan({ from, target }).conflicts.join(), /owed\.mjs: gone from the factory/);
   });
-
-  it("sees hook drift in settings.json", () => {
-    const { from, target } = setup();
-    sync(from, target);
-    const settings = json(target, ".claude/settings.json");
-    settings.hooks.PreToolUse = [];
-    put(target, ".claude/settings.json", JSON.stringify(settings));
-    assert.match(drift(plan({ from, target })).join(), /settings\.json: hooks changed since/);
-  });
 });
 
 describe("sync, against a lock or settings it can't trust", () => {
@@ -199,6 +206,47 @@ describe("sync, against a lock or settings it can't trust", () => {
     mkdirSync(join(root, "elsewhere"));
     symlinkSync(join(root, "elsewhere"), join(target, ".claude/skills"));
     assert.match(plan({ from, target }).conflicts.join(), /reached through a symlink/);
+  });
+
+  it("refuses a dangling symlink where a factory file, settings.json or the lock goes", () => {
+    for (const path of [".claude/hooks/guard.mjs", ".claude/settings.json", LOCK]) {
+      const { from, target } = setup();
+      rmSync(join(target, path), { force: true });
+      symlinkSync(join(root, "outside"), join(target, path));
+      const p = plan({ from, target });
+      assert.match(p.conflicts.join(), /reached through a symlink/, path);
+      assert.throws(() => apply(p), /sync refused/);
+      assert.equal(existsSync(join(root, "outside")), false, path);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("never writes or removes the project's own files, whatever the lock or factory says", () => {
+    const { from, target } = setup();
+    put(from, "files/.claude/factory.json", "{}");
+    const hash = createHash("sha256").update(read(target, ".claude/settings.json")).digest("hex");
+    put(target, LOCK, JSON.stringify({ files: { ".claude/settings.json": hash } }));
+    const conflicts = plan({ from, target }).conflicts.join("\n");
+    assert.match(conflicts, /\.claude\/factory\.json: the project's own/);
+    assert.match(conflicts, /\.claude\/settings\.json: the project's own/);
+  });
+
+  it("names a file whose JSON isn't the shape it expects", () => {
+    const cases = [
+      [LOCK, "null"],
+      [LOCK, '{"files": []}'],
+      [".claude/factory.json", '{"hooks": {"Stop": {}}}'],
+      [".claude/settings.json", "[]"],
+    ];
+    for (const [path, text] of cases) {
+      const { from, target } = setup();
+      put(target, path, text);
+      assert.throws(
+        () => plan({ from, target }),
+        new RegExp(`${path.replace(".", "\\.")} is not the shape`),
+      );
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("refuses hooks edited in settings.json since the last sync", () => {
