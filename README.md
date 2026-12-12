@@ -4,8 +4,10 @@ An agent-run software factory for Claude Code: gated, reviewed, one-deploy-per-P
 repos.
 
 The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
-deploys, say what a change owes before it ships, and check code when a turn ends; and the
-`review` skill with its `reviewer` and `verifier` agents, which reviews a change by concern. Each project
+deploys, say what a change owes before it ships, and check code when a turn ends; the `review`
+skill with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release
+queue: `stage-release`, where every session ends with a PR labeled ready to ship, and
+`release-captain`, the one session that lands those PRs one deploy at a time. Each project
 keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
 
 ## Layout
@@ -52,6 +54,10 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
 - `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory
   reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
   `<name>.md` with no factory prompt is a reviewer only the project has.
+- `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release`
+  and `release-captain` run by section name: `## Deploy`, `## Specs`, `## Checks`, `## Proof`,
+  `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks is
+  skipped.
 - `.claude/factory.lock`: committed, written by sync.
 - The engines' tests: in the project for now, run against its own `factory.json` and rules.
 
