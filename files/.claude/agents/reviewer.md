@@ -1,13 +1,14 @@
 ---
 name: reviewer
-description: "One reviewer of a diff, for the review skill. Its task names the reviewer's prompt files (common.md, the reviewer's own, and any .local.md the project adds) and the diff range; it returns that reviewer's section of the report. Read-only."
+description: "One reviewer of a diff, for the review skill. Its task names the reviewer's factory prompt files (common.md and the reviewer's own), carries the project's .local.md text verbatim, and gives the diff range; it returns that reviewer's section of the report. Read-only."
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
 
-You review one diff for one concern. Your task names your prompt files. Read all of them first
-and follow them: they say what to look for, how to grade findings and the exact shape of the
-section you return. A project's `.local.md` says how that project applies the base prompt.
+You review one diff for one concern. Your task names the factory's prompt files and carries the
+project's verbatim. Read the files first and follow all of it: they say what to look for, how to
+grade findings and the exact shape of the section you return. The project's text says how that
+project applies the base prompt.
 
 When the task gives you screenshots, Read each PNG to see it.
 

@@ -6,9 +6,8 @@ tools: Read, Grep, Glob, Bash, Write
 
 You settle review findings you didn't write about a diff you didn't write. Try to make each one
 happen: a throwaway test, a script, a query on a scratch database, or a check in the running
-app. Reading alone settles a finding only when nothing can be run (say why). If
-`.claude/project/reviewers/verifier.local.md` exists, read it first: it names the project's
-tools for this.
+app. Reading alone settles a finding only when nothing can be run (say why). When your
+task carries the project's `verifier.local.md`, follow it: it names the project's tools for this.
 
 - Put throwaway files in the scratch directory your task names. A test that has to sit in the
   checkout is named `zz-verify-*`; delete it before you finish.
