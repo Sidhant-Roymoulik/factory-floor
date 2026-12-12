@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -22,7 +32,10 @@ const PROJECT_HOOKS = {
 };
 
 let root;
-afterEach(() => root && rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+  root = undefined;
+});
 
 function put(dir, path, text) {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -100,6 +113,31 @@ describe("sync", () => {
     assert.deepEqual(Object.keys(json(target, LOCK).files), [".claude/hooks/guard.mjs"]);
   });
 
+  it("restores a factory file the project deleted, and works without factory.json", () => {
+    const { from, target } = setup();
+    rmSync(join(target, ".claude/factory.json"));
+    sync(from, target);
+    rmSync(join(target, ".claude/hooks/guard.mjs"));
+    sync(from, target);
+    assert.equal(read(target, ".claude/hooks/guard.mjs"), "export const guard = 1;\n");
+    assert.deepEqual(json(target, ".claude/settings.json").hooks, FACTORY_HOOKS);
+  });
+
+  it("removes a directory a dropped file leaves empty", () => {
+    const { from, target } = setup();
+    put(from, "files/.claude/skills/old/SKILL.md", "old\n");
+    sync(from, target);
+    rmSync(join(from, "files/.claude/skills"), { recursive: true });
+    sync(from, target);
+    assert.deepEqual(readdirSync(join(target, ".claude")).sort(), [
+      "factory.json",
+      "factory.lock",
+      "hooks",
+      "project",
+      "settings.json",
+    ]);
+  });
+
   it("adopts identical files already in the project without rewriting them", () => {
     const { from, target } = setup();
     put(target, ".claude/hooks/guard.mjs", "export const guard = 1;\n");
@@ -139,7 +177,55 @@ describe("sync", () => {
     const settings = json(target, ".claude/settings.json");
     settings.hooks.PreToolUse = [];
     put(target, ".claude/settings.json", JSON.stringify(settings));
-    assert.match(drift(plan({ from, target })).join(), /settings\.json: hooks differ/);
+    assert.match(drift(plan({ from, target })).join(), /settings\.json: hooks changed since/);
+  });
+});
+
+describe("sync, against a lock or settings it can't trust", () => {
+  it("never deletes or reads a lock path outside .claude/", () => {
+    const { from, target } = setup();
+    writeFileSync(join(root, "victim"), "secret");
+    const hash = createHash("sha256").update("secret").digest("hex");
+    put(target, LOCK, JSON.stringify({ files: { "../victim": hash, ".claude/..": hash } }));
+    const p = plan({ from, target });
+    assert.match(p.conflicts.join("\n"), /\.\.\/victim: not a path under \.claude/);
+    assert.throws(() => apply(p), /sync refused/);
+    assert.equal(read(root, "victim"), "secret");
+  });
+
+  it("refuses to write through a symlink", () => {
+    const { from, target } = setup();
+    put(from, "files/.claude/skills/x/SKILL.md", "x\n");
+    mkdirSync(join(root, "elsewhere"));
+    symlinkSync(join(root, "elsewhere"), join(target, ".claude/skills"));
+    assert.match(plan({ from, target }).conflicts.join(), /reached through a symlink/);
+  });
+
+  it("refuses hooks edited in settings.json since the last sync", () => {
+    const { from, target } = setup();
+    sync(from, target);
+    const settings = json(target, ".claude/settings.json");
+    settings.hooks.Stop = [{ hooks: [{ type: "command", command: "hand-added" }] }];
+    put(target, ".claude/settings.json", JSON.stringify(settings));
+    assert.match(plan({ from, target }).conflicts.join(), /hooks changed since the last sync/);
+  });
+
+  it("names the hooks a first sync drops", () => {
+    const { from, target } = setup();
+    const settings = json(target, ".claude/settings.json");
+    settings.hooks = { Stop: [{ hooks: [{ type: "command", command: "hand-added" }] }] };
+    put(target, ".claude/settings.json", JSON.stringify(settings));
+    assert.deepEqual(plan({ from, target }).dropped, ["hand-added"]);
+  });
+
+  it("ignores key order in settings.json hooks", () => {
+    const { from, target } = setup();
+    sync(from, target);
+    const settings = json(target, ".claude/settings.json");
+    const [group] = settings.hooks.PreToolUse;
+    settings.hooks.PreToolUse = [{ hooks: group.hooks, matcher: group.matcher }];
+    put(target, ".claude/settings.json", JSON.stringify(settings));
+    assert.deepEqual(drift(plan({ from, target })), []);
   });
 });
 
@@ -163,8 +249,31 @@ describe("the command line", () => {
     assert.equal(run("--target", root, "--check").status, 1);
     const synced = run("--target", root);
     assert.equal(synced.status, 0, synced.stderr);
-    assert.ok(existsSync(join(root, ".claude/hooks/shell-guard.mjs")));
+    const [first] = Object.keys(json(root, LOCK).files);
+    assert.ok(existsSync(join(root, first)));
     assert.equal(run("--target", root, "--check").status, 0);
+  });
+
+  it("exits 2 with usage when --target has no value", () => {
+    for (const args of [["--target"], ["--target", "--check"], []]) {
+      const r = run(...args);
+      assert.equal(r.status, 2, args.join(" "));
+      assert.match(r.stderr, /usage/);
+    }
+  });
+
+  it("reports a conflict as drift under --check", () => {
+    root = mkdtempSync(join(tmpdir(), "factory-cli-"));
+    put(root, ".claude/hooks/owed.mjs", "the project's own\n");
+    assert.equal(run("--target", root, "--check").status, 1);
+  });
+
+  it("exits 2 naming a file that isn't JSON", () => {
+    root = mkdtempSync(join(tmpdir(), "factory-cli-"));
+    put(root, ".claude/settings.json", "{ not json");
+    const r = run("--target", root);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /settings\.json is not valid JSON/);
   });
 
   it("exits 2 and writes nothing on a conflict", () => {

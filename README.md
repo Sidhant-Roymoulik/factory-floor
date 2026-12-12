@@ -33,6 +33,10 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
 - **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's
   own `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
   belongs to the project.
+- **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
+  sync names any hook it drops.
+- **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry
+  outside it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
 
 ## A project's side
@@ -44,6 +48,7 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
   `guard.checks`.
 - `.claude/hooks/owed.json`: what a change owes before it ships.
 - `.claude/factory.lock`: committed, written by sync.
+- The engines' tests: in the project for now, run against its own `factory.json` and rules.
 
 ## License
 
