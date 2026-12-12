@@ -55,7 +55,7 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
   reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
   `<name>.md` with no factory prompt is a reviewer only the project has.
 - `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release`
-  and `release-captain` run by section name: `## Deploy`, `## Specs`, `## Checks`, `## Proof`,
+  and `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`, `## Proof`,
   `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks is
   skipped.
 - `.claude/factory.lock`: committed, written by sync.
