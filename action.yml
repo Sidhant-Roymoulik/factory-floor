@@ -1,0 +1,16 @@
+name: factory-floor check
+description: Fails when a project's factory files have drifted from this release of factory-floor.
+inputs:
+  target:
+    description: The project root, relative to the workspace.
+    default: .
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - run: node "$GITHUB_ACTION_PATH/sync.mjs" --target "$TARGET" --check
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}

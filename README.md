@@ -18,6 +18,7 @@ keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory 
 | `files/`        | The factory's files, at the paths they take in a project (`files/.claude/...`). |
 | `hooks.json`    | The factory's hook wiring for a project's `.claude/settings.json`.              |
 | `sync.mjs`      | Copies `files/` into a project and merges the hooks.                            |
+| `action.yml`    | The CI check a project pins: `sync.mjs --check` from that release.              |
 | `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
 
 ## Syncing a project
@@ -42,6 +43,31 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry
   outside it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
+
+## Checking a project in CI
+
+A project pins a release and runs the check on every pull request, `.md` changes included:
+
+```yaml
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  factory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Sidhant-Roymoulik/factory-floor@v0.1.0
+```
+
+The action runs `sync.mjs --check` from the pinned release. While this repo is private, its
+Settings → Actions → General → Access must allow the owner's repositories.
+
+## Releasing
+
+Versions follow semver and stay at `0.x.y`: a minor bump may break a project, a patch never does.
+A PR bumps `version` in `package.json`; once it merges, tag that commit `v<version>` (CI fails a
+tag that doesn't match). Tags never move. A project moves to a new tag when it syncs from it.
 
 ## A project's side
 
