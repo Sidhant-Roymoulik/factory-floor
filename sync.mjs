@@ -1,19 +1,47 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  rmdirSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 export const FACTORY = dirname(fileURLToPath(import.meta.url));
 export const LOCK = ".claude/factory.lock";
 const SETTINGS = ".claude/settings.json";
 const CONFIG = ".claude/factory.json";
+const SYNCED_PATH = /^\.claude(\/(?!\.\.?(?:\/|$))[\w.-]+)+$/;
 
 const sha = (content) => createHash("sha256").update(content).digest("hex");
-const readJson = (path, missing) =>
-  existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : missing;
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sorted = (value) =>
+  Array.isArray(value)
+    ? value.map(sorted)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((k) => [k, sorted(value[k])]),
+        )
+      : value;
+const hashJson = (value) => sha(JSON.stringify(sorted(value ?? null)));
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+
+function readJson(path, missing) {
+  if (!existsSync(path)) return missing;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new Error(`${path} is not valid JSON: ${e.message}`);
+  }
+}
 
 function walk(dir, root = dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -22,7 +50,7 @@ function walk(dir, root = dir) {
   });
 }
 
-export function factoryFiles(from = FACTORY) {
+function factoryFiles(from) {
   const root = join(from, "files");
   return new Map(
     walk(root)
@@ -38,6 +66,22 @@ export function mergedHooks(factory, project = {}) {
   return hooks;
 }
 
+function throughLink(target, path) {
+  let at = target;
+  for (const part of path.split("/")) {
+    at = join(at, part);
+    if (!existsSync(at)) return false;
+    if (lstatSync(at).isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+function unsafe(target, path) {
+  if (!SYNCED_PATH.test(path)) return `${path}: not a path under .claude/ that sync writes`;
+  if (throughLink(target, path)) return `${path}: reached through a symlink`;
+  return null;
+}
+
 function fileChanges(files, target, locked) {
   const hashAt = (path) => {
     const dest = join(target, path);
@@ -47,14 +91,21 @@ function fileChanges(files, target, locked) {
   const removes = [];
   const conflicts = [];
   for (const [path, content] of files) {
-    const current = hashAt(path);
-    if (current === sha(content)) continue;
+    const bad = unsafe(target, path);
+    if (bad) conflicts.push(bad);
+    const current = bad ? null : hashAt(path);
+    if (bad || current === sha(content)) continue;
     if (current && locked[path] !== current)
       conflicts.push(`${path}: differs from the factory and from what the last sync wrote`);
     else writes.push(path);
   }
   for (const path of Object.keys(locked)) {
     if (files.has(path)) continue;
+    const bad = unsafe(target, path);
+    if (bad) {
+      conflicts.push(bad);
+      continue;
+    }
     const current = hashAt(path);
     if (current === null) continue;
     if (current === locked[path]) removes.push(path);
@@ -63,22 +114,47 @@ function fileChanges(files, target, locked) {
   return { writes, removes, conflicts };
 }
 
+const commands = (hooks = {}) =>
+  Object.values(hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command)));
+
+function hookChanges(settings, hooks, lock) {
+  if (isDeepStrictEqual(sorted(settings.hooks), sorted(hooks))) return {};
+  const editedSinceSync = settings.hooks && lock.hooks && hashJson(settings.hooks) !== lock.hooks;
+  if (editedSinceSync)
+    return {
+      conflict: `${SETTINGS}: hooks changed since the last sync; move a project hook to factory.json hooks`,
+    };
+  const kept = new Set(commands(hooks));
+  return {
+    settings: { ...settings, hooks },
+    dropped: commands(settings.hooks).filter((c) => !kept.has(c)),
+  };
+}
+
 export function plan({ from = FACTORY, target }) {
   const files = factoryFiles(from);
   const lock = readJson(join(target, LOCK), { files: {} });
   const settings = readJson(join(target, SETTINGS), {});
   const projectHooks = readJson(join(target, CONFIG), {}).hooks;
   const hooks = mergedHooks(readJson(join(from, "hooks.json")).hooks, projectHooks);
+  const changes = fileChanges(files, target, lock.files ?? {});
+  const {
+    conflict,
+    settings: nextSettings = null,
+    dropped = [],
+  } = hookChanges(settings, hooks, lock);
   const nextLock = {
+    hooks: hashJson(hooks),
     files: Object.fromEntries([...files].map(([path, c]) => [path, sha(c)])),
   };
   return {
-    from,
     target,
     files,
-    ...fileChanges(files, target, lock.files),
-    settings: sameJson(settings.hooks, hooks) ? null : { ...settings, hooks },
-    lock: sameJson(lock, nextLock) ? null : nextLock,
+    ...changes,
+    conflicts: [...changes.conflicts, ...(conflict ? [conflict] : [])],
+    settings: nextSettings,
+    dropped,
+    lock: isDeepStrictEqual(lock, nextLock) ? null : nextLock,
   };
 }
 
@@ -92,43 +168,60 @@ export function drift(p) {
   ];
 }
 
+function removeEmptyDirs(target, path) {
+  const stop = join(target, ".claude");
+  for (let dir = dirname(join(target, path)); dir !== stop; dir = dirname(dir)) {
+    if (readdirSync(dir).length) return;
+    rmdirSync(dir);
+  }
+}
+
 export function apply(p) {
-  if (p.conflicts.length) throw new Error(`sync refused:\n${p.conflicts.join("\n")}`);
+  if (p.conflicts.length)
+    throw new Error(`sync refused, nothing written:\n${p.conflicts.join("\n")}`);
   for (const path of p.writes) {
     const dest = join(p.target, path);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, p.files.get(path));
   }
-  for (const path of p.removes) rmSync(join(p.target, path));
+  for (const path of p.removes) {
+    rmSync(join(p.target, path));
+    removeEmptyDirs(p.target, path);
+  }
   if (p.settings) writeJson(join(p.target, SETTINGS), p.settings);
   if (p.lock) writeJson(join(p.target, LOCK), p.lock);
 }
 
-function main(args) {
+const USAGE = "usage: node sync.mjs --target <project root> [--check]";
+
+function run(args) {
   const at = args.indexOf("--target");
-  const target = resolve(at === -1 ? "." : args[at + 1]);
+  const value = at === -1 ? undefined : args[at + 1];
+  if (!value || value.startsWith("--")) throw new Error(USAGE);
+  const target = resolve(value);
   const p = plan({ target });
   if (args.includes("--check")) {
     const lines = drift(p);
-    if (lines.length) {
-      console.error(`${target} has drifted from the factory:\n${lines.join("\n")}`);
-      process.exitCode = 1;
-    }
-    return;
-  }
-  if (p.conflicts.length) {
-    console.error(`sync refused, nothing written:\n${p.conflicts.join("\n")}`);
-    process.exitCode = 2;
-    return;
+    if (!lines.length) return 0;
+    console.error(`${target} has drifted from the factory:\n${lines.join("\n")}`);
+    return 1;
   }
   apply(p);
   const done = [
     ...p.writes.map((path) => `wrote ${path}`),
     ...p.removes.map((path) => `removed ${path}`),
     ...(p.settings ? ["updated the hooks in .claude/settings.json"] : []),
+    ...p.dropped.map((command) => `dropped a hook not in the factory or factory.json: ${command}`),
   ];
   console.log(done.length ? `synced ${target}:\n${done.join("\n")}` : `${target} is up to date`);
+  return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  main(process.argv.slice(2));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = run(process.argv.slice(2));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 2;
+  }
+}
