@@ -225,10 +225,15 @@ describe("sync, against a lock or settings it can't trust", () => {
     const { from, target } = setup();
     put(from, "files/.claude/factory.json", "{}");
     const hash = createHash("sha256").update(read(target, ".claude/settings.json")).digest("hex");
-    put(target, LOCK, JSON.stringify({ files: { ".claude/settings.json": hash } }));
+    put(
+      target,
+      LOCK,
+      JSON.stringify({ files: { ".claude/settings.json": hash, ".claude/Settings.JSON": hash } }),
+    );
     const conflicts = plan({ from, target }).conflicts.join("\n");
     assert.match(conflicts, /\.claude\/factory\.json: the project's own/);
     assert.match(conflicts, /\.claude\/settings\.json: the project's own/);
+    assert.match(conflicts, /\.claude\/Settings\.JSON: the project's own/);
   });
 
   it("names a file whose JSON isn't the shape it expects", () => {

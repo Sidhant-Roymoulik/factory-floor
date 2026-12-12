@@ -93,7 +93,7 @@ function throughLink(target, path) {
   return false;
 }
 
-const PROJECT_OWNED = /^\.claude\/(factory\.json|settings\.json|factory\.lock|project\/.*)$/;
+const PROJECT_OWNED = /^\.claude\/(factory\.json|settings\.json|factory\.lock|project\/.*)$/i;
 
 function unsafe(target, path) {
   if (!SYNCED_PATH.test(path)) return `${path}: not a path under .claude/ that sync writes`;
