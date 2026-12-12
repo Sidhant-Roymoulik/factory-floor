@@ -7,7 +7,8 @@ The factory is a set of files under a project's `.claude/`: hook engines that ga
 deploys, say what a change owes before it ships, and check code when a turn ends; the `review`
 skill with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release
 queue: `stage-release`, where every session ends with a PR labeled ready to ship, and
-`release-captain`, the one session that lands those PRs one deploy at a time. Each project
+`release-captain`, the one session that lands those PRs one deploy at a time; and the working
+rules every session follows, in `rules/factory.md`. Each project
 keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
 
 ## Layout
