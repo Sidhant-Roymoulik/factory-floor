@@ -49,19 +49,24 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
 A project pins a release and runs the check on every pull request, `.md` changes included:
 
 ```yaml
-on: [pull_request, push]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
   factory:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: Sidhant-Roymoulik/factory-floor@v0.1.0
 ```
 
-The action runs `sync.mjs --check` from the pinned release. While this repo is private, its
-Settings → Actions → General → Access must allow the owner's repositories.
+The action runs `sync.mjs --check` from the pinned release. A private factory-floor needs
+Settings → Actions → General → Access to allow the owner's repositories, and no wider.
 
 ## Releasing
 
