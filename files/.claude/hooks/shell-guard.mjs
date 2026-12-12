@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, parseConfig } from "./config.mjs";
-import { git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mjs";
+import { RULES, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mjs";
 
 const PIPE = /(^|[^|])\|(?!\|)/;
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
@@ -83,7 +83,7 @@ const writesMain = (command, apiMain) =>
 
 function tierAt(cwd, sha, config) {
   const main = git(cwd, "ls-remote", "origin", `refs/heads/${config.defaultBranch}`).split(/\s/)[0];
-  const rules = main && git(cwd, "show", `${main}:.claude/hooks/owed.json`);
+  const rules = main && git(cwd, "show", `${main}:${RULES}`);
   const mainConfig = main && git(cwd, "show", `${main}:.claude/factory.json`);
   const files = rules && mainConfig && mergedFiles(cwd, main, sha);
   if (!files) return "go-ahead";

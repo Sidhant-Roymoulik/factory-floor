@@ -4,7 +4,8 @@ An agent-run software factory for Claude Code: gated, reviewed, one-deploy-per-P
 repos.
 
 The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
-deploys, say what a change owes before it ships, and check code when a turn ends. Each project
+deploys, say what a change owes before it ships, and check code when a turn ends; and the
+`review` skill with its `reviewer` and `verifier` agents, which reviews a change by concern. Each project
 keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
 
 ## Layout
@@ -46,7 +47,11 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
   missing or invalid.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in
   `guard.checks`.
-- `.claude/hooks/owed.json`: what a change owes before it ships.
+- `.claude/project/owed.json`: what a change owes before it ships, by changed path: which
+  reviewers, and which changes need the user's go-ahead.
+- `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory
+  reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
+  `<name>.md` with no factory prompt is a reviewer only the project has.
 - `.claude/factory.lock`: committed, written by sync.
 - The engines' tests: in the project for now, run against its own `factory.json` and rules.
 
