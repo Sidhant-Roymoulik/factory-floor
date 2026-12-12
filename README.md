@@ -1,2 +1,50 @@
 # factory-floor
-An agent-run software factory for Claude Code: gated, reviewed, one-deploy-per-PR shipping across repos
+
+An agent-run software factory for Claude Code: gated, reviewed, one-deploy-per-PR shipping across
+repos.
+
+The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
+deploys, say what a change owes before it ships, and check code when a turn ends. Each project
+keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
+
+## Layout
+
+| Path            | What it is                                                                      |
+| --------------- | ------------------------------------------------------------------------------- |
+| `files/`        | The factory's files, at the paths they take in a project (`files/.claude/...`). |
+| `hooks.json`    | The factory's hook wiring for a project's `.claude/settings.json`.              |
+| `sync.mjs`      | Copies `files/` into a project and merges the hooks.                            |
+| `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
+
+## Syncing a project
+
+From the project's root, with this repo cloned beside it:
+
+```sh
+node ../factory-floor/sync.mjs --target .          # copy and merge; exits 2 and writes nothing on a conflict
+node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project has drifted
+```
+
+- **Factory files are copied verbatim and never edited in a project.** `.claude/factory.lock`
+  records the hash of each file the last sync wrote. Sync refuses a file the project changed
+  since, and a project file sitting where a factory file goes. Move the change into this repo,
+  or into a project file.
+- **A file dropped from the factory** is removed from the project, unless the project changed it.
+- **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's
+  own `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
+  belongs to the project.
+- **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
+
+## A project's side
+
+- `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mjs` lists the
+  required keys and validates them. The shell guard asks before every command while the file is
+  missing or invalid.
+- `.claude/project/`: the project's own hook code, such as the shell checks named in
+  `guard.checks`.
+- `.claude/hooks/owed.json`: what a change owes before it ships.
+- `.claude/factory.lock`: committed, written by sync.
+
+## License
+
+MIT, see `LICENSE`.
