@@ -32,7 +32,9 @@ const toRule =
     contains: r.contains && new RegExp(r.contains, "i"),
   });
 
-export function loadRules(file = join(dirname(fileURLToPath(import.meta.url)), "owed.json")) {
+export const RULES = ".claude/project/owed.json";
+
+export function loadRules(file = fileURLToPath(new URL(`../../${RULES}`, import.meta.url))) {
   return parseRules(readFileSync(file, "utf8"));
 }
 
@@ -71,9 +73,7 @@ export function describe(owed, config = loadConfig()) {
   if (!owed.length) return "nothing beyond the checks";
   const parts = [];
   if (review.length)
-    parts.push(
-      `a ${config.slug}-review by ${review.map((o) => `${o.name} (${o.path})`).join(", ")}`,
-    );
+    parts.push(`a review by ${review.map((o) => `${o.name} (${o.path})`).join(", ")}`);
   if (looks(review, config))
     parts.push(
       `a proof sheet with the affected screens at ${phone} and ${desktop} wide, or 'no screen changed', and the user's yes on it`,
