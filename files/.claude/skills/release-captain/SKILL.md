@@ -6,8 +6,7 @@ allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 
 # Release captain
 
-`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`. The project's steps
-are under "The project's steps" at the end of this skill.
+`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`.
 
 Every other session ends at `stage-release` step 8 with a pushed branch and a ready (not draft) PR
 labeled `ready-to-ship`. That is the only way a change reaches `main`. The captain is the one

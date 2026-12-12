@@ -8,12 +8,11 @@ allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 
 `main` here is the project's default branch (`defaultBranch` in `.claude/factory.json`), `<repo>`
 its `repo`, and "the project's steps" are the named sections under "The project's steps" at the end
-of this skill, which Claude Code fills from `.claude/project/skills/release.local.md` as the skill
-loads; a section the project lacks is skipped. A push to `main` is a production deploy (the
-project's `## Deploy`). Every session commits where it is (the
+of this skill, filled in as the skill loads; a section the project lacks is skipped. A push to
+`main` is a production deploy (the project's `## Deploy`). Every session commits where it is (the
 main checkout, its own worktree or a cloud container), opens a draft PR (step 6), pays what it owes
-on that PR (step 7) and queues it (step 8). **Only the release captain
-pushes to `main`** (`release-captain`).
+on that PR (step 7) and queues it (step 8). **Only the release captain pushes to `main`**
+(`release-captain`).
 
 ## 1. Check where you are
 
