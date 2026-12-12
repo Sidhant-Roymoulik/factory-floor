@@ -1,11 +1,13 @@
 ---
 name: release-captain
 description: 'Ship the release queue from the one persistent cloud session titled "Release captain": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as renumbering a colliding migration), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
+allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 ---
 
 # Release captain
 
-`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`.
+`main`, `<repo>` and "the project's steps" mean what they do in `stage-release`. The project's steps
+are under "The project's steps" at the end of this skill.
 
 Every other session ends at `stage-release` step 8 with a pushed branch and a ready (not draft) PR
 labeled `ready-to-ship`. That is the only way a change reaches `main`. The captain is the one
@@ -190,3 +192,7 @@ failed send: tell the user. The captain doesn't archive it and can't see whether
 
 Report each PR shipped (number, tier, landed hash, run result, prod status), each PR sent back and why,
 and any still labeled. Then end the turn and wait for the next message.
+
+# The project's steps
+
+!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" .claude/project/skills/release.local.md`

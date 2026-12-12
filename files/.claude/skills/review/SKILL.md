@@ -1,6 +1,7 @@
 ---
 name: review
 description: "Reviews a change's pushed draft PR before it is labeled ready-to-ship: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at both widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and the sections are shown in the chat with its marks. Use when the owed hook says a change owes a review (stage-release step 7)."
+allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 ---
 
 # Review
@@ -23,13 +24,17 @@ node .claude/hooks/owed.mjs --print
 Spawn one `reviewer` subagent per picked reviewer, all in one message so they run in parallel.
 A reviewer's prompt is, in order:
 
-1. `.claude/skills/review/reviewers/common.md` (the shared rules and output format), then
-   `.claude/project/reviewers/common.local.md` if the project has one;
-2. `.claude/skills/review/reviewers/<name>.md`, then `.claude/project/reviewers/<name>.local.md`
-   if the project has one. A reviewer with only `.claude/project/reviewers/<name>.md` is the
-   project's own.
+1. `.claude/skills/review/reviewers/common.md` (the shared rules and output format), then the
+   project's `common.local.md`;
+2. `.claude/skills/review/reviewers/<name>.md`, then the project's `<name>.local.md`. A reviewer
+   with only a project `<name>.md` is the project's own.
 
-Its section is `## <name>`. Give each one those paths, the checkout path, the range
+The project's files are under "The project's reviewer prompts" at the end of this skill, which
+Claude Code fills from `.claude/project/reviewers/` as the skill loads. Paste each one the
+reviewer gets into its task verbatim, under its file name; give the factory files as paths. A
+file the project lacks is left out.
+
+Its section is `## <name>`. Give each one those, the checkout path, the range
 `git diff $(git merge-base origin/<default branch> HEAD) HEAD`, and the path that picked it. Give
 the `visual` reviewer the PNG paths of the affected screens at the phone and desktop widths
 (`owed.proofWidths` in `.claude/factory.json`), from the project's proof, or say that no screen
@@ -41,10 +46,10 @@ the main conversation, which wrote the diff, doesn't review it itself.
 
 ## 2. Verify every finding
 
-You wrote the diff, so you don't judge the serious findings against it. Give every **blocking**
-and **should fix** finding of the pass to one `verifier` subagent: the findings unedited, the
-checkout, the range and a scratch directory. It settles each by a run and returns the evidence.
-Delete any `zz-verify-*` file it left.
+You wrote the diff, so you don't judge the serious findings against it. Give every **blocking** and
+**should fix** finding of the pass to one `verifier` subagent: the project's `verifier.local.md`
+verbatim, if it has one, the findings unedited, the checkout, the range and a scratch directory. It
+settles each by a run and returns the evidence. Delete any `zz-verify-*` file it left.
 
 You check the **minor** ones, and the visual reviewer's of any severity: open the cited line or
 screenshot. Either way, the mark is one of:
@@ -83,3 +88,7 @@ need nothing unless the user disagrees.
   findings are minor ends the review: fix them, run the quick check, commit, push, and go on to
   `stage-release` step 8 without another round.
 - **A rebase** that needed conflict fixes changes the diff, so it owes a review again.
+
+# The project's reviewer prompts
+
+!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" .claude/project/reviewers`

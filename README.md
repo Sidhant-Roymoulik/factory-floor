@@ -58,6 +58,10 @@ node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project ha
   and `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`, `## Proof`,
   `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks is
   skipped.
+- The skills don't ask the agent to open these files. `review`, `stage-release` and
+  `release-captain` end with a `!` command that runs `files/.claude/hooks/local.mjs` as the skill
+  loads, so the project's text is already in the skill. The review skill pastes each reviewer's
+  file into its task.
 - `.claude/factory.lock`: committed, written by sync.
 - The engines' tests: in the project for now, run against its own `factory.json` and rules.
 

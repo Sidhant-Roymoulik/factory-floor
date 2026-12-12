@@ -1,14 +1,16 @@
 ---
 name: stage-release
 description: "Stage, check and commit the current task's changes, open them as a draft PR, pay what it owes on the pushed branch, then mark the PR ready, label it ready-to-ship and wake the release captain. Every session ends here; only the release captain pushes to main. Works on Windows Git Bash and Linux."
+allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 ---
 
 # Stage a release
 
 `main` here is the project's default branch (`defaultBranch` in `.claude/factory.json`), `<repo>`
-its `repo`, and "the project's steps" are the named sections of
-`.claude/project/skills/release.local.md`; a section the project lacks is skipped. A push to
-`main` is a production deploy (the project's `## Deploy`). Every session commits where it is (the
+its `repo`, and "the project's steps" are the named sections under "The project's steps" at the end
+of this skill, which Claude Code fills from `.claude/project/skills/release.local.md` as the skill
+loads; a section the project lacks is skipped. A push to `main` is a production deploy (the
+project's `## Deploy`). Every session commits where it is (the
 main checkout, its own worktree or a cloud container), opens a draft PR (step 6), pays what it owes
 on that PR (step 7) and queues it (step 8). **Only the release captain
 pushes to `main`** (`release-captain`).
@@ -184,3 +186,7 @@ gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
 gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
 gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, the label: instead of both commands
 ```
+
+# The project's steps
+
+!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" .claude/project/skills/release.local.md`
