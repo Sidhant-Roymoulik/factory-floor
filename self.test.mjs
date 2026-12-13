@@ -122,7 +122,7 @@ test("a push is judged by the branch it names, or else the branch of the folder 
   assert.equal(asks("git push origin main", { ".": "claude/topic" }), true);
 });
 
-test("a push the guard can't read is judged as if it runs from main", () => {
+test("a push the guard can't read asks", () => {
   const guard = guardFor(parse(BASE));
   const asks = (command, branches) =>
     gate(command, (dir) => branches[dir ?? "."] ?? null, () => "go-ahead", guard) !== null;
@@ -152,6 +152,24 @@ test("a push the guard can't read is judged as if it runs from main", () => {
     "git -c a=b -C main push",
     "git status && cd /repo/main && git push",
     "cd feat && git -C ../main push",
+    "B=main; git push origin $B",
+    "git push origin HEAD:$B",
+    "git push origin topic:mai[n]",
+    "git push origin topic:refs/heads/ma?n",
+    "git push origin {main,x}",
+    "git push origin 'refs/heads/*:refs/heads/*'",
+    "git push --recurse-submodules check origin",
+    "(cd feat && ls) > /dev/null; git push",
+    "cd feat || git push",
+    "git -c remote.origin.push=HEAD:main push origin",
+    "GIT_DIR=main/.git git push",
+    'git -C "my feat" push',
+    "git push --branches origin",
+    "git push origin feat:refs//heads/main",
+    "git push origin feat:main:x",
+    "git push origin feat:main>/dev/null",
+    "git push origin feat:main# c",
+    'git push origin "feat:$(echo main)"',
   ]) {
     assert.equal(asks(command, featHere), true, command);
   }
@@ -175,7 +193,7 @@ test("the hook resolves a push's folder against the session's folder", async () 
   try {
     const run = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
     run(root, "init", "-q", "-b", "main");
-    run(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+    run(root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x");
     run(root, "worktree", "add", "-q", "-b", "claude/topic", "feat");
     mkdirSync(join(root, "plain"));
     const load = () => parse(BASE);
@@ -185,6 +203,7 @@ test("the hook resolves a push's folder against the session's folder", async () 
     assert.equal(await decided("git push"), "ask");
     assert.equal(await decided("cd .. && git push", join(root, "feat")), "ask");
     assert.equal(await decided("cd plain && git push"), "ask");
+    assert.equal(await decided("git -C ../feat push origin HEAD", join(root, "plain")), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

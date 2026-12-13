@@ -16,11 +16,14 @@ const PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+push\b/;
 const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 const SWITCHES =
   /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|no-progress|thin|no-thin)|--[\w-]+=.*)$/;
-const PLAIN_REF = /^\+?[\w./-]+(?::[\w./-]+)?$/;
+const PLAIN_REF = /^\+?(?!.*\/\/)[\w./-]+(?::[\w./-]+)?$/;
 const PLAIN_PATH = /^[\w./-]+$/;
 const CD = /^\(?\s*cd\s+(\S+)$/;
 const MOVES = /\b(?:cd|pushd|popd)\b/;
 const REPO_OPTION = /^--(?:git-dir|work-tree|namespace)\b/;
+const PUSH_CONFIG = /^(?:remote|push|url|branch)\./i;
+const SCOPED = /[(){}]|\|\|/;
+const GIT_ENV = /\bGIT_\w*=/;
 const UNKNOWN = Symbol("unknown folder");
 
 export function guardFor(config) {
@@ -35,7 +38,7 @@ export function guardFor(config) {
     apiMain: new RegExp(
       `\\bgh\\s+api\\b.*(?:\\/merges?\\b|refs\\/heads\\/${main}\\b|\\bbranch=${main}\\b)`,
     ),
-    toMain: new RegExp(`^(?:--all|--mirror|\\+?(?:\\S*:)?(?:refs\\/)?(?:heads\\/)?${main})$`),
+    toMain: new RegExp(`^(?:--all|--branches|--mirror|\\+?(?:\\S*:)?(?:refs\\/)?(?:heads\\/)?${main})$`),
     captainMerge: new RegExp(
       `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=(?:rebase|squash|merge) -f sha=([0-9a-f]{40})$`,
     ),
@@ -57,14 +60,18 @@ function pushDir(dir, invocation) {
   const options = invocation.trim().split(/\s+/).slice(1, -1);
   return options.reduce(
     (at, word, i) =>
-      options[i - 1] === "-C" ? enter(at, word) : REPO_OPTION.test(word) ? UNKNOWN : at,
+      options[i - 1] === "-C"
+        ? enter(at, word)
+        : REPO_OPTION.test(word) || (options[i - 1] === "-c" && PUSH_CONFIG.test(word))
+          ? UNKNOWN
+          : at,
     dir,
   );
 }
 
 function pushes(command) {
   const found = [];
-  let dir = null;
+  let dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
   for (const part of commands(command)) {
     const words = part.trim();
     const m = part.match(PUSH);
@@ -73,14 +80,13 @@ function pushes(command) {
         .slice(m.index + m[0].length)
         .trim()
         .split(/\s+/)
-        .map((a) => a.replace(/["'`]|[)&;]+$/g, ""))
+        .map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, "")))
         .filter(Boolean);
-      found.push({ dir: pushDir(dir, m[0]), args });
+      found.push({ dir: GIT_ENV.test(part) ? UNKNOWN : pushDir(dir, m[0]), args });
     } else if (MOVES.test(words)) {
       const cd = words.match(CD);
       dir = cd ? enter(dir, cd[1]) : UNKNOWN;
     }
-    if (words.endsWith(")")) dir = UNKNOWN;
   }
   return found;
 }
@@ -134,16 +140,17 @@ function captainLands(command, branch, tierOf, p) {
   );
 }
 
-function namesTarget(args) {
+function target(args) {
   const positional = [];
   for (const [i, arg] of args.entries()) {
     const before = args[i - 1] ?? "";
     if (arg.startsWith("-") || VALUE_FLAGS.has(before)) continue;
-    if (before.startsWith("-") && !SWITCHES.test(before)) return false;
+    if (before.startsWith("-") && !SWITCHES.test(before)) return "unreadable";
     positional.push(arg);
   }
   const refs = positional.slice(1);
-  return refs.length > 0 && refs.every((r) => PLAIN_REF.test(r) && !/^\+?HEAD$/.test(r));
+  if (refs.some((r) => !PLAIN_REF.test(r))) return "unreadable";
+  return refs.length > 0 && !refs.some((r) => /^\+?HEAD$/.test(r)) ? "named" : "current";
 }
 
 export function gate(
@@ -165,8 +172,14 @@ export function gate(
     p.lands.test(command) ||
     writesMain(command, p.apiMain) ||
     pushes(command).some(
-      ({ dir, args }) =>
-        args.some((a) => p.toMain.test(a)) || (!namesTarget(args) && from(dir) === main),
+      ({ dir, args }) => {
+        const named = target(args);
+        return (
+          named === "unreadable" ||
+          args.some((a) => p.toMain.test(a)) ||
+          (named === "current" && from(dir) === main)
+        );
+      },
     );
   return lands
     ? `${config.project} gate: this command can land on ${main} or deploy to prod (${config.policyDoc}).`
