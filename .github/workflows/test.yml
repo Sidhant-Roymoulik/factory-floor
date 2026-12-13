@@ -50,6 +50,7 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, action]
+    concurrency: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,5 +61,5 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
             echo "$tag already exists"
           else
-            git tag "$tag" && git push origin "$tag"
+            git tag "$tag" && git push origin "refs/tags/$tag"
           fi
