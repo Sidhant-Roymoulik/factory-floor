@@ -7,7 +7,7 @@
     ".claude/hooks/local.mjs": "a7fe899a83783921d9560b4c266de61f2bb39141f2dfdf990a7298a78a377a65",
     ".claude/hooks/owed.mjs": "5d28d2bb02267b828929818a4aff1352c89fc9bfa56eb5a354f6215a2ef2fb6f",
     ".claude/hooks/setup.mjs": "63accce680e515b9885f40e72becbbfa61021c55ff1f6c92b61bf66d3bcb520c",
-    ".claude/hooks/shell-guard.mjs": "3e977a66934d64f15c3baf0f8984d5963f64c0ab8e3ecce74041f5b96065bd6c",
+    ".claude/hooks/shell-guard.mjs": "90c8a74bfd5835a753bb9f4378b58d4c02cbef3513fe67ec90f66164bce6f12e",
     ".claude/hooks/stop-check.mjs": "3e843761d0240d30ed111d6bdbd33063105602140a0d313ab7a182ee9d358b3d",
     ".claude/rules/factory.md": "38604b10d45562fd209ca241348edd1cab125983a2c66985cb2ae62734b39845",
     ".claude/skills/release-captain/SKILL.md": "e0fa26300d917b27a6f1569252eb572071d0e673da940d696dccef48cd7e751e",
@@ -21,7 +21,7 @@
     ".claude/skills/review/reviewers/simplification.md": "56e9da3c88b330ac5033addc3ef2e5bf42b9cd0a8d5b0a614c36677ec95e8724",
     ".claude/skills/review/reviewers/tests.md": "c372e40be7c1e03eaa234443bd084eb18d3c6b5ce11a986ac3cd51c4f386bcb0",
     ".claude/skills/review/reviewers/visual.md": "6cf89104251315810428bdccfc120845f84106cd9fd3a3cb49701d97458626f7",
-    ".claude/skills/stage-release/SKILL.md": "b0c0ceb1f8c3b132c9202ec182513b78f260501a71a06d13a0c08cf05eb51f29",
+    ".claude/skills/stage-release/SKILL.md": "8a10094d86473154f79ec6b427f39670206f6511deb20e290f616436ba9aa524",
     ".claude/skills/telemetry-query/SKILL.md": "e28cb691dbca291206a459ebb1b3a4698f2d341eb5a0b416be04d5f78cac1a61",
     ".claude/skills/telemetry-query/telemetry-query.mjs": "b3d0678511c7296b86f7b74ed85884e38e9d91544b56d33dfa64f5a11f4ad2bc"
   }

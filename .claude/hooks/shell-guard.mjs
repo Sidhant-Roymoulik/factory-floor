@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, parseConfig } from "./config.mjs";
 import { RULES, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mjs";
@@ -13,7 +13,17 @@ const FIELDS = /\s(?:-[fF]|--field|--raw-field|--input)\s/;
 const QUOTED = /(\s-\w*c\s+|\beval\s+)?(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g;
 const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
 const PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+push\b/;
-const REFSPEC = (arg) => !arg.startsWith("-") && arg.includes(":") && !/:\/\/|@/.test(arg);
+const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
+const SWITCHES =
+  /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|thin|signed|no-[\w-]+)|--[\w-]+=.*)$/;
+const PLAIN_REF = /^\+?(?!.*\/\/)[\w./-]+(?::[\w./-]+)?$/;
+const PLAIN_PATH = /^[\w./-]+$/;
+const CD = /^\(?\s*cd\s+(\S+)$/;
+const MOVES = /\b(?:cd|pushd|popd)\b/;
+const SCOPED = /[(){}]|\|\|/;
+const UNKNOWN = Symbol("unknown folder");
+const REDIRECT = /^\d*(?:[<>]|&>)/;
+const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
 export function guardFor(config) {
   const main = escape(config.defaultBranch);
@@ -27,7 +37,9 @@ export function guardFor(config) {
     apiMain: new RegExp(
       `\\bgh\\s+api\\b.*(?:\\/merges?\\b|refs\\/heads\\/${main}\\b|\\bbranch=${main}\\b)`,
     ),
-    toMain: new RegExp(`^(?:--all|--mirror|\\+?(?:\\S*:)?(?:refs\\/heads\\/)?${main})$`),
+    toMain: new RegExp(
+      `^(?:--all|--branches|--mirror|\\+?(?:\\S*:)?(?:refs\\/)?(?:heads\\/)?${main})$`,
+    ),
     captainMerge: new RegExp(
       `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=(?:rebase|squash|merge) -f sha=([0-9a-f]{40})$`,
     ),
@@ -38,20 +50,45 @@ export function guardFor(config) {
 
 const commands = (command) => command.replace(/\\\n/g, " ").split(/&&|\|\||[;|\n]/);
 
-function pushArgs(command) {
-  return commands(command).flatMap((part) => {
+const enter = (dir, next) =>
+  dir === UNKNOWN || !PLAIN_PATH.test(next)
+    ? UNKNOWN
+    : isAbsolute(next)
+      ? next
+      : join(dir ?? ".", next);
+
+function pushDir(dir, invocation) {
+  const options = invocation.trim().split(/\s+/).slice(1, -1);
+  return options.reduce((at, word, i) => (options[i - 1] === "-C" ? enter(at, word) : at), dir);
+}
+
+function argsOf(text) {
+  const args = [];
+  const words = text.trim().split(/\s+/);
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word.startsWith("#")) break;
+    if (BARE_REDIRECT.test(word)) i++;
+    else if (!REDIRECT.test(word)) args.push(word);
+  }
+  return args.map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, ""))).filter(Boolean);
+}
+
+function pushes(command) {
+  const found = [];
+  let dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
+  for (const part of commands(command)) {
+    const words = part.trim();
     const m = part.match(PUSH);
-    return m
-      ? [
-          part
-            .slice(m.index + m[0].length)
-            .trim()
-            .split(/\s+/)
-            .map((a) => a.replace(/["'`]|[)&;]+$/g, ""))
-            .filter(Boolean),
-        ]
-      : [];
-  });
+    if (m) {
+      const args = argsOf(part.slice(m.index + m[0].length));
+      found.push({ dir: pushDir(dir, m[0]), args });
+    } else if (MOVES.test(words)) {
+      const cd = words.match(CD);
+      dir = cd ? enter(dir, cd[1]) : UNKNOWN;
+    }
+  }
+  return found;
 }
 
 const unquote = (text) =>
@@ -103,6 +140,19 @@ function captainLands(command, branch, tierOf, p) {
   );
 }
 
+function target(args) {
+  const positional = [];
+  for (const [i, arg] of args.entries()) {
+    const before = args[i - 1] ?? "";
+    if (arg.startsWith("-") || VALUE_FLAGS.has(before)) continue;
+    if (before.startsWith("-") && !SWITCHES.test(before)) return "unreadable";
+    positional.push(arg);
+  }
+  const refs = positional.slice(1);
+  if (refs.some((r) => !PLAIN_REF.test(r))) return "unreadable";
+  return refs.length > 0 && !refs.some((r) => /^\+?HEAD$/.test(r)) ? "named" : "current";
+}
+
 export function gate(
   raw,
   branch = () => null,
@@ -113,13 +163,22 @@ export function gate(
   if (captainLands(raw.trim(), branch, tierOf, p)) return null;
   const command = unquoted(raw);
   const main = config.defaultBranch;
-  const from = () => (/\bgit(?:\.exe)?\s+-C\b/.test(command) ? null : branch()) || main;
+  const from = (dir) => {
+    if (dir === UNKNOWN) return main;
+    const current = branch(dir);
+    return current === "" ? null : (current ?? main);
+  };
   const lands =
     p.lands.test(command) ||
     writesMain(command, p.apiMain) ||
-    pushArgs(command).some(
-      (args) => args.some((a) => p.toMain.test(a)) || (!args.some(REFSPEC) && from() === main),
-    );
+    pushes(command).some(({ dir, args }) => {
+      const named = target(args);
+      return (
+        named === "unreadable" ||
+        args.some((a) => p.toMain.test(a)) ||
+        (named === "current" && from(dir) === main)
+      );
+    });
   return lands
     ? `${config.project} gate: this command can land on ${main} or deploy to prod (${config.policyDoc}).`
     : null;
@@ -180,7 +239,7 @@ export async function decide(tool, command, cwd, load = loadConfig) {
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
   const ask = gate(
     command,
-    () => currentBranch(cwd),
+    (dir) => currentBranch(dir ? resolve(cwd, dir) : cwd),
     (sha) => tierAt(cwd, sha, config),
     guard,
   );
