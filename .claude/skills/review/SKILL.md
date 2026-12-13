@@ -1,0 +1,94 @@
+---
+name: review
+description: "Reviews a change's pushed draft PR before it is labeled ready-to-ship: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at both widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and the sections are shown in the chat with its marks. Use when the owed hook says a change owes a review (stage-release step 7)."
+allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
+---
+
+# Review
+
+A change owes a review of its diff since the default branch, by the reviewers
+`owed.mjs --print` lists. Show it in the chat before the PR is labeled `ready-to-ship`
+(`stage-release` step 7). Run it on the draft PR once every commit is pushed: `git status --short`
+is clean, and `git rev-parse HEAD` equals the PR's head commit. Each reviewer covers one concern
+the checks can't judge.
+
+## 1. Run the reviewers
+
+Run the reviewers `.claude/project/owed.json` picks for the paths changed, as this prints them
+with the path that picked each:
+
+```sh
+node .claude/hooks/owed.mjs --print
+```
+
+Spawn one `reviewer` subagent per picked reviewer, all in one message so they run in parallel.
+A reviewer's prompt is, in order:
+
+1. `.claude/skills/review/reviewers/common.md` (the shared rules and output format), then the
+   project's `common.local.md`;
+2. `.claude/skills/review/reviewers/<name>.md`, then the project's `<name>.local.md`. A reviewer
+   with only a project `<name>.md` is the project's own.
+
+The project's files are under "The project's reviewer prompts" at the end of this skill, which
+Claude Code fills from `.claude/project/reviewers/` as the skill loads. Paste each one the
+reviewer gets into its task verbatim, under its file name; give the factory files as paths. A
+file the project lacks is left out.
+
+Its section is `## <name>`. Give each one those, the checkout path, the range
+`git diff $(git merge-base origin/<default branch> HEAD) HEAD`, and the path that picked it. Give
+the `visual` reviewer the PNG paths of the affected screens at the phone and desktop widths
+(`owed.proofWidths` in `.claude/factory.json`), from the project's proof, or say that no screen
+changed.
+
+A picked reviewer with nothing in scope says so in a line and passes. Name the reviewers you
+skipped above the report. The value is in fresh contexts that each start from one concern, so
+the main conversation, which wrote the diff, doesn't review it itself.
+
+## 2. Verify every finding
+
+You wrote the diff, so you don't judge the serious findings against it. Give every **blocking** and
+**should fix** finding of the pass to one `verifier` subagent: the project's `verifier.local.md`
+verbatim, if it has one, the findings unedited, the checkout, the range and a scratch directory. It
+settles each by a run and returns the evidence. Delete any `zz-verify-*` file it left.
+
+You check the **minor** ones, and the visual reviewer's of any severity: open the cited line or
+screenshot. Either way, the mark is one of:
+
+- **Confirmed:** reproduced, or seen in the code.
+- **Rejected:** with the evidence that the code doesn't do what it says. Without evidence it
+  isn't rejected.
+- **Unverified:** not settled either way, with what was tried.
+
+A finding about a real problem that the reviewer graded too high or too low keeps its own
+severity, and you note the one you'd give it.
+
+## 3. Merge and show
+
+Paste the sections, as returned, one after another into one report, with the mark and a
+one-line reason (the verifier's evidence) under each finding. A reviewer's text is the record
+of what was found, so leave it unedited; the verification sits beside it, never in place of it.
+
+Above the sections, put one line per reviewer with its verdict, and the overall verdict:
+blocking if any confirmed or unverified finding is blocking or should fix, otherwise pass. A
+blocking verdict means the label is held, not that a finding is graded blocking. List rejected
+findings there too, so the user sees what you set aside and can overrule you.
+
+## 4. Act on it
+
+Fix every confirmed and unverified finding, on every pass, minor ones included. Rejected ones
+need nothing unless the user disagrees.
+
+- **Blocking or should fix:** these hold the `ready-to-ship` label. Fix them, run the quick check
+  (`stage-release` step 3), commit, push to the PR branch, and run the same reviewers again on
+  the new diff (plus any a newly changed path now picks), giving each its previous section so it
+  can confirm the fix. Repeat until a pass has none left. If a finding comes back unchanged
+  after you fixed it, or an unverified one can't be settled, stop and ask the user rather than
+  running another pass.
+- **Minor:** fix it in the same commit, but it doesn't hold the label. A pass whose only
+  findings are minor ends the review: fix them, run the quick check, commit, push, and go on to
+  `stage-release` step 8 without another round.
+- **A rebase** that needed conflict fixes changes the diff, so it owes a review again.
+
+# The project's reviewer prompts
+
+!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" .claude/project/reviewers`

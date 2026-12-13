@@ -8,9 +8,9 @@ allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 
 `main`, `<repo>` and "the project's steps" mean what they do in `stage-release`.
 
-Every other session ends at `stage-release` step 8 with a pushed branch and a ready (not draft) PR
-labeled `ready-to-ship`. That is the only way a change reaches `main`. The captain is the one
-session that lands those PRs on `main`, one after another, so no two sessions race to push and no
+This skill runs only where `.claude/factory.json` names a `captain`. Every other session ends at
+`stage-release` step 8 with a pushed branch and a ready (not draft) PR labeled `ready-to-ship`.
+That is the only way a change reaches `main`. The captain is the one session that lands those PRs on `main`, one after another, so no two sessions race to push and no
 two changes claim the same ordered slot (such as a migration number). A push to `main` deploys, so
 each PR is one deploy, and the next starts only once prod is confirmed.
 

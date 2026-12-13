@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - run: node sync.mjs --target . --check
       - run: mkdir -p ../fixture && node sync.mjs --target ../fixture
       - uses: ./
         with:

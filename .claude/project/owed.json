@@ -1,0 +1,38 @@
+{
+  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mjs. `generated` is the copy sync.mjs writes from files/: no reviewer is owed for it, since its source under files/ is reviewed.",
+  "generated": [
+    ".claude/hooks/**",
+    ".claude/skills/**",
+    ".claude/agents/**",
+    ".claude/rules/**",
+    ".claude/settings.json",
+    ".claude/factory.lock"
+  ],
+  "reviewers": {
+    "correctness": { "paths": ["**"], "except": ["**/*.md", "**/fixtures/**"] },
+    "tests": { "paths": ["**"], "except": ["**/*.md"] },
+    "conventions": { "paths": ["**"] },
+    "simplification": { "paths": ["**"], "except": ["**/*.md", "**/fixtures/**"] },
+    "security": { "paths": ["**"], "except": ["**/*.md", "**/*.test.*", "**/fixtures/**"] },
+    "performance": { "paths": ["**"], "except": ["**/*.md", "**/*.test.*", "**/fixtures/**"] },
+    "documentation": { "paths": ["**/*.md"] },
+    "visual": { "paths": ["telemetry/dashboard.mjs"] }
+  },
+  "userYes": {
+    "factory engines and skills": {
+      "paths": [
+        "files/.claude/**",
+        "hooks.json",
+        "sync.mjs",
+        "action.yml",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**",
+        ".claude/settings.json"
+      ]
+    },
+    "workflows": { "paths": [".github/**"] },
+    "this project's factory data": { "paths": [".claude/factory.json", ".claude/project/**"] }
+  }
+}

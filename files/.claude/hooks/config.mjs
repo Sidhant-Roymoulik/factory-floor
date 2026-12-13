@@ -8,7 +8,6 @@ const REQUIRED = [
   ["repo", "string"],
   ["defaultBranch", "string"],
   ["policyDoc", "string"],
-  ["captain.environment", "string"],
   ["owed.lookReviewers", "array"],
   ["owed.proofWidths.phone", "number"],
   ["owed.proofWidths.desktop", "number"],
@@ -58,6 +57,9 @@ export function parseConfig(text) {
     ([path, want]) => `${path} (each needs ${want})`,
   );
   if (!config.guard.deployCommands.length) bad.unshift("guard.deployCommands (empty)");
+  if ("captain" in config && !filled(config.captain?.environment)) {
+    bad.unshift("captain.environment (a cloud environment's name, or leave out captain)");
+  }
   if (bad.length) throw new Error(`factory.json has a bad ${bad.join(", ")}`);
   return { ...config, slug: config.project.toLowerCase() };
 }

@@ -6,8 +6,9 @@ repos.
 The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
 deploys, say what a change owes before it ships, and check code when a turn ends; the `review`
 skill with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release
-queue: `stage-release`, where every session ends with a PR labeled ready to ship, and
-`release-captain`, the one session that lands those PRs one deploy at a time. Every session also
+queue: `stage-release`, where every session ends with a PR ready to ship, and `release-captain`,
+the session that lands those PRs one deploy at a time; a project with no captain has its owner
+merge them. Every session also
 follows the working rules in `.claude/rules/factory.md`. Each project
 keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
 
@@ -81,10 +82,14 @@ project moves to a new tag when it syncs from it.
 - `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mjs` lists the
   required keys and validates them. The shell guard asks before every command while the file is
   missing or invalid.
+- `captain.environment` in it names the cloud environment the release captain runs in. A project
+  whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
+  owner instead of queueing it.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in
   `guard.checks`.
 - `.claude/project/owed.json`: what a change owes before it ships, by changed path: which
-  reviewers, and which changes need the user's go-ahead.
+  reviewers, and which changes need the user's go-ahead. Its optional `generated` list names paths
+  no reviewer is owed for, such as a copy sync writes.
 - `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory
   reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
   `<name>.md` with no factory prompt is a reviewer only the project has.
@@ -96,7 +101,8 @@ project moves to a new tag when it syncs from it.
   `files/.claude/hooks/local.mjs` as the skill loads, which inlines these files into the skill.
   The review skill pastes each reviewer's file into its task.
 - `.claude/factory.lock`: committed, written by sync.
-- The engines' tests: in the project for now, run against its own `factory.json` and rules.
+- The engines' tests: mostly in the project for now, run against its own `factory.json` and
+  rules. `self.test.mjs` here covers what factory-floor's own config relies on.
 
 ## Telemetry (optional)
 
@@ -156,6 +162,18 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    and `FACTORY_TELEMETRY_TOKEN=<token>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
+
+## Running the factory on itself
+
+factory-floor is also a factory project: `sync.mjs` copies `files/.claude` into this repo's own
+`.claude/`, next to its data (`.claude/factory.json`, with no captain, and `.claude/project/`).
+Sessions here get the same hooks, reviewers and `stage-release` as any project; every code path
+owes the general reviewers that `.claude/project/owed.json` names for its kind of path, and the
+owner merges.
+
+Edit the factory under `files/`, never the copy under `.claude/`, then run
+`node sync.mjs --target .` in the same change. CI runs `node sync.mjs --target . --check`, so a
+copy left behind fails the PR.
 
 ## License
 
