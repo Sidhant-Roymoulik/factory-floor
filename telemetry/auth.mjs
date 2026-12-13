@@ -17,13 +17,21 @@ export function bearerOk(req, token) {
   return Boolean(token) && header.startsWith("Bearer ") && sameSecret(header.slice(7), token);
 }
 
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return "";
+  }
+}
+
 export function cookies(req) {
   return Object.fromEntries(
     (req.headers.cookie ?? "")
       .split(";")
       .map((c) => c.trim().split("="))
       .filter(([k, v]) => k && v)
-      .map(([k, v]) => [k, decodeURIComponent(v)]),
+      .map(([k, v]) => [k, safeDecode(v)]),
   );
 }
 
@@ -32,12 +40,14 @@ export function sessionCookie(secret, login, now = Date.now()) {
   return `${SESSION_COOKIE}=${value}.${sign(secret, value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86_400}`;
 }
 
-export function signedInLogin(req, secret, now = Date.now()) {
+const sameLogin = (a, b) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+
+export function signedInLogin(req, secret, allowedLogin, now = Date.now()) {
   const raw = cookies(req)[SESSION_COOKIE];
   if (!raw) return null;
   const [login, expires, mac] = raw.split(".");
   if (!sameSecret(mac, sign(secret, `${login}.${expires}`))) return null;
-  return Number(expires) > now ? login : null;
+  return Number(expires) > now && sameLogin(login, allowedLogin) ? login : null;
 }
 
 export function startLogin(clientId, origin) {
@@ -73,7 +83,8 @@ export async function finishLogin(req, config, fetchImpl = fetch) {
     headers: { authorization: `Bearer ${accessToken}`, "user-agent": "factory-telemetry" },
   });
   const { login } = await userRes.json();
-  return login && login.toLowerCase() === config.allowedLogin.toLowerCase() ? login : null;
+  return sameLogin(login, config.allowedLogin) ? login : null;
 }
 
+export const CLEAR_STATE_COOKIE = `${STATE_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 export const SIGN_OUT_COOKIE = `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;

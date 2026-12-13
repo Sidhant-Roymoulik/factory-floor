@@ -8,7 +8,12 @@ const DROPPED_ATTRIBUTES = new Set([
   "prompt_text",
   "response",
   "user_prompt",
+  "system_prompt",
+  "tool_output",
+  "content",
 ]);
+
+const TOOL_CONTENT_ATTRIBUTES = ["tool_input", "tool_parameters"];
 
 const KEPT_TOOL_FIELDS = new Set([
   "command",
@@ -23,24 +28,6 @@ const KEPT_TOOL_FIELDS = new Set([
   "command_name",
 ]);
 
-export function attributes(list = []) {
-  const out = {};
-  for (const { key, value } of list) {
-    if (!DROPPED_ATTRIBUTES.has(key)) out[key] = scalar(value);
-  }
-  return out;
-}
-
-function scalar(value = {}) {
-  if ("stringValue" in value) return value.stringValue;
-  if ("boolValue" in value) return value.boolValue;
-  if ("intValue" in value) return Number(value.intValue);
-  if ("doubleValue" in value) return value.doubleValue;
-  if ("arrayValue" in value) return (value.arrayValue.values ?? []).map(scalar);
-  if ("kvlistValue" in value) return attributes(value.kvlistValue.values);
-  return null;
-}
-
 export function keptToolFields(json) {
   if (typeof json !== "string") return undefined;
   let parsed;
@@ -54,15 +41,36 @@ export function keptToolFields(json) {
   return Object.keys(kept).length ? JSON.stringify(kept) : undefined;
 }
 
-function filterToolContent(attrs) {
-  for (const key of ["tool_input", "tool_parameters"]) {
-    if (key in attrs) {
-      const kept = keptToolFields(attrs[key]);
-      if (kept === undefined) delete attrs[key];
-      else attrs[key] = kept;
-    }
-  }
-  return attrs;
+function redactAttribute({ key, value }) {
+  if (DROPPED_ATTRIBUTES.has(key)) return [];
+  if (!TOOL_CONTENT_ATTRIBUTES.includes(key)) return [{ key, value }];
+  const kept = keptToolFields(value?.stringValue);
+  return kept === undefined ? [] : [{ key, value: { stringValue: kept } }];
+}
+
+export function redact(node) {
+  if (Array.isArray(node)) return node.map(redact);
+  if (!node || typeof node !== "object") return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([k, v]) => [
+      k,
+      k === "attributes" && Array.isArray(v) ? v.flatMap(redactAttribute).map(redact) : redact(v),
+    ]),
+  );
+}
+
+export function attributes(list = []) {
+  return Object.fromEntries(list.map(({ key, value }) => [key, scalar(value)]));
+}
+
+function scalar(value = {}) {
+  if ("stringValue" in value) return value.stringValue;
+  if ("boolValue" in value) return value.boolValue;
+  if ("intValue" in value) return Number(value.intValue);
+  if ("doubleValue" in value) return value.doubleValue;
+  if ("arrayValue" in value) return (value.arrayValue.values ?? []).map(scalar);
+  if ("kvlistValue" in value) return attributes(value.kvlistValue.values);
+  return null;
 }
 
 export function sessionKey(ccrSessionId) {
@@ -77,79 +85,83 @@ export function repoOf(attrs) {
 
 const nanosToMs = (nanos) => Math.round(Number(nanos) / 1e6);
 
-function common(merged) {
-  return {
-    session: sessionKey(merged["ccr.session.id"]),
-    localSession: merged["session.id"] ?? null,
-    repo: repoOf(merged),
-  };
-}
-
-export function logRows(body) {
-  const rows = [];
-  for (const rl of body.resourceLogs ?? []) {
-    const resource = attributes(rl.resource?.attributes);
-    for (const sl of rl.scopeLogs ?? []) {
-      for (const record of sl.logRecords ?? []) {
-        const attrs = filterToolContent({ ...resource, ...attributes(record.attributes) });
-        const name = attrs["event.name"] ?? record.body?.stringValue?.replace(/^claude_code\./, "");
-        if (!name) continue;
-        rows.push({
-          ts: nanosToMs(record.timeUnixNano ?? record.observedTimeUnixNano),
-          name,
-          ...common(attrs),
-          promptId: attrs["prompt.id"] ?? null,
-          agentId: attrs.agent_id ?? null,
+function* records(groups, scopesKey, recordsOf) {
+  for (const group of groups ?? []) {
+    const resource = attributes(group.resource?.attributes);
+    for (const scope of group[scopesKey] ?? []) {
+      for (const { record, parent } of recordsOf(scope)) {
+        const attrs = { ...resource, ...attributes(record.attributes) };
+        yield {
+          record,
+          parent,
           attrs,
-        });
+          session: sessionKey(attrs["ccr.session.id"]),
+          localSession: attrs["session.id"] ?? null,
+          repo: repoOf(attrs),
+        };
       }
     }
   }
-  return rows;
+}
+
+const each = (list) => (list ?? []).map((record) => ({ record }));
+const timed = (row, ...times) => (times.every(Number.isFinite) ? [row] : []);
+
+export function logRows(body) {
+  return [...records(body.resourceLogs, "scopeLogs", (s) => each(s.logRecords))].flatMap(
+    ({ record, parent, ...r }) => {
+      const name = r.attrs["event.name"] ?? record.body?.stringValue?.replace(/^claude_code\./, "");
+      const ts = nanosToMs(record.timeUnixNano ?? record.observedTimeUnixNano);
+      if (!name) return [];
+      return timed(
+        {
+          ...r,
+          ts,
+          name,
+          promptId: r.attrs["prompt.id"] ?? null,
+          agentId: r.attrs.agent_id ?? null,
+        },
+        ts,
+      );
+    },
+  );
 }
 
 export function metricRows(body) {
-  const rows = [];
-  for (const rm of body.resourceMetrics ?? []) {
-    const resource = attributes(rm.resource?.attributes);
-    for (const sm of rm.scopeMetrics ?? []) {
-      for (const metric of sm.metrics ?? []) {
-        const points = metric.sum?.dataPoints ?? metric.gauge?.dataPoints ?? [];
-        for (const point of points) {
-          const attrs = { ...resource, ...attributes(point.attributes) };
-          rows.push({
-            ts: nanosToMs(point.timeUnixNano),
-            metric: metric.name,
-            value: Number(point.asDouble ?? point.asInt ?? 0),
-            ...common(attrs),
-            attrs,
-          });
-        }
-      }
-    }
-  }
-  return rows;
+  const points = (scope) =>
+    (scope.metrics ?? []).flatMap((metric) =>
+      (metric.sum?.dataPoints ?? metric.gauge?.dataPoints ?? []).map((record) => ({
+        record,
+        parent: metric,
+      })),
+    );
+  return [...records(body.resourceMetrics, "scopeMetrics", points)].flatMap(
+    ({ record, parent, ...r }) => {
+      const ts = nanosToMs(record.timeUnixNano);
+      const value = Number(record.asDouble ?? record.asInt ?? 0);
+      return timed({ ...r, ts, metric: parent.name, value }, ts, value);
+    },
+  );
 }
 
 export function spanRows(body) {
-  const rows = [];
-  for (const rs of body.resourceSpans ?? []) {
-    const resource = attributes(rs.resource?.attributes);
-    for (const ss of rs.scopeSpans ?? []) {
-      for (const span of ss.spans ?? []) {
-        const attrs = filterToolContent({ ...resource, ...attributes(span.attributes) });
-        rows.push({
-          traceId: span.traceId,
-          spanId: span.spanId,
-          parentId: span.parentSpanId || null,
-          name: span.name,
-          start: nanosToMs(span.startTimeUnixNano),
-          end: nanosToMs(span.endTimeUnixNano),
-          ...common(attrs),
-          attrs,
-        });
-      }
-    }
-  }
-  return rows;
+  return [...records(body.resourceSpans, "scopeSpans", (s) => each(s.spans))].flatMap(
+    ({ record, parent, ...r }) => {
+      const start = nanosToMs(record.startTimeUnixNano);
+      const end = nanosToMs(record.endTimeUnixNano);
+      return timed(
+        {
+          ...r,
+          traceId: record.traceId,
+          spanId: record.spanId,
+          parentId: record.parentSpanId || null,
+          name: record.name,
+          start,
+          end,
+        },
+        start,
+        end,
+      );
+    },
+  );
 }

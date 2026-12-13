@@ -14,14 +14,13 @@ export function tierFromBody(body = "") {
   return (body ?? "").match(/\*\*Tier:\*\*\s*(auto|look|go-ahead)/i)?.[1].toLowerCase() ?? null;
 }
 
-export function prRow(repo, pr, events, runs) {
+export function prRow(repo, pr, events) {
   const merged = time(pr.merged_at);
   const readyEvents = events.filter((e) => e.label?.name === READY_LABEL);
   const labeled = readyEvents.filter((e) => e.event === "labeled").map((e) => time(e.created_at));
   const sendBacks = readyEvents.filter(
     (e) => e.event === "unlabeled" && (merged === null || time(e.created_at) < merged),
   ).length;
-  const deploy = runs.find((r) => r.conclusion === "success");
   return {
     repo,
     number: pr.number,
@@ -32,11 +31,16 @@ export function prRow(repo, pr, events, runs) {
     createdAt: time(pr.created_at),
     readyAt: labeled.length ? Math.max(...labeled) : null,
     mergedAt: merged,
-    deployedAt: deploy ? time(deploy.updated_at) : null,
+    mergeSha: merged ? pr.merge_commit_sha : null,
     sendBacks,
     state: merged ? "merged" : pr.state,
     updatedAt: time(pr.updated_at),
   };
+}
+
+export function deployTime(runs, deployWorkflow) {
+  const deploy = runs.find((r) => r.conclusion === "success" && deployWorkflow.test(r.name ?? ""));
+  return deploy ? time(deploy.updated_at) : null;
 }
 
 export function githubClient(token, fetchImpl = fetch) {
@@ -54,6 +58,15 @@ export function githubClient(token, fetchImpl = fetch) {
   };
 }
 
+async function allPages(get, path) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const batch = await get(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    items.push(...batch);
+    if (batch.length < 100) return items;
+  }
+}
+
 async function changedPulls(get, repo, since) {
   const pulls = [];
   for (let page = 1; ; page++) {
@@ -67,37 +80,39 @@ async function changedPulls(get, repo, since) {
 }
 
 const DEPLOY_WAIT = 3 * 86_400_000;
+export const DEFAULT_DEPLOY_WORKFLOW = /deploy/i;
 
-const pushRuns = async (get, repo, sha) =>
-  sha ? (await get(`/repos/${repo}/actions/runs?event=push&head_sha=${sha}`)).workflow_runs : [];
-
-export async function syncRepo(db, get, repo, now = Date.now()) {
+export async function syncRepo(
+  db,
+  get,
+  repo,
+  now = Date.now(),
+  deployWorkflow = DEFAULT_DEPLOY_WORKFLOW,
+) {
   const since = db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at ?? 0;
   const upsert = db.prepare(`INSERT INTO prs (repo, number, title, url, session, tier, created_at,
-      ready_at, merged_at, merge_sha, deployed_at, send_backs, state, updated_at)
+      ready_at, merged_at, merge_sha, send_backs, state, updated_at)
     VALUES (:repo, :number, :title, :url, :session, :tier, :createdAt, :readyAt, :mergedAt,
-      :mergeSha, :deployedAt, :sendBacks, :state, :updatedAt)
+      :mergeSha, :sendBacks, :state, :updatedAt)
     ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title, url = excluded.url,
       session = excluded.session, tier = excluded.tier, ready_at = excluded.ready_at,
       merged_at = excluded.merged_at, merge_sha = excluded.merge_sha,
-      deployed_at = excluded.deployed_at, send_backs = excluded.send_backs,
-      state = excluded.state, updated_at = excluded.updated_at`);
+      send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at`);
   for (const pr of await changedPulls(get, repo, since)) {
-    const events = await get(`/repos/${repo}/issues/${pr.number}/events?per_page=100`);
-    const sha = pr.merged_at ? pr.merge_commit_sha : null;
-    upsert.run({ ...prRow(repo, pr, events, await pushRuns(get, repo, sha)), mergeSha: sha });
+    upsert.run(prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`)));
   }
   const awaitingDeploy = db
     .prepare(
-      "SELECT number, merge_sha FROM prs WHERE repo = ? AND merged_at > ? AND deployed_at IS NULL",
+      `SELECT number, merge_sha FROM prs WHERE repo = ? AND merge_sha IS NOT NULL
+         AND deployed_at IS NULL AND (merged_at > ? OR deploy_checked_at IS NULL)`,
     )
     .all(repo, now - DEPLOY_WAIT);
-  const setDeployed = db.prepare("UPDATE prs SET deployed_at = ? WHERE repo = ? AND number = ?");
+  const checked = db.prepare(
+    "UPDATE prs SET deployed_at = ?, deploy_checked_at = ? WHERE repo = ? AND number = ?",
+  );
   for (const pr of awaitingDeploy) {
-    const deploy = (await pushRuns(get, repo, pr.merge_sha)).find(
-      (r) => r.conclusion === "success",
-    );
-    if (deploy) setDeployed.run(time(deploy.updated_at), repo, pr.number);
+    const runs = await get(`/repos/${repo}/actions/runs?event=push&head_sha=${pr.merge_sha}`);
+    checked.run(deployTime(runs.workflow_runs, deployWorkflow), now, repo, pr.number);
   }
   db.prepare(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",

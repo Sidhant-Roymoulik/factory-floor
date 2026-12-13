@@ -42,18 +42,20 @@ export function mergedPrs(db, { from, repo }) {
     .map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));
 }
 
-function spend(db, { from, repo }) {
+function costGroups(db, { from, repo }, key) {
   return db
     .prepare(
-      `SELECT session, ${SESSION_REPO} AS repo, SUM(value) AS cost FROM points t
-       WHERE metric = '${COST}' AND ts >= :from GROUP BY session`,
+      `SELECT ${key} AS key, ${SESSION_REPO} AS repo, SUM(value) AS cost FROM points t
+       WHERE metric = '${COST}' AND ts >= :from GROUP BY key, repo`,
     )
     .all({ from })
-    .filter((s) => !repo || s.repo === repo);
+    .filter((row) => !repo || row.repo === repo);
 }
 
-export function summary(db, { from, repo }) {
-  const prs = mergedPrs(db, { from, repo });
+const spend = (db, range) =>
+  costGroups(db, range, "session").map(({ key, ...row }) => ({ session: key, ...row }));
+
+export function summary(db, { from, repo }, prs = mergedPrs(db, { from, repo })) {
   const shipped = new Set(prs.map((p) => p.session).filter(Boolean));
   const sessions = spend(db, { from, repo });
   const total = sessions.reduce((sum, s) => sum + s.cost, 0);
@@ -82,54 +84,54 @@ export function summary(db, { from, repo }) {
 const countBy = (rows, key) =>
   rows.reduce((acc, r) => ({ ...acc, [key(r)]: (acc[key(r)] ?? 0) + 1 }), {});
 
-export function costBy(db, { from, repo }, attribute) {
-  return db
-    .prepare(
-      `SELECT COALESCE(json_extract(attrs, '$."${attribute}"'), '') AS name, SUM(value) AS cost,
-         ${SESSION_REPO} AS r
-       FROM points t WHERE metric = '${COST}' AND ts >= :from GROUP BY name, r`,
-    )
-    .all({ from })
-    .filter((row) => !repo || row.r === repo)
-    .reduce((acc, row) => acc.set(row.name, (acc.get(row.name) ?? 0) + row.cost), new Map());
+export function costBy(db, range, attribute) {
+  return costGroups(db, range, `COALESCE(json_extract(attrs, '$."${attribute}"'), '')`).reduce(
+    (acc, row) => acc.set(row.key, (acc.get(row.key) ?? 0) + row.cost),
+    new Map(),
+  );
 }
 
 export function repos(db) {
   return db
     .prepare(
-      `SELECT repo FROM prs UNION SELECT repo FROM points WHERE repo IS NOT NULL ORDER BY repo`,
+      "SELECT repo FROM prs UNION SELECT DISTINCT repo FROM points WHERE repo IS NOT NULL ORDER BY repo",
     )
     .all()
     .map((r) => r.repo);
 }
 
-const REPEAT_THRESHOLD = 5;
+export const WATCH = { repeatedCommand: 5, compactions: 2, apiErrors: 3 };
 
 export function watchList(db, { from, repo }) {
   const signals = db
     .prepare(
-      `SELECT session, ${SESSION_REPO} AS repo, 'Same command ×' || COUNT(*) AS signal, COUNT(*) AS weight
-         FROM events t WHERE name = 'tool_result' AND ts >= :from
-           AND json_extract(attrs, '$.tool_name') = 'Bash'
-         GROUP BY session, json_extract(attrs, '$.tool_input') HAVING COUNT(*) >= ${REPEAT_THRESHOLD}
+      `SELECT session, ${SESSION_REPO} AS repo, 'Same command ×' || COUNT(*) AS signal
+         FROM events t WHERE name = 'tool_result' AND ts >= :from AND tool = 'Bash'
+         GROUP BY session, tool_input HAVING COUNT(*) >= ${WATCH.repeatedCommand}
        UNION ALL
-       SELECT session, ${SESSION_REPO}, COUNT(*) || ' compactions', COUNT(*)
-         FROM events t WHERE name = 'compaction' AND ts >= :from GROUP BY session HAVING COUNT(*) >= 2
+       SELECT session, ${SESSION_REPO}, COUNT(*) || ' compactions'
+         FROM events t WHERE name = 'compaction' AND ts >= :from
+         GROUP BY session HAVING COUNT(*) >= ${WATCH.compactions}
        UNION ALL
-       SELECT session, ${SESSION_REPO}, COUNT(*) || ' API errors', COUNT(*)
-         FROM events t WHERE name = 'api_error' AND ts >= :from GROUP BY session HAVING COUNT(*) >= 3`,
+       SELECT session, ${SESSION_REPO}, COUNT(*) || ' API errors'
+         FROM events t WHERE name = 'api_error' AND ts >= :from
+         GROUP BY session HAVING COUNT(*) >= ${WATCH.apiErrors}`,
     )
     .all({ from });
-  const costs = new Map(spend(db, { from, repo }).map((s) => [s.session, s.cost]));
-  const pr = db.prepare(
-    "SELECT number, title FROM prs WHERE session = ? ORDER BY number DESC LIMIT 1",
+  const sessions = spend(db, { from, repo });
+  const costs = new Map(sessions.map((s) => [s.session, s.cost]));
+  const prBySession = new Map(
+    db
+      .prepare("SELECT session, number, title FROM prs WHERE session IS NOT NULL ORDER BY number")
+      .all()
+      .map((p) => [p.session, { number: p.number, title: p.title }]),
   );
-  const noPr = [...costs.entries()]
-    .filter(([session]) => session && !pr.get(session))
-    .map(([session]) => ({ session, signal: "No PR opened", weight: 0 }));
+  const noPr = sessions
+    .filter((s) => s.session && !prBySession.has(s.session))
+    .map((s) => ({ session: s.session, repo: s.repo, signal: "No PR opened" }));
   return [...signals, ...noPr]
     .filter((s) => s.session && (!repo || s.repo === repo))
-    .map((s) => ({ ...s, cost: costs.get(s.session) ?? 0, pr: pr.get(s.session) ?? null }))
+    .map((s) => ({ ...s, cost: costs.get(s.session) ?? 0, pr: prBySession.get(s.session) ?? null }))
     .sort((a, b) => b.cost - a.cost)
     .slice(0, 12);
 }
@@ -154,7 +156,7 @@ export function timeline(db, session) {
     .map((s) => ({ ...s, attrs: JSON.parse(s.attrs) }));
   const tools = db
     .prepare(
-      `SELECT json_extract(attrs, '$.tool_name') AS tool, COUNT(*) AS runs,
+      `SELECT tool, COUNT(*) AS runs,
          SUM(json_extract(attrs, '$.duration_ms')) AS ms
        FROM events WHERE session = ? AND name = 'tool_result' GROUP BY tool ORDER BY ms DESC LIMIT 1`,
     )

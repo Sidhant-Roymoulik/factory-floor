@@ -1,5 +1,6 @@
 import {
   costBy,
+  mergedPrs,
   repos,
   summary,
   timeline,
@@ -43,7 +44,7 @@ main{max-width:1280px;margin:0 auto;padding:24px;display:flex;flex-direction:col
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
 .kpi{padding:16px;gap:6px}.kpi .num{font-size:30px;font-weight:700;line-height:1.1}
 .note{font-size:12px;color:var(--muted);margin:0}
-.row2{display:flex;flex-wrap:wrap;gap:24px}.wide{flex:999 1 560px}.narrow{flex:1 1 360px}
+.row2{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}.wide{flex:999 1 560px}.narrow{flex:1 1 360px}
 .chip{font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;background:var(--card);border:1px solid var(--rule-strong);color:var(--muted)}
 .chip[aria-current]{background:var(--tint);border-color:var(--tint-border);color:var(--link)}
 .seg{display:flex;border:1px solid var(--rule-strong);border-radius:10px;overflow:hidden}
@@ -62,7 +63,17 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .go-ahead{background:var(--live-bg);color:var(--live);border-color:var(--live-border)}
 .lane{position:relative;height:28px;background:var(--surface);border:1px solid var(--inner);border-radius:6px}
 .lane span{position:absolute;top:6px;height:16px;border-radius:4px;min-width:2px}
-.lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center;min-width:700px}
+.lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
+.stagecell{min-width:180px}
+.leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
+@media (max-width:640px){
+.lanes{grid-template-columns:minmax(0,1fr);gap:4px}
+.leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
+.cols span:nth-child(even){visibility:hidden}
+table,tbody,tr,td{display:block}thead{display:none}
+tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
+td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+td>div{flex:1;max-width:60%}.stagecell{min-width:0}}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 `;
 
@@ -138,7 +149,7 @@ function meters(title, entries, note) {
 
 function table(headers, rows) {
   return `<div class="scroll"><table><thead><tr>${headers.map((h) => `<th class="lbl">${esc(h)}</th>`).join("")}</tr></thead>
-<tbody>${rows.map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+<tbody>${rows.map((cells) => `<tr>${cells.map((c, i) => `<td data-label="${esc(headers[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 function watchSection(list) {
@@ -169,7 +180,7 @@ ${kpis(s, ["Spend never shipped", usd(s.unshipped), s.total ? `${pct(s.unshipped
 ${leadRows
   .map(
     ([name, r]) =>
-      `<div style="display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center"><span style="font-size:13px;font-weight:600">${esc(name)}</span>${stackBar(r.stages)}<span class="num" style="text-align:right;font-weight:700">${duration(r.lead)}</span></div>`,
+      `<div class="leadrow"><span style="font-size:13px;font-weight:600">${esc(name)}</span>${stackBar(r.stages)}<span class="num" style="text-align:right;font-weight:700">${duration(r.lead)}</span></div>`,
   )
   .join(
     "",
@@ -254,10 +265,15 @@ function timelineSection(db, pr) {
 
 export function project(db, { login, days, repo, prNumber, now = Date.now() }) {
   const from = now - days * DAY;
-  const s = summary(db, { from, repo });
+  const recent = mergedPrs(db, { from: Math.min(from, now - 56 * DAY), repo });
+  const s = summary(
+    db,
+    { from, repo },
+    recent.filter((p) => p.merged_at >= from),
+  );
   const agents = costBy(db, { from, repo }, "agent.name");
   const sources = costBy(db, { from, repo }, "query_source");
-  const weekly = weeklyCostPerPr(summary(db, { from: now - 56 * DAY, repo }).prs, now);
+  const weekly = weeklyCostPerPr(recent, now);
   const max = Math.max(...weekly.map((w) => w.value ?? 0), 0.01);
   const selected = s.prs.find((p) => p.number === prNumber) ?? s.prs.find((p) => p.session);
   const body = `${header({ login, days, path: `/p/${repo}` })}<main>${tabs(repos(db), repo, days)}
@@ -286,7 +302,7 @@ ${meters(
       `<a href="/p/${esc(repo)}?days=${days}&amp;pr=${p.number}#timeline" style="font-weight:600">#${p.number}</a>`,
       `<a href="${esc(p.url)}">${esc(p.title)}</a>`,
       p.tier ? `<span class="pill ${esc(p.tier)}">${esc(p.tier)}</span>` : "—",
-      `<div style="min-width:180px">${stackBar(p.stages, 12)}</div>`,
+      `<div class="stagecell">${stackBar(p.stages, 12)}</div>`,
       duration(p.lead),
       `<span class="num">${usd(p.cost)}</span>`,
       num(p.prompts),
@@ -305,4 +321,3 @@ export function signInPage() {
 <h1 style="font-size:24px">Factory telemetry</h1><a class="chip" href="/auth/login" style="background:var(--accent);color:#fff;border-color:var(--accent)">Sign in with GitHub</a></div></main>`,
   );
 }
-

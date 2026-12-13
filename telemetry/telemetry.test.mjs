@@ -4,21 +4,42 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
 
-import { bearerOk, sessionCookie, signedInLogin } from "./auth.mjs";
-import { duration, overview, project } from "./dashboard.mjs";
-import { ingest, openDb, openReadOnly, prune } from "./db.mjs";
-import { prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
-import { keptToolFields, logRows, metricRows, spanRows } from "./ingest.mjs";
-import { median, summary } from "./metrics.mjs";
-import { readOnlyProblem, runQuery } from "./query.mjs";
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mjs";
+import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.mjs";
+import { duration, overview, project } from "./dashboard.mjs";
+import { ingest, openDb, openReadOnly, prune, prunedAt } from "./db.mjs";
+import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
+import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.mjs";
+import {
+  WATCH,
+  costBy,
+  leadOf,
+  median,
+  stagesOf,
+  summary,
+  timeline,
+  watchList,
+  weeklyCostPerPr,
+} from "./metrics.mjs";
+import { readOnlyProblem, runQuery } from "./query.mjs";
 import { createApp } from "./server.mjs";
 
 const fixture = (name) => readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), "utf8");
+const body = (name) => redact(JSON.parse(fixture(name)));
 const SESSION = "01FIXTURESESSION0000000";
 const REPO = "example/demo";
 const DAY = 86_400_000;
+const DROPPED = [
+  "user.id",
+  "user.email",
+  "user.account_id",
+  "user.account_uuid",
+  "organization.id",
+];
+const t0 = Math.min(...logRows(body("logs")).map((r) => r.ts));
+const iso = (ms) => new Date(ms).toISOString();
 
 function tempDb() {
   const dir = mkdtempSync(join(tmpdir(), "telemetry-"));
@@ -26,103 +47,111 @@ function tempDb() {
   return { path, db: openDb(path), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-function loadFixtures(db, now) {
+function loadFixtures(db, now = t0) {
   for (const signal of ["logs", "metrics", "traces"]) ingest(db, signal, fixture(signal), now);
 }
 
-const firstTs = () => Math.min(...logRows(JSON.parse(fixture("logs"))).map((r) => r.ts));
+const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+const costSum = (db, table) =>
+  db.prepare(`SELECT SUM(value) AS v FROM ${table} WHERE metric = 'claude_code.cost.usage'`).get()
+    .v;
+
+function addEvent(db, { name, session = "s1", repo = REPO, tool = null, toolInput = null }) {
+  db.prepare(
+    "INSERT INTO events (ts, name, session, repo, tool, tool_input, attrs) VALUES (?, ?, ?, ?, ?, ?, '{}')",
+  ).run(t0, name, session, repo, tool, toolInput);
+}
+
+function addCost(db, { session = "s1", repo = REPO, value = 1, attrs = {} }) {
+  db.prepare(
+    "INSERT INTO points (ts, metric, value, session, repo, attrs) VALUES (?, 'claude_code.cost.usage', ?, ?, ?, ?)",
+  ).run(t0, value, session, repo, JSON.stringify(attrs));
+}
+
+function addPr(db, { number, session = null, repo = REPO }) {
+  db.prepare(
+    `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
+     VALUES (?, ?, ?, 'u', ?, ?, ?, 'merged', ?)`,
+  ).run(repo, number, `PR ${number}`, session, t0 - 1000, t0, t0);
+}
 
 function pull(overrides = {}) {
-  const t0 = firstTs();
   return {
     number: 7,
     title: "Add a thing",
     html_url: "https://github.com/example/demo/pull/7",
     body: `Does a thing.\n\n**Tier:** look, user said yes\n\nhttps://claude.ai/code/session_${SESSION}`,
     state: "closed",
-    created_at: new Date(t0 + 60_000).toISOString(),
-    updated_at: new Date(t0 + 400_000).toISOString(),
-    merged_at: new Date(t0 + 300_000).toISOString(),
+    created_at: iso(t0 + 60_000),
+    updated_at: iso(t0 + 400_000),
+    merged_at: iso(t0 + 300_000),
     merge_commit_sha: "abc123",
     ...overrides,
   };
 }
 
-const readyEvents = (t0) => [
-  {
-    event: "labeled",
-    label: { name: "ready-to-ship" },
-    created_at: new Date(t0 + 100_000).toISOString(),
-  },
-  {
-    event: "unlabeled",
-    label: { name: "ready-to-ship" },
-    created_at: new Date(t0 + 150_000).toISOString(),
-  },
-  {
-    event: "labeled",
-    label: { name: "ready-to-ship" },
-    created_at: new Date(t0 + 200_000).toISOString(),
-  },
-  {
-    event: "unlabeled",
-    label: { name: "ready-to-ship" },
-    created_at: new Date(t0 + 310_000).toISOString(),
-  },
-  { event: "labeled", label: { name: "other" }, created_at: new Date(t0).toISOString() },
+const label = (event, name, at) => ({ event, label: { name }, created_at: iso(at) });
+const readyEvents = [
+  label("labeled", "ready-to-ship", t0 + 100_000),
+  label("unlabeled", "ready-to-ship", t0 + 150_000),
+  label("labeled", "ready-to-ship", t0 + 200_000),
+  label("unlabeled", "ready-to-ship", t0 + 310_000),
+  label("labeled", "other", t0),
 ];
 
-const runs = (t0) => ({
-  workflow_runs: [
-    { conclusion: "failure", updated_at: new Date(t0 + 320_000).toISOString() },
-    { conclusion: "success", updated_at: new Date(t0 + 360_000).toISOString() },
-  ],
-});
+const RUNS = [
+  { name: "Test", conclusion: "success", updated_at: iso(t0 + 305_000) },
+  { name: "Check and deploy", conclusion: "failure", updated_at: iso(t0 + 320_000) },
+  { name: "Check and deploy", conclusion: "success", updated_at: iso(t0 + 360_000) },
+];
 
-function fakeGitHub(t0) {
+function fakeGitHub({ pulls = [pull()], runs = RUNS, calls = [] } = {}) {
   return async (path) => {
-    if (path.includes("/pulls?")) return [pull()];
-    if (path.includes("/events")) return readyEvents(t0);
-    if (path.includes("/actions/runs")) return runs(t0);
+    calls.push(path);
+    if (path.includes("/pulls?")) return pulls;
+    if (path.includes("/events")) return readyEvents;
+    if (path.includes("/actions/runs")) return { workflow_runs: runs };
     throw new Error(`unexpected ${path}`);
   };
 }
 
 describe("ingest", () => {
   it("reads every signal Claude Code sent, tagged with the session and repo", () => {
-    const logs = logRows(JSON.parse(fixture("logs")));
-    const points = metricRows(JSON.parse(fixture("metrics")));
-    const spans = spanRows(JSON.parse(fixture("traces")));
-    assert.ok(logs.some((r) => r.name === "tool_result"));
-    assert.ok(logs.some((r) => r.name === "subagent_completed"));
-    assert.ok(points.some((r) => r.metric === "claude_code.cost.usage" && r.value > 0));
+    const logs = logRows(body("logs"));
+    const points = metricRows(body("metrics"));
+    const spans = spanRows(body("traces"));
+    assert.deepEqual([...new Set(logs.map((r) => r.name))].sort(), [
+      "api_request",
+      "assistant_response",
+      "managed_settings_resolved",
+      "plugin_loaded",
+      "subagent_completed",
+      "tool_decision",
+      "tool_result",
+      "user_prompt",
+    ]);
+    const cost = points.filter((r) => r.metric === "claude_code.cost.usage");
+    assert.equal(Math.round(cost.reduce((sum, r) => sum + r.value, 0) * 1e4) / 1e4, 0.2406);
     assert.ok(spans.some((r) => r.name === "claude_code.interaction"));
-    for (const row of [
-      ...logs.filter((r) => r.name !== "managed_settings_resolved"),
-      ...points,
-      ...spans,
-    ]) {
-      assert.equal(row.session, SESSION);
-      if (row.name !== "plugin_loaded") assert.equal(row.repo, REPO);
+    for (const row of [...logs, ...points, ...spans]) assert.equal(row.session, SESSION);
+    const startup = /^(plugin_loaded|managed_settings_resolved)$/;
+    for (const row of [...logs.filter((r) => !startup.test(r.name)), ...points, ...spans]) {
+      assert.equal(row.repo, REPO);
     }
   });
 
-  it("drops identity and content, keeping only commands, paths and names from tool input", () => {
-    const stored = JSON.stringify([
-      ...logRows(JSON.parse(fixture("logs"))),
-      ...metricRows(JSON.parse(fixture("metrics"))),
-      ...spanRows(JSON.parse(fixture("traces"))),
-    ]);
-    for (const key of [
-      "user.email",
-      "user.account_uuid",
-      "organization.id",
-      '"prompt"',
-      '"response"',
-    ]) {
-      assert.ok(!stored.includes(key), key);
+  it("drops identity and content from every stored attribute", () => {
+    const rows = [
+      ...logRows(body("logs")),
+      ...metricRows(body("metrics")),
+      ...spanRows(body("traces")),
+    ];
+    for (const row of rows) {
+      for (const key of [...DROPPED, "prompt", "prompt_text", "response"]) {
+        assert.ok(!(key in row.attrs), `${key} on ${row.name ?? row.metric}`);
+      }
     }
-    const results = logRows(JSON.parse(fixture("logs"))).filter((r) => r.name === "tool_result");
+    const results = logRows(body("logs")).filter((r) => r.name === "tool_result");
     const input = (tool) =>
       JSON.parse(results.find((r) => r.attrs.tool_name === tool).attrs.tool_input);
     assert.deepEqual(input("Bash"), { command: "echo hello" });
@@ -134,115 +163,246 @@ describe("ingest", () => {
     assert.equal(keptToolFields("not json"), undefined);
     assert.equal(keptToolFields('{"file_path":"a.ts","content":"x"}'), '{"file_path":"a.ts"}');
   });
+
+  it("skips a record with no timestamp instead of failing the batch", () => {
+    const logs = JSON.parse(fixture("logs"));
+    const first = logs.resourceLogs[0].scopeLogs[0].logRecords[0];
+    delete first.timeUnixNano;
+    delete first.observedTimeUnixNano;
+    assert.equal(logRows(redact(logs)).length, logRows(body("logs")).length - 1);
+  });
 });
 
 describe("storage", () => {
-  it("stores rows and rolls cost up by week, and prunes by age", () => {
+  it("keeps the raw payload redacted, and stores a resent batch once", () => {
     const { db, cleanup } = tempDb();
-    const now = firstTs() + DAY;
-    loadFixtures(db, now);
-    const count = (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-    assert.ok(count("events") > 0 && count("points") > 0 && count("spans") > 0);
-    const weekly = db
-      .prepare("SELECT value FROM weekly WHERE metric = 'claude_code.cost.usage'")
-      .get();
-    const points = db
-      .prepare("SELECT SUM(value) AS v FROM points WHERE metric = 'claude_code.cost.usage'")
-      .get();
-    assert.ok(Math.abs(weekly.value - points.v) < 1e-9);
-    prune(db, now + 31 * DAY);
-    assert.equal(count("raw"), 0);
-    assert.ok(count("events") > 0);
-    prune(db, now + 400 * DAY);
-    assert.equal(count("events") + count("points") + count("spans"), 0);
-    assert.ok(count("weekly") > 0);
+    assert.equal(ingest(db, "metrics", fixture("metrics"), t0), true);
+    assert.equal(ingest(db, "metrics", fixture("metrics"), t0 + 5000), false);
+    const raw = db.prepare("SELECT body FROM raw").all();
+    assert.equal(raw.length, 1);
+    for (const key of DROPPED) assert.ok(!raw[0].body.includes(`"${key}"`), key);
+    assert.ok(!raw[0].body.includes("dev@example.com"));
+    const weekly = costSum(db, "weekly");
+    assert.ok(Math.abs(costSum(db, "points") - weekly) < 1e-9);
+    ingest(db, "metrics", `${fixture("metrics")} `, t0);
+    assert.ok(Math.abs(costSum(db, "weekly") - 2 * weekly) < 1e-9);
+    cleanup();
+  });
+
+  it("prunes raw after 30 days and rows after a year, keeping weekly sums", () => {
+    const { db, cleanup } = tempDb();
+    loadFixtures(db);
+    assert.equal(prunedAt(db), 0);
+    prune(db, t0 + 31 * DAY);
+    assert.equal(count(db, "raw"), 0);
+    assert.ok(count(db, "events") > 0);
+    assert.equal(prunedAt(db), t0 + 31 * DAY);
+    prune(db, t0 + 400 * DAY);
+    assert.equal(count(db, "events") + count(db, "points") + count(db, "spans"), 0);
+    assert.ok(count(db, "weekly") > 0);
     cleanup();
   });
 });
 
 describe("GitHub", () => {
   it("reads the session line and tier from a PR body", () => {
-    assert.equal(
-      sessionFromBody(`x https://claude.ai/code/session_A\ny https://claude.ai/code/session_B`),
-      "B",
-    );
+    const two = "x https://claude.ai/code/session_A\ny https://claude.ai/code/session_B";
+    assert.equal(sessionFromBody(two), "B");
     assert.equal(sessionFromBody("no session"), null);
     assert.equal(tierFromBody("**Tier:** go-ahead, yes"), "go-ahead");
     assert.equal(tierFromBody(""), null);
   });
 
-  it("counts send-backs before the merge and takes the successful deploy", () => {
-    const t0 = firstTs();
-    const row = prRow(REPO, pull(), readyEvents(t0), runs(t0).workflow_runs);
+  it("counts send-backs before the merge only, and takes the last ready label", () => {
+    const row = prRow(REPO, pull(), readyEvents);
     assert.equal(row.sendBacks, 1);
     assert.equal(row.readyAt, t0 + 200_000);
-    assert.equal(row.deployedAt, t0 + 360_000);
     assert.equal(row.session, SESSION);
     assert.equal(row.tier, "look");
+    assert.equal(row.mergeSha, "abc123");
+    assert.equal(prRow(REPO, pull({ merged_at: null, state: "open" }), readyEvents).mergeSha, null);
   });
 
-  it("syncs PRs, joins them to session cost, and fills a deploy that lands later", async () => {
+  it("takes the deploy time from a successful deploy workflow run, not CI", () => {
+    assert.equal(deployTime(RUNS, /deploy/i), t0 + 360_000);
+    assert.equal(deployTime(RUNS.slice(0, 2), /deploy/i), null);
+    assert.equal(deployTime(RUNS, /^Test$/), t0 + 305_000);
+  });
+
+  it("checks a merge's runs once per sync, and fills a deploy that lands later", async () => {
     const { db, cleanup } = tempDb();
-    const t0 = firstTs();
-    loadFixtures(db, t0);
-    const noDeployYet = async (path) =>
-      path.includes("/actions/runs") ? { workflow_runs: [] } : fakeGitHub(t0)(path);
-    await syncRepo(db, noDeployYet, REPO, t0 + DAY);
+    loadFixtures(db);
+    const calls = [];
+    await syncRepo(db, fakeGitHub({ runs: [], calls }), REPO, t0 + DAY);
+    assert.equal(calls.filter((c) => c.includes("/actions/runs")).length, 1);
     assert.equal(db.prepare("SELECT deployed_at FROM prs").get().deployed_at, null);
-    await syncRepo(
-      db,
-      async (path) => (path.includes("/pulls?") ? [] : fakeGitHub(t0)(path)),
-      REPO,
-      t0 + DAY,
-    );
+    await syncRepo(db, fakeGitHub({ pulls: [] }), REPO, t0 + DAY);
     const s = summary(db, { from: t0 - DAY, repo: REPO });
     assert.equal(s.merged, 1);
-    assert.ok(s.costPerPr > 0);
     assert.equal(s.prs[0].deployed_at, t0 + 360_000);
+    assert.ok(s.costPerPr > 0);
     assert.equal(s.sendBackRate, 1);
     assert.equal(s.unshipped, 0);
-    db.prepare(
-      `INSERT INTO prs (repo, number, title, url, created_at, merged_at, state, updated_at)
-       VALUES (?, 8, 'No telemetry', 'u', ?, ?, 'merged', ?)`,
-    ).run(REPO, t0, t0 + 1000, t0);
-    const withUntracked = summary(db, { from: t0 - DAY, repo: REPO });
-    assert.equal(withUntracked.merged, 2);
-    assert.equal(withUntracked.costPerPr, s.costPerPr);
-    assert.equal(withUntracked.promptsPerPr, s.promptsPerPr);
+    cleanup();
+  });
+
+  it("checks an old merge's deploy once, then leaves it", async () => {
+    const { db, cleanup } = tempDb();
+    const old = t0 - 30 * DAY;
+    const pulls = [pull({ merged_at: iso(old), created_at: iso(old - 1), updated_at: iso(old) })];
+    const calls = [];
+    await syncRepo(db, fakeGitHub({ pulls, runs: [], calls }), REPO, t0);
+    await syncRepo(db, fakeGitHub({ pulls: [], runs: [], calls }), REPO, t0 + 1000);
+    assert.equal(calls.filter((c) => c.includes("/actions/runs")).length, 1);
+    cleanup();
+  });
+
+  it("pages through a PR's events", async () => {
+    const { db, cleanup } = tempDb();
+    const many = Array.from({ length: 100 }, () => label("labeled", "other", t0));
+    const get = async (path) => {
+      if (path.includes("/pulls?")) return [pull()];
+      if (path.includes("/events")) return path.endsWith("page=1") ? many : readyEvents;
+      return { workflow_runs: [] };
+    };
+    await syncRepo(db, get, REPO, t0 + DAY);
+    assert.equal(db.prepare("SELECT send_backs FROM prs").get().send_backs, 1);
+    cleanup();
+  });
+});
+
+describe("metrics", () => {
+  it("gives null stages and lead where a time is missing or out of order", () => {
+    const pr = { started_at: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
+    assert.deepEqual(stagesOf(pr), { working: null, review: null, queue: 15, deploy: null });
+    assert.equal(leadOf({ started_at: 1, created_at: 5, merged_at: 9, deployed_at: 11 }), 10);
+    assert.equal(leadOf({ started_at: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
+  });
+
+  it("flags loops, compactions and API errors at their thresholds, and sessions with no PR", () => {
+    const { db, cleanup } = tempDb();
+    const times = (n, event) => Array.from({ length: n }, () => addEvent(db, event));
+    const bash = { name: "tool_result", tool: "Bash", toolInput: "a" };
+    times(WATCH.repeatedCommand, { ...bash, session: "loop" });
+    times(WATCH.repeatedCommand - 1, { ...bash, session: "fine" });
+    times(WATCH.compactions, { name: "compaction", session: "compact" });
+    times(WATCH.compactions - 1, { name: "compaction", session: "fine" });
+    times(WATCH.apiErrors, { name: "api_error", session: "errors" });
+    times(WATCH.apiErrors - 1, { name: "api_error", session: "fine" });
+    ["loop", "compact", "errors", "fine"].forEach((session, i) =>
+      addPr(db, { number: i, session }),
+    );
+    addCost(db, { session: "orphan", value: 2 });
+    const range = { from: t0 - DAY };
+    const flagged = (list) => list.map((w) => `${w.session}: ${w.signal}`).sort();
+    const expected = [
+      "compact: 2 compactions",
+      "errors: 3 API errors",
+      "loop: Same command ×5",
+      "orphan: No PR opened",
+    ];
+    assert.deepEqual(flagged(watchList(db, range)), expected);
+    assert.deepEqual(flagged(watchList(db, { ...range, repo: REPO })), expected);
+    assert.deepEqual(flagged(watchList(db, { ...range, repo: "other/repo" })), []);
+    cleanup();
+  });
+
+  it("sums cost by attribute per repo, taking an untagged session's repo from its PR", () => {
+    const { db, cleanup } = tempDb();
+    addCost(db, { session: "a", value: 1, attrs: { "skill.name": "review" } });
+    addCost(db, { session: "a", value: 2 });
+    addCost(db, { session: "b", repo: null, value: 4, attrs: { "skill.name": "review" } });
+    addCost(db, { session: "c", repo: "other/repo", value: 8, attrs: { "skill.name": "review" } });
+    addPr(db, { number: 1, session: "b" });
+    const mine = costBy(db, { from: t0 - DAY, repo: REPO }, "skill.name");
+    assert.deepEqual([...mine].sort(), [
+      ["", 2],
+      ["review", 5],
+    ]);
+    assert.equal(costBy(db, { from: t0 - DAY }, "skill.name").get("review"), 13);
+    cleanup();
+  });
+
+  it("buckets cost per merged PR into whole weeks ending now", () => {
+    const now = t0 + 56 * DAY;
+    const prs = [
+      { merged_at: now - 56 * DAY, cost: 1 },
+      { merged_at: now - 7 * DAY - 1, cost: 3 },
+      { merged_at: now - 7 * DAY, cost: 5 },
+      { merged_at: now - 1, cost: 7 },
+    ];
+    const weeks = weeklyCostPerPr(prs, now);
+    assert.deepEqual(
+      weeks.map((w) => w.value),
+      [1, null, null, null, null, null, 3, 6],
+    );
+    assert.equal(weeks[7].count, 2);
+  });
+
+  it("builds a session timeline from its spans and events", () => {
+    const { db, cleanup } = tempDb();
+    loadFixtures(db);
+    const t = timeline(db, SESSION);
+    assert.equal(t.working.length, 1);
+    assert.equal(t.waiting.length, 2);
+    assert.deepEqual(
+      t.subagents.map((s) => s.attrs.subagent_type),
+      ["general-purpose"],
+    );
+    assert.equal(t.slowestTool.tool, "Agent");
+    assert.equal(t.hooks.runs, 0);
+    assert.equal(t.permissionAsks, 0);
     cleanup();
   });
 });
 
 describe("query", () => {
-  it("refuses anything but one read", () => {
-    assert.equal(readOnlyProblem("select 1"), null);
-    assert.match(readOnlyProblem("delete from events"), /only SELECT/);
-    assert.match(readOnlyProblem("select 1; select 2"), /one statement/);
-    assert.match(readOnlyProblem("with x as (select 1) insert into raw select 1"), /write/);
-  });
+  const cases = [
+    ["select 1", null],
+    ["  with x as (select 1) select * from x", null],
+    ["explain query plan select 1", null],
+    ["select replace(name, 'a', 'b') from events", null],
+    ["select 'update' as word", null],
+    ["", /required/],
+    ["delete from events", /only SELECT/],
+    ["select 1; attach database 'x' as y", /ATTACH/],
+    ["select name from pragma_table_info('events')", null],
+    ["explain pragma writable_schema = 1", /PRAGMA/],
+  ];
+  for (const [sql, problem] of cases) {
+    it(`${problem ? "refuses" : "allows"} ${JSON.stringify(sql)}`, () => {
+      const found = readOnlyProblem(sql);
+      if (problem) assert.match(found, problem);
+      else assert.equal(found, null);
+    });
+  }
 
-  it("caps rows on a read-only connection", () => {
+  it("caps rows, refuses writes on the read-only connection, and returns SQL errors", () => {
     const { db, path, cleanup } = tempDb();
-    loadFixtures(db, Date.now());
-    const result = runQuery(openReadOnly(path), "select name from events", 2);
-    assert.equal(result.rows.length, 2);
-    assert.equal(result.truncated, true);
-    assert.throws(() => openReadOnly(path).exec("delete from events"));
+    loadFixtures(db);
+    const ro = openReadOnly(path);
+    const capped = runQuery(ro, "select name from events", 2);
+    assert.equal(capped.rows.length, 2);
+    assert.equal(capped.truncated, true);
+    assert.match(runQuery(ro, "select nope from events").error, /no such column/);
+    assert.match(runQuery(ro, "with x as (select 1) delete from events").error, /readonly|syntax/i);
+    assert.throws(() => ro.exec("delete from events"));
     cleanup();
   });
 });
 
 describe("auth", () => {
-  it("accepts its own signed cookie until it expires", () => {
+  it("accepts its own signed cookie for the allowed login until it expires", () => {
     const cookie = sessionCookie("s3cret", "octo", 0).split(";")[0];
     const req = { headers: { cookie } };
-    assert.equal(signedInLogin(req, "s3cret", 1), "octo");
-    assert.equal(signedInLogin(req, "other", 1), null);
-    assert.equal(signedInLogin(req, "s3cret", 31 * DAY), null);
-    assert.equal(
-      signedInLogin({ headers: { cookie: cookie.replace("octo", "evil") } }, "s3cret", 1),
-      null,
-    );
+    assert.equal(signedInLogin(req, "s3cret", "Octo", 1), "octo");
+    assert.equal(signedInLogin(req, "s3cret", "someone-else", 1), null);
+    assert.equal(signedInLogin(req, "other", "octo", 1), null);
+    assert.equal(signedInLogin(req, "s3cret", "octo", 31 * DAY), null);
+    const forged = { headers: { cookie: cookie.replace("octo", "evil") } };
+    assert.equal(signedInLogin(forged, "s3cret", "evil", 1), null);
+    const malformed = { headers: { cookie: "ft_session=%E0%A4%A" } };
+    assert.equal(signedInLogin(malformed, "s3cret", "octo", 1), null);
   });
 
   it("checks the bearer token", () => {
@@ -251,14 +411,40 @@ describe("auth", () => {
     assert.equal(bearerOk({ headers: {} }, "t"), false);
     assert.equal(bearerOk({ headers: { authorization: "Bearer " } }, ""), false);
   });
+
+  const config = {
+    origin: "https://t.example",
+    clientId: "id",
+    clientSecret: "cs",
+    allowedLogin: "octo",
+  };
+  const callback = (state, cookieState = state) => ({
+    url: `/auth/callback?code=c&state=${state}`,
+    headers: { cookie: `ft_oauth_state=${cookieState}` },
+  });
+  const github =
+    ({ token = "gho_x", login = "octo" } = {}) =>
+    async (url) => ({
+      json: async () =>
+        String(url).includes("access_token") ? { access_token: token } : { login },
+    });
+
+  it("signs in only the allowed GitHub login, with a matching state", async () => {
+    assert.equal(await finishLogin(callback("s1"), config, github()), "octo");
+    assert.equal(await finishLogin(callback("s1"), config, github({ login: "OCTO" })), "OCTO");
+    assert.equal(await finishLogin(callback("s1"), config, github({ login: "mallory" })), null);
+    assert.equal(await finishLogin(callback("s1", "s2"), config, github()), null);
+    const noState = { url: "/auth/callback?code=c", headers: {} };
+    assert.equal(await finishLogin(noState, config, github()), null);
+    assert.equal(await finishLogin(callback("s1"), config, github({ token: null })), null);
+  });
 });
 
 describe("dashboard", () => {
   it("renders the overall and project pages from synced data", async () => {
     const { db, cleanup } = tempDb();
-    const t0 = firstTs();
-    loadFixtures(db, t0);
-    await syncRepo(db, fakeGitHub(t0), REPO, t0 + DAY);
+    loadFixtures(db);
+    await syncRepo(db, fakeGitHub(), REPO, t0 + DAY);
     const all = overview(db, { login: "octo", days: 30, now: t0 + DAY });
     assert.match(all, /All projects, last 30 days/);
     assert.match(all, /href="\/p\/example\/demo\?days=30"/);
@@ -266,6 +452,7 @@ describe("dashboard", () => {
     assert.match(one, /#7 Add a thing: sessions over time/);
     assert.match(one, /general-purpose/);
     assert.match(one, /class="pill look"/);
+    assert.match(one, /data-label="Lead time"/);
     cleanup();
   });
 
@@ -285,6 +472,8 @@ describe("server", () => {
   let server;
   let base;
   let tmp;
+  let app;
+  let githubCalls = 0;
   const config = {
     ingestToken: "ingest",
     sessionSecret: "secret",
@@ -292,13 +481,26 @@ describe("server", () => {
     clientId: "id",
     clientSecret: "client-secret",
     allowedLogin: "octo",
-    githubToken: null,
-    repos: [],
+    githubToken: "gh",
+    repos: [REPO],
+    deployWorkflow: /deploy/i,
+  };
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target.includes("login/oauth/access_token")) {
+      return { json: async () => ({ access_token: "t" }) };
+    }
+    if (target.endsWith("/user")) return { json: async () => ({ login: "octo" }) };
+    githubCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { ok: false, status: 503, json: async () => ({}) };
   };
 
   before(async () => {
     tmp = tempDb();
-    server = createServer(createApp(config, { db: tmp.db, readDb: openReadOnly(tmp.path) }));
+    loadFixtures(tmp.db);
+    app = createApp(config, { db: tmp.db, readDb: openReadOnly(tmp.path), fetchImpl });
+    server = createServer(app);
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     base = `http://127.0.0.1:${server.address().port}`;
   });
@@ -307,59 +509,100 @@ describe("server", () => {
     tmp.cleanup();
   });
 
-  const post = (path, body, token) =>
+  const post = (path, payload, token, headers = {}) =>
     fetch(`${base}${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...headers,
       },
-      body,
+      body: payload,
     });
+  const cookie = (login = "octo") => sessionCookie("secret", login).split(";")[0];
+  const gzip = { "content-encoding": "gzip" };
 
-  it("takes OTLP only with the token", async () => {
+  it("takes OTLP only with the token, gzipped or not, and refuses a bad body", async () => {
     assert.equal((await post("/v1/logs", fixture("logs"))).status, 401);
     assert.equal((await post("/v1/logs", fixture("logs"), "wrong")).status, 401);
-    for (const signal of ["logs", "metrics", "traces"]) {
-      assert.equal((await post(`/v1/${signal}`, fixture(signal), "ingest")).status, 200);
-    }
+    assert.equal((await post("/v1/traces", fixture("traces"), "ingest")).status, 200);
+    const zipped = gzipSync(`${fixture("metrics")} `);
+    assert.equal((await post("/v1/metrics", zipped, "ingest", gzip)).status, 200);
+    assert.equal((await post("/v1/logs", fixture("logs"), "ingest", gzip)).status, 400);
+    assert.equal((await post("/v1/logs", "not json", "ingest")).status, 400);
     assert.equal((await post("/v1/other", "{}", "ingest")).status, 405);
+    assert.equal((await fetch(`${base}/healthz`)).status, 200);
   });
 
   it("answers read-only queries with the token", async () => {
-    const res = await post(
-      "/query",
-      JSON.stringify({ sql: "select count(*) as n from events" }),
-      "ingest",
-    );
+    const ask = (sql, token = "ingest") => post("/query", JSON.stringify({ sql }), token);
+    const res = await ask("select count(*) as n from events");
     assert.equal(res.status, 200);
     assert.ok((await res.json()).rows[0].n > 0);
-    assert.equal(
-      (await post("/query", JSON.stringify({ sql: "drop table events" }), "ingest")).status,
-      400,
-    );
-    assert.equal((await post("/query", JSON.stringify({ sql: "select 1" }))).status, 401);
+    assert.equal((await ask("drop table events")).status, 400);
+    assert.equal((await ask("select nope")).status, 400);
+    assert.equal((await post("/query", "{", "ingest")).status, 400);
+    assert.equal((await ask("select 1", null)).status, 401);
   });
 
   it("serves the telemetry-query skill's script", async () => {
-    assert.deepEqual(parseArgs(["--limit", "3", "select 1"]), { statements: ["select 1"], limit: 3 });
-    assert.throws(() => parseArgs([]), /usage/);
+    const parsed = { statements: ["select 1"], limit: 3 };
+    assert.deepEqual(parseArgs(["--limit", "3", "select 1"]), parsed);
+    assert.deepEqual(parseArgs(["select 1", "--limit", "3"]), parsed);
+    for (const bad of [[], ["--limit", "0", "select 1"], ["--limit", "abc", "select 1"]]) {
+      assert.throws(() => parseArgs(bad), /usage/);
+    }
     const [result] = await query(base, ["select count(*) as n from points"], 5, "ingest");
     assert.ok(result.rows[0].n > 0);
     await assert.rejects(query(base, ["select 1"], 5, null), /401/);
+    await assert.rejects(query(base, ["select nope"], 5, "ingest"), /400 on "select nope"/);
   });
 
-  it("shows sign-in until a valid session cookie, then the dashboard", async () => {
-    assert.match(await (await fetch(`${base}/`)).text(), /Sign in with GitHub/);
-    const cookie = sessionCookie("secret", "octo").split(";")[0];
-    const res = await fetch(`${base}/?days=7`, { headers: { cookie } });
-    assert.match(await res.text(), /All projects, last 7 days/);
-    assert.equal((await fetch(`${base}/nope`, { headers: { cookie } })).status, 404);
+  it("shows sign-in on every page until a cookie for the allowed login", async () => {
+    for (const path of ["/", "/p/example/demo"]) {
+      for (const headers of [{}, { cookie: cookie("mallory") }]) {
+        const html = await (await fetch(`${base}${path}`, { headers })).text();
+        assert.match(html, /Sign in with GitHub/);
+        assert.doesNotMatch(html, /example\/demo|Merged PRs/);
+      }
+    }
+    const res = await fetch(`${base}/p/example/demo?days=7`, { headers: { cookie: cookie() } });
+    assert.match(await res.text(), /demo, last 7 days/);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    const missing = await fetch(`${base}/nope`, { headers: { cookie: cookie() } });
+    assert.equal(missing.status, 404);
+  });
+
+  it("signs in through GitHub and out again", async () => {
     const login = await fetch(`${base}/auth/login`, { redirect: "manual" });
-    assert.match(
-      login.headers.get("location"),
-      /^https:\/\/github\.com\/login\/oauth\/authorize\?client_id=id/,
+    assert.match(login.headers.get("location"), /^https:\/\/github\.com\/login\/oauth\/authorize/);
+    const state = login.headers.get("set-cookie").match(/ft_oauth_state=([^;]+)/)[1];
+    const back = await fetch(`${base}/auth/callback?code=c&state=${state}`, {
+      redirect: "manual",
+      headers: { cookie: `ft_oauth_state=${state}` },
+    });
+    assert.equal(back.status, 302);
+    const set = back.headers.getSetCookie();
+    assert.ok(set.some((c) => c.startsWith("ft_session=octo.")));
+    assert.ok(set.some((c) => c.startsWith("ft_oauth_state=;")));
+    const refused = await fetch(`${base}/auth/callback?code=c&state=x`, {
+      headers: { cookie: "ft_oauth_state=y" },
+    });
+    assert.equal(refused.status, 403);
+    const out = await fetch(`${base}/auth/logout`, { method: "POST", redirect: "manual" });
+    assert.match(out.headers.get("set-cookie"), /ft_session=;.*Max-Age=0/);
+  });
+
+  it("renders from stored data while one GitHub sync runs, even when GitHub fails", async () => {
+    githubCalls = 0;
+    const page = () => fetch(`${base}/`, { headers: { cookie: cookie() } });
+    const loads = await Promise.all([page(), page(), page()]);
+    assert.deepEqual(
+      loads.map((r) => r.status),
+      [200, 200, 200],
     );
-    assert.equal((await fetch(`${base}/healthz`)).status, 200);
+    await app.startSyncIfStale();
+    assert.equal(githubCalls, 1);
+    assert.equal((await page()).status, 200);
   });
 });

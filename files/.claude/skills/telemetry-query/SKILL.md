@@ -18,7 +18,9 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "se
 - `NODE_USE_ENV_PROXY=1` makes Node's fetch use the session's proxy. It does nothing where there
   is none.
 - The collector accepts one `SELECT`, `WITH` or `EXPLAIN` per request on a read-only
-  connection. Write keywords are refused even inside a string literal: reword the query.
+  connection. `ATTACH`, `DETACH` and `PRAGMA` are refused even inside a string literal (the
+  `pragma_…()` table functions are fine). A query blocks the collector while it runs: filter on
+  `session`, `ts`, `name` or `metric`, which are indexed.
 
 ## Tables
 
@@ -31,7 +33,10 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "se
 | `points` | metric data point, a delta (`metric`: `claude_code.cost.usage`, …): sum them |
 | `spans`  | trace span (`claude_code.interaction`, `.tool`, `.tool.blocked_on_user`, …)  |
 | `prs`    | pull request synced from GitHub: stage times, tier, send-backs, deploy       |
-| `weekly` | cost and token sums per repo and week, kept after rows age out               |
+| `weekly` | metric sums per repo and week, kept after rows age out                       |
+| `raw`    | received OTLP payload, redacted like the rows; expires first                 |
+| `sync`   | repo and when its PRs were last synced                                       |
+| `meta`   | `pruned_at`: when retention last ran                                         |
 
 - `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the
   part after `session_` in a PR body's last `https://claude.ai/code/session_…` line, and

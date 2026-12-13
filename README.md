@@ -104,11 +104,14 @@ project moves to a new tag when it syncs from it.
 (metrics, events, traces), syncs your repos' pull requests from GitHub, and serves a dashboard
 behind GitHub sign-in: cost per merged PR, lead time by stage, send-backs, tiers, and a
 timeline per PR, overall and per project. Off until you set it up; nothing in this repo names
-your collector. No dependencies: Node 24 with `node:sqlite`, one machine, SQLite on a volume.
+your collector. No dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.13
+and later), one machine, SQLite on a volume.
 
-What it keeps: tool inputs only as commands, file paths and skill or subagent names (file
-contents and subagent prompts are dropped); no prompt or response text; no user or org ids.
-Raw payloads 30 days, rows a year, weekly cost and token sums for good.
+What it keeps, in every table including the raw payloads: tool inputs only as commands, file
+paths and skill or subagent names (file contents and subagent prompts are dropped); no prompt or
+response text; no user or org ids. A Bash command can still carry a secret typed into it, and it
+is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
+`telemetry/db.mjs`: raw payloads expire first, rows later, and weekly sums of every metric stay.
 
 ### Setting it up
 
@@ -124,6 +127,9 @@ Raw payloads 30 days, rows a year, weekly cost and token sums for good.
      GITHUB_CLIENT_ID=… GITHUB_CLIENT_SECRET=… GITHUB_TOKEN=… ALLOWED_LOGIN=<your login> \
      PUBLIC_ORIGIN=https://<app>.fly.dev TELEMETRY_REPOS=<owner/repo,owner/repo>
    ```
+
+   A PR's deploy time is when the first successful push run on its merge commit whose workflow
+   name matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
 
 3. Deploys: repository variable `TELEMETRY_FLY_APP=<app>` and secret `FLY_API_TOKEN` (a deploy
    token for it) on your copy of this repo; `.github/workflows/telemetry-deploy.yml` deploys
