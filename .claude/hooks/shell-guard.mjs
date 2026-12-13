@@ -15,16 +15,18 @@ const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
 const PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+push\b/;
 const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 const SWITCHES =
-  /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|no-progress|thin|no-thin)|--[\w-]+=.*)$/;
+  /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|thin|signed|no-[\w-]+)|--[\w-]+=.*)$/;
 const PLAIN_REF = /^\+?(?!.*\/\/)[\w./-]+(?::[\w./-]+)?$/;
 const PLAIN_PATH = /^[\w./-]+$/;
 const CD = /^\(?\s*cd\s+(\S+)$/;
 const MOVES = /\b(?:cd|pushd|popd)\b/;
-const REPO_OPTION = /^--(?:git-dir|work-tree|namespace)\b/;
-const PUSH_CONFIG = /^(?:remote|push|url|branch)\./i;
+const REPO_OPTION = /^--(?:git-dir|work-tree|namespace|config-env)\b/;
+const PUSH_CONFIG = /^(?:remote|push|url|branch|core|include|includeif)\./i;
 const SCOPED = /[(){}]|\|\|/;
 const GIT_ENV = /\bGIT_\w*=/;
 const UNKNOWN = Symbol("unknown folder");
+const REDIRECT = /^\d*(?:[<>]|&>)/;
+const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
 export function guardFor(config) {
   const main = escape(config.defaultBranch);
@@ -69,6 +71,20 @@ function pushDir(dir, invocation) {
   );
 }
 
+function argsOf(text) {
+  const args = [];
+  const words = text.trim().split(/\s+/);
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word.startsWith("#")) break;
+    if (BARE_REDIRECT.test(word)) i++;
+    else if (!REDIRECT.test(word)) args.push(word);
+  }
+  return args
+    .map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, "")))
+    .filter(Boolean);
+}
+
 function pushes(command) {
   const found = [];
   let dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
@@ -76,17 +92,13 @@ function pushes(command) {
     const words = part.trim();
     const m = part.match(PUSH);
     if (m) {
-      const args = part
-        .slice(m.index + m[0].length)
-        .trim()
-        .split(/\s+/)
-        .map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, "")))
-        .filter(Boolean);
+      const args = argsOf(part.slice(m.index + m[0].length));
       found.push({ dir: GIT_ENV.test(part) ? UNKNOWN : pushDir(dir, m[0]), args });
     } else if (MOVES.test(words)) {
       const cd = words.match(CD);
       dir = cd ? enter(dir, cd[1]) : UNKNOWN;
     }
+    if (GIT_ENV.test(part)) dir = UNKNOWN;
   }
   return found;
 }

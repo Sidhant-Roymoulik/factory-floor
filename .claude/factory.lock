@@ -7,7 +7,7 @@
     ".claude/hooks/local.mjs": "a7fe899a83783921d9560b4c266de61f2bb39141f2dfdf990a7298a78a377a65",
     ".claude/hooks/owed.mjs": "5d28d2bb02267b828929818a4aff1352c89fc9bfa56eb5a354f6215a2ef2fb6f",
     ".claude/hooks/setup.mjs": "63accce680e515b9885f40e72becbbfa61021c55ff1f6c92b61bf66d3bcb520c",
-    ".claude/hooks/shell-guard.mjs": "8e5939f249dd4d9f391dd6f85efa3e9e42eb84abc9f257676b5b82a02cdfff79",
+    ".claude/hooks/shell-guard.mjs": "e49e57177bc7de1b7f4d7701e088ce890c8dc6e6b1d677389068d563bc9a8716",
     ".claude/hooks/stop-check.mjs": "3e843761d0240d30ed111d6bdbd33063105602140a0d313ab7a182ee9d358b3d",
     ".claude/rules/factory.md": "38604b10d45562fd209ca241348edd1cab125983a2c66985cb2ae62734b39845",
     ".claude/skills/release-captain/SKILL.md": "e0fa26300d917b27a6f1569252eb572071d0e673da940d696dccef48cd7e751e",

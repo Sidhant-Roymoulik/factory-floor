@@ -129,7 +129,6 @@ test("a push the guard can't read asks", () => {
   const mainHere = { ".": "main", feat: "claude/topic", "/repo/feat": "claude/topic" };
   for (const command of [
     "git push --recurse-submodules check origin",
-    "git push --signed origin topic",
     "B=main; git push origin $B",
     "git push origin 'refs/heads/*:refs/heads/*'",
     "git push origin heads/main",
@@ -170,6 +169,11 @@ test("a push the guard can't read asks", () => {
     "git push origin feat:main>/dev/null",
     "git push origin feat:main# c",
     'git push origin "feat:$(echo main)"',
+    "git push origin feat:main 2>&1",
+    "git push origin claude/x > out main",
+    "git --config-env=remote.origin.push=X push origin",
+    "git -c core.worktree=main push",
+    "export GIT_DIR=main/.git; git push",
   ]) {
     assert.equal(asks(command, featHere), true, command);
   }
@@ -180,6 +184,12 @@ test("a push the guard can't read asks", () => {
     "git status && cd /repo/feat && git push",
     "cd /repo && git -C feat push",
     "git -C '/repo/feat' push",
+    "git push -u origin claude/x 2>&1",
+    "git push origin claude/x >/dev/null 2>&1",
+    "git push origin claude/x 2> err.txt",
+    "git push origin claude/x # note main",
+    "git push --no-recurse-submodules origin claude/x",
+    "git push --signed origin claude/x",
   ]) {
     assert.equal(asks(command, mainHere), false, command);
   }
@@ -199,6 +209,7 @@ test("the hook resolves a push's folder against the session's folder", async () 
     const load = () => parse(BASE);
     const decided = async (command, cwd = root) => (await decide("Bash", command, cwd, load))[0];
     assert.equal(await decided("cd feat && git push"), undefined);
+    assert.equal(await decided("cd feat && git push origin HEAD 2>&1"), undefined);
     assert.equal(await decided("git -C feat push origin HEAD"), undefined);
     assert.equal(await decided("git push"), "ask");
     assert.equal(await decided("cd .. && git push", join(root, "feat")), "ask");
