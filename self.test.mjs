@@ -20,9 +20,17 @@ const BASE = {
 };
 const parse = (config) => parseConfig(JSON.stringify(config));
 
-test("factory-floor's own config and rules parse", () => {
-  assert.equal(parseConfig(read(".claude/factory.json")).slug, "factory-floor");
-  assert.ok(parseRules(read(".claude/project/owed.json")).length > 0);
+test("factory-floor's own config parses, and its synced copy owes only the user's yes", () => {
+  parseConfig(read(".claude/factory.json"));
+  const rules = parseRules(read(".claude/project/owed.json"));
+  for (const path of [".claude/settings.json", ".claude/hooks/shell-guard.mjs"]) {
+    assert.deepEqual(
+      owedFor(rules, [path]).map((o) => o.kind),
+      ["yes"],
+      path,
+    );
+  }
+  assert.ok(owedFor(rules, ["sync.mjs"]).some((o) => o.name === "correctness"));
 });
 
 test("captain is optional, and names its cloud environment when given", () => {

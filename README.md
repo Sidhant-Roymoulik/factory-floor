@@ -7,8 +7,8 @@ The factory is a set of files under a project's `.claude/`: hook engines that ga
 deploys, say what a change owes before it ships, and check code when a turn ends; the `review`
 skill with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release
 queue: `stage-release`, where every session ends with a PR ready to ship, and `release-captain`,
-the one session that lands those PRs one deploy at a time (or the owner, in a project with no
-captain). Every session also
+the session that lands those PRs one deploy at a time; a project with no captain has its owner
+merge them. Every session also
 follows the working rules in `.claude/rules/factory.md`. Each project
 keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
 
@@ -88,7 +88,8 @@ project moves to a new tag when it syncs from it.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in
   `guard.checks`.
 - `.claude/project/owed.json`: what a change owes before it ships, by changed path: which
-  reviewers, and which changes need the user's go-ahead.
+  reviewers, and which changes need the user's go-ahead. Its optional `generated` list names paths
+  no reviewer is owed for, such as a copy sync writes.
 - `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory
   reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
   `<name>.md` with no factory prompt is a reviewer only the project has.

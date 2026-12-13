@@ -20,7 +20,17 @@
   },
   "userYes": {
     "factory engines and skills": {
-      "paths": ["files/.claude/**", "hooks.json", "sync.mjs", "action.yml"]
+      "paths": [
+        "files/.claude/**",
+        "hooks.json",
+        "sync.mjs",
+        "action.yml",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**",
+        ".claude/settings.json"
+      ]
     },
     "workflows": { "paths": [".github/**"] },
     "this project's factory data": { "paths": [".claude/factory.json", ".claude/project/**"] }

@@ -95,8 +95,8 @@ lists only this task's commits. Push them, and any later commits, with
 `git push origin HEAD:refs/heads/claude/<topic>`, and open the PR with `--head claude/<topic>`. The
 next `git pull --rebase` drops them once they land.
 
-Once the PR is open, rebase again only if it is sent back for a conflict. That rebase
-needs `git push --force-with-lease origin HEAD`, and conflict fixes owe a new review.
+Once the PR is open, rebase again only if it is sent back for a conflict. That rebase needs
+`git push --force-with-lease origin HEAD`, and conflict fixes owe a new review.
 
 ## 7. Pay what the change owes
 
@@ -132,7 +132,8 @@ change for the user's look, never skip one the tier asks for.
    result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
    push, and pay again what the fix owes (step 7).
 
-3. Mark it ready. With a captain, label it too. With none, leave the label off: the owner merges.
+3. Mark it ready (a cloud session with no captain leaves it a draft: "In a cloud container").
+   With a captain, label it too. With none, leave the label off: the owner merges.
 
    ```sh
    gh pr ready <N>
@@ -177,14 +178,14 @@ landing (the user dropped it): tell the user and wait.
 ## In a cloud container
 
 GraphQL is refused, so `gh pr` fails. Use REST. With a captain, open the PR non-draft (marking a
-draft ready is GraphQL only): the missing label keeps it off the queue. With none, nothing would
-keep the owner from merging it early, so open it as a draft (`-F draft=true`), and at step 8 tell
-the user it is ready to mark ready and merge.
+draft ready is GraphQL only): the missing label keeps it off the queue. With no captain, nothing
+would keep the owner from merging it early, so open it as a draft (add `-F draft=true` below), and
+at step 8 tell the user it is ready to mark ready and merge.
 
 ```sh
 R=repos/<repo>                                             # repo in .claude/factory.json
 B="$(git rev-parse --git-dir)/PR_BODY_TMP"
-gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" --jq .number
+gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" --jq .number   # no captain: add -F draft=true
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
 gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI

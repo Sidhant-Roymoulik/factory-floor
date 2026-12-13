@@ -41,9 +41,9 @@ export function loadRules(file = fileURLToPath(new URL(`../../${RULES}`, import.
 export function parseRules(text) {
   const raw = JSON.parse(text);
   return [
-    ...Object.entries(raw.reviewers)
-      .map(([name, r]) => [name, { ...r, except: [...(r.except ?? []), ...(raw.generated ?? [])] }])
-      .map(toRule("review")),
+    ...Object.entries(raw.reviewers).map(([name, r]) =>
+      toRule("review")([name, { ...r, except: [...(r.except ?? []), ...(raw.generated ?? [])] }]),
+    ),
     ...Object.entries(raw.userYes).map(toRule("yes")),
   ];
 }
