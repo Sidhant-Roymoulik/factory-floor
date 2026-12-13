@@ -1,6 +1,6 @@
 ---
 name: stage-release
-description: "Stage, check and commit the current task's changes, open them as a draft PR, pay what it owes on the pushed branch, then mark the PR ready, label it ready-to-ship and wake the release captain. Every session ends here; only the release captain pushes to main. Works on Windows Git Bash and Linux."
+description: "Stage, check and commit the current task's changes, open them as a draft PR, pay what it owes on the pushed branch, then mark the PR ready and hand it off: labeled ready-to-ship for the release captain, or, in a project with no captain, to its owner to merge. Every session ends here; no session pushes to main. Works on Windows Git Bash and Linux."
 allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
 ---
 
@@ -11,8 +11,9 @@ its `repo`, and "the project's steps" are the named sections under "The project'
 of this skill, filled in as the skill loads; a section the project lacks is skipped. A push to
 `main` is a production deploy (the project's `## Deploy`). Every session commits where it is (the
 main checkout, its own worktree or a cloud container), opens a draft PR (step 6), pays what it owes
-on that PR (step 7) and queues it (step 8). **Only the release captain pushes to `main`**
-(`release-captain`).
+on that PR (step 7) and hands it off (step 8): to the release captain's queue, or, where
+`.claude/factory.json` has no `captain`, to the owner, who merges. **No session pushes to `main`**:
+only the release captain (`release-captain`) or the owner lands a PR.
 
 ## 1. Check where you are
 
@@ -77,7 +78,7 @@ that names `main` or runs from `main`; a push to this task's own branch runs wit
 its own and never route around the gate. Write the body file first: what the change does
 (`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mjs --print`), and any field the project's
 `## PR body` names. A cloud session ends the body with its `https://claude.ai/code/session_…` line and
-keeps it last through step 8: the captain messages that session on a send-back. Step 8 adds the rest.
+keeps it last through step 8: a send-back reaches that session through it. Step 8 adds the rest.
 
 ```sh
 git rev-parse HEAD             # note it; the quick check is owed only if the rebase changes it
@@ -94,13 +95,13 @@ lists only this task's commits. Push them, and any later commits, with
 `git push origin HEAD:refs/heads/claude/<topic>`, and open the PR with `--head claude/<topic>`. The
 next `git pull --rebase` drops them once they land.
 
-Once the PR is open, rebase again only if the captain sends it back for a conflict. That rebase
+Once the PR is open, rebase again only if it is sent back for a conflict. That rebase
 needs `git push --force-with-lease origin HEAD`, and conflict fixes owe a new review.
 
 ## 7. Pay what the change owes
 
 `node .claude/hooks/owed.mjs --print` lists it and the change's tier. Pay it on the
-pushed PR, each part shown in the chat. The captain doesn't redo the review unless its rebase
+pushed PR, each part shown in the chat. A captain doesn't redo the review unless its rebase
 changes code. The tier comes from the rules, never from this session: you may hold a
 change for the user's look, never skip one the tier asks for.
 
@@ -113,7 +114,7 @@ change for the user's look, never skip one the tier asks for.
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each
   go-ahead listed. An auto tier asks for none.
 
-## 8. Hand off to the queue
+## 8. Hand it off
 
 1. Add these to the body, then run `gh pr edit <N> --body-file "$(git rev-parse --git-dir)/PR_BODY_TMP"`:
    - **Review:** the verdict, and how each confirmed finding was resolved;
@@ -131,16 +132,14 @@ change for the user's look, never skip one the tier asks for.
    result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
    push, and pay again what the fix owes (step 7).
 
-3. Mark it ready and label it. A project whose `.claude/factory.json` has no `captain` has no
-   queue: its owner merges. Mark it ready, leave the label off, tell the user "PR #<N> is ready
-   for you to merge: <url>", and stop; skip 4.
+3. Mark it ready. With a captain, label it too. With none, leave the label off: the owner merges.
 
    ```sh
    gh pr ready <N>
    gh pr edit <N> --add-label ready-to-ship
    ```
 
-4. Wake the captain, the cloud session titled "Release captain" (`release-captain`) with
+4. With a captain, wake it: the cloud session titled "Release captain" (`release-captain`) with
    "PR #<N> is ready to ship: <url>". A captain already shipping picks the PR up when it reads
    the queue again.
    - **Cloud:** `send_message` with `session_name: "Release captain"` and no `session_id` lists
@@ -154,31 +153,33 @@ change for the user's look, never skip one the tier asks for.
    - **Local:** `SendMessage` to the "Release captain" row of `ListAgents`. If it isn't listed,
      tell the user the PR is queued and no captain is running.
 
-Then stop. Report the PR link and that it is queued. Never push to `main` or watch a deploy.
+Then stop. Report the PR link and that it is queued, or, with no captain, "PR #<N> is ready for
+you to merge". Never push to `main` or watch a deploy.
 
 ## After the hand-off
 
-With no captain, the owner merging the PR is the landing: on the merge, archive as below, and
-on review comments, fix and redo step 8. Otherwise, if the captain sends the PR back, it removes
-the label and comments on the PR what failed. A cloud
-session also gets that text as a direct message; a local session sees it only when the user
-brings it back.
-Fix it here, then check, commit and push to the same branch. Pay what it owes again if the fix
-changed reviewed code, then redo step 8.
+A PR comes back when the captain sends it back (it removes the label and comments on the PR what
+failed, and a cloud session also gets the text as a direct message) or, with no captain, when the
+owner asks for changes on it. A local session sees either only when the user brings it back. Fix
+it here, then check, commit and push to the same branch. Pay what it owes again if the fix changed
+reviewed code, then redo step 8.
 
-A merged or closed PR hasn't shipped yet: its deploy can still fail or be rolled back. A local
-session is archived by the desktop app's auto-archive setting. A cloud session stays until the
-captain's message says the PR landed and prod answered; then, if `git status --porcelain` and
+It has landed when the captain's message says the PR landed and prod answered, or, with no
+captain, when the owner merges it. Until then a merged or closed PR hasn't shipped: its deploy can
+still fail or be rolled back. A local session is archived by the desktop app's auto-archive
+setting. A cloud session stays until the PR has landed; then, if `git status --porcelain` and
 `git log @{u}..` are both empty, call `archive_session` with this session's id (`get_session`
-gives it). The captain's message is the user's instruction to archive. Otherwise don't: tell the
-user what is unpushed. If the captain's message says the
-deploy failed, do what its comment says: a new PR from `main` for a merged PR, a new commit on
-this branch for one still open. A PR closed without a captain's message (the user dropped it): tell the user and wait.
+gives it). The landing is the user's instruction to archive. Otherwise don't: tell the user what
+is unpushed. If the captain's message says the deploy failed, do what its comment says: a new PR
+from `main` for a merged PR, a new commit on this branch for one still open. A PR closed without
+landing (the user dropped it): tell the user and wait.
 
 ## In a cloud container
 
-GraphQL is refused, so `gh pr` fails. Use REST, and open the PR non-draft (marking a draft ready is
-GraphQL only): the missing label keeps it off the queue.
+GraphQL is refused, so `gh pr` fails. Use REST. With a captain, open the PR non-draft (marking a
+draft ready is GraphQL only): the missing label keeps it off the queue. With none, nothing would
+keep the owner from merging it early, so open it as a draft (`-F draft=true`), and at step 8 tell
+the user it is ready to mark ready and merge.
 
 ```sh
 R=repos/<repo>                                             # repo in .claude/factory.json
@@ -187,7 +188,7 @@ gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<t
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
 gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
-gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, the label: instead of both commands
+gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, the label (with a captain): instead of both commands
 ```
 
 # The project's steps

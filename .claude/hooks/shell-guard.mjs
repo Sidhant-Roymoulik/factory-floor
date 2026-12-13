@@ -95,6 +95,7 @@ function tierAt(cwd, sha, config) {
 }
 
 function captainLands(command, branch, tierOf, p) {
+  if (!p.config.captain) return false;
   const merge = command.match(p.captainMerge);
   if (merge) return branch() === `ship/${merge[1]}` && tierOf(merge[2]) !== "go-ahead";
   return (

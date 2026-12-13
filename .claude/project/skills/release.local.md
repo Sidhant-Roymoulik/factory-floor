@@ -1,8 +1,9 @@
 # factory-floor's release steps
 
-No captain: the owner merges each PR. A merge to `main` tags `v<version>` when `package.json`'s
-version is new (`.github/workflows/test.yml`); a change under `telemetry/` also deploys the
-owner's collector where `TELEMETRY_FLY_APP` is set (`.github/workflows/telemetry-deploy.yml`).
+## Deploy
+
+A merge to `main` releases as README "Releasing" says, and a change under `telemetry/` deploys the
+owner's collector (README "Telemetry").
 
 ## Checks
 
@@ -11,8 +12,7 @@ npm test
 node sync.mjs --target . --check
 ```
 
-The quick check is the same: there is no build. Run `npx prettier --check` on the files you
-changed; there is no lint.
+The quick check is the same: there is no build or lint.
 
 ## PR body
 

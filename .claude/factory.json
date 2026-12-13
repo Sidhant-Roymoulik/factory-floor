@@ -1,5 +1,5 @@
 {
-  "$comment": "factory-floor's data for the factory engines in .claude/hooks, which sync.mjs copies here from files/.claude. No captain: the owner merges. README.md \"Running the factory on itself\" says how a change to files/ reaches this copy.",
+  "$comment": "factory-floor's data for the factory engines in .claude/hooks. README.md \"Running the factory on itself\" explains this copy.",
   "project": "factory-floor",
   "repo": "Sidhant-Roymoulik/factory-floor",
   "defaultBranch": "main",
