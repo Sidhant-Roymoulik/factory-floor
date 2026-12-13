@@ -13,7 +13,9 @@ const FIELDS = /\s(?:-[fF]|--field|--raw-field|--input)\s/;
 const QUOTED = /(\s-\w*c\s+|\beval\s+)?(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g;
 const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
 const PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+push\b/;
-const REFSPEC = (arg) => !arg.startsWith("-") && arg.includes(":") && !/:\/\/|@/.test(arg);
+const PUSH_VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
+const WORK_DIR =
+  /\bgit(?:\.exe)?\s+-C\s+("[^"]*"|'[^']*'|\S+)|^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*&&/;
 
 export function guardFor(config) {
   const main = escape(config.defaultBranch);
@@ -103,6 +105,19 @@ function captainLands(command, branch, tierOf, p) {
   );
 }
 
+export function workDir(raw) {
+  const m = raw.match(WORK_DIR);
+  return m ? (m[1] ?? m[2]).replace(/^["']|["']$/g, "") : null;
+}
+
+function namesTarget(args) {
+  const positional = args.filter(
+    (a, i) => !a.startsWith("-") && !PUSH_VALUE_FLAGS.has(args[i - 1]),
+  );
+  const refs = positional.slice(1);
+  return refs.length > 0 && !refs.some((r) => /^\+?(?:HEAD|@)$/.test(r));
+}
+
 export function gate(
   raw,
   branch = () => null,
@@ -113,12 +128,15 @@ export function gate(
   if (captainLands(raw.trim(), branch, tierOf, p)) return null;
   const command = unquoted(raw);
   const main = config.defaultBranch;
-  const from = () => (/\bgit(?:\.exe)?\s+-C\b/.test(command) ? null : branch()) || main;
+  const from = () => {
+    const current = branch(workDir(raw));
+    return current === "" ? null : (current ?? main);
+  };
   const lands =
     p.lands.test(command) ||
     writesMain(command, p.apiMain) ||
     pushArgs(command).some(
-      (args) => args.some((a) => p.toMain.test(a)) || (!args.some(REFSPEC) && from() === main),
+      (args) => args.some((a) => p.toMain.test(a)) || (!namesTarget(args) && from() === main),
     );
   return lands
     ? `${config.project} gate: this command can land on ${main} or deploy to prod (${config.policyDoc}).`
@@ -180,7 +198,7 @@ export async function decide(tool, command, cwd, load = loadConfig) {
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
   const ask = gate(
     command,
-    () => currentBranch(cwd),
+    (dir) => currentBranch(dir ? resolve(cwd, dir) : cwd),
     (sha) => tierAt(cwd, sha, config),
     guard,
   );

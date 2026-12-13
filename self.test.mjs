@@ -85,3 +85,36 @@ test("generated paths owe no reviewer, but still owe the user's yes", () => {
   assert.deepEqual(owed([".claude/hooks/owed.mjs"]), ["yes guardrails"]);
   assert.deepEqual(owed(["sync.mjs"]), ["review correctness"]);
 });
+test("a push is judged by the branch it names, or else the branch of the folder it runs in", () => {
+  const guard = guardFor(parse(BASE));
+  const asks = (command, branches) =>
+    gate(
+      command,
+      (dir) => branches[dir ?? "."] ?? null,
+      () => "go-ahead",
+      guard,
+    ) !== null;
+  const onMain = { ".": "main" };
+  assert.equal(asks("git push origin claude/topic", onMain), false);
+  assert.equal(asks("git push -q -u origin claude/topic", onMain), false);
+  assert.equal(asks("git push origin HEAD:refs/heads/claude/topic", onMain), false);
+  for (const command of [
+    "git push",
+    "git push origin",
+    "git push origin HEAD",
+    "git push origin @",
+    "git push -o ci.skip origin",
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push --all origin",
+  ]) {
+    assert.equal(asks(command, onMain), true, command);
+  }
+  const elsewhere = { ".": "", "/repo/other": "claude/topic" };
+  assert.equal(asks("cd /repo/other && git push", elsewhere), false);
+  assert.equal(asks("git -C /repo/other push origin HEAD", elsewhere), false);
+  assert.equal(asks("cd /repo/other && git push", { ".": "", "/repo/other": "main" }), true);
+  assert.equal(asks("git push", { ".": "" }), false, "a detached HEAD is not main");
+  assert.equal(asks("git push", {}), true, "an unreadable branch asks");
+  assert.equal(asks("git push origin main", { ".": "claude/topic" }), true);
+});
