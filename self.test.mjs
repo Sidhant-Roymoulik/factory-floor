@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseConfig } from "./files/.claude/hooks/config.mjs";
 import { owedFor, parseRules } from "./files/.claude/hooks/owed.mjs";
-import { gate, guardFor } from "./files/.claude/hooks/shell-guard.mjs";
+import { decide, gate, guardFor } from "./files/.claude/hooks/shell-guard.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const BASE = {
@@ -117,4 +120,72 @@ test("a push is judged by the branch it names, or else the branch of the folder 
   assert.equal(asks("git push", { ".": "" }), false, "a detached HEAD is not main");
   assert.equal(asks("git push", {}), true, "an unreadable branch asks");
   assert.equal(asks("git push origin main", { ".": "claude/topic" }), true);
+});
+
+test("a push the guard can't read is judged as if it runs from main", () => {
+  const guard = guardFor(parse(BASE));
+  const asks = (command, branches) =>
+    gate(command, (dir) => branches[dir ?? "."] ?? null, () => "go-ahead", guard) !== null;
+  const mainHere = { ".": "main", feat: "claude/topic", "/repo/feat": "claude/topic" };
+  for (const command of [
+    "git push --recurse-submodules check origin",
+    "git push --signed origin topic",
+    "B=main; git push origin $B",
+    "git push origin 'refs/heads/*:refs/heads/*'",
+    "git push origin heads/main",
+    "git push origin +HEAD",
+    "git push origin +@",
+    "git -C feat status && git push",
+    "cd feat && git push && cd .. && git push",
+    "(cd feat && git push); git push",
+    "git --git-dir=feat/.git push",
+    "pushd feat && git push",
+    'cd "my feat" && git push',
+  ]) {
+    assert.equal(asks(command, mainHere), true, command);
+  }
+  const featHere = { ".": "claude/topic", main: "main", "/repo/main": "main" };
+  for (const command of [
+    "cd main; git push",
+    "cd main\ngit push",
+    "(cd main && git push)",
+    "git -c a=b -C main push",
+    "git status && cd /repo/main && git push",
+    "cd feat && git -C ../main push",
+  ]) {
+    assert.equal(asks(command, featHere), true, command);
+  }
+  for (const command of [
+    "git push -o ci.skip --repo origin origin topic",
+    "git push --push-option=x -u origin topic",
+    "git push --receive-pack git-rp origin topic",
+    "git status && cd /repo/feat && git push",
+    "cd /repo && git -C feat push",
+    "git -C '/repo/feat' push",
+  ]) {
+    assert.equal(asks(command, mainHere), false, command);
+  }
+  const onMaster = guardFor(parse({ ...BASE, defaultBranch: "master" }));
+  assert.notEqual(gate("git push", () => "master", () => "go-ahead", onMaster), null);
+  assert.equal(gate("git push", () => "main", () => "go-ahead", onMaster), null);
+});
+
+test("the hook resolves a push's folder against the session's folder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guard-"));
+  try {
+    const run = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    run(root, "init", "-q", "-b", "main");
+    run(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+    run(root, "worktree", "add", "-q", "-b", "claude/topic", "feat");
+    mkdirSync(join(root, "plain"));
+    const load = () => parse(BASE);
+    const decided = async (command, cwd = root) => (await decide("Bash", command, cwd, load))[0];
+    assert.equal(await decided("cd feat && git push"), undefined);
+    assert.equal(await decided("git -C feat push origin HEAD"), undefined);
+    assert.equal(await decided("git push"), "ask");
+    assert.equal(await decided("cd .. && git push", join(root, "feat")), "ask");
+    assert.equal(await decided("cd plain && git push"), "ask");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
