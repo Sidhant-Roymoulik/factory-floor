@@ -71,8 +71,9 @@ Settings → Actions → General → Access to allow the owner's repositories, a
 ## Releasing
 
 Versions follow semver and stay at `0.x.y`: a minor bump may break a project, a patch never does.
-A PR bumps `version` in `package.json`; once it merges, tag that commit `v<version>` (CI fails a
-tag that doesn't match). Tags never move. A project moves to a new tag when it syncs from it.
+A PR bumps `version` in `package.json`; once it merges and CI passes on `main`, CI tags that
+commit `v<version>`. A tag pushed by hand must match `version`, or CI fails. Tags never move. A
+project moves to a new tag when it syncs from it.
 
 ## A project's side
 
