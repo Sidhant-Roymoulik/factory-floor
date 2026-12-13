@@ -15,7 +15,7 @@ import { SIGNAL_NAMES, ingest, openDb, openReadOnly, prune, prunedAt } from "./d
 import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.mjs";
 import { runQuery } from "./query.mjs";
 
-const MAX_BODY = 10 * 1024 * 1024;
+const MAX_BODY = 4 * 1024 * 1024;
 const SYNC_EVERY = 5 * 60_000;
 const PRUNE_EVERY = 86_400_000;
 
@@ -67,8 +67,10 @@ function readBody(req) {
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) reject(Object.assign(new Error("body too large"), { status: 413 }));
-      else chunks.push(chunk);
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error("body too large"), { status: 413 }));
+        req.destroy();
+      } else chunks.push(chunk);
     });
     req.on("end", () => {
       try {
@@ -84,10 +86,12 @@ function readBody(req) {
 async function readJson(req) {
   const text = await readBody(req);
   try {
-    return JSON.parse(text || "{}");
+    const value = JSON.parse(text || "{}");
+    if (value && typeof value === "object") return value;
   } catch {
     throw badRequest("body is not JSON");
   }
+  throw badRequest("body is not a JSON object");
 }
 
 const HARDENING = {
@@ -105,6 +109,7 @@ const redirect = (res, location, cookie) =>
 export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => Date.now() }) {
   const get = config.githubToken ? githubClient(config.githubToken, fetchImpl) : null;
   let syncing = null;
+  let triedAt = 0;
 
   function pruneIfDue() {
     if (now() - prunedAt(db) > PRUNE_EVERY) prune(db, now());
@@ -121,7 +126,10 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
   }
 
   function startSyncIfStale() {
-    if (!get || syncing || now() - (lastSync(db) ?? 0) < SYNC_EVERY) return syncing;
+    if (!get || syncing || now() - Math.max(lastSync(db) ?? 0, triedAt) < SYNC_EVERY) {
+      return syncing;
+    }
+    triedAt = now();
     syncing = syncAll().finally(() => {
       syncing = null;
     });

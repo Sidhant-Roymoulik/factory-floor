@@ -52,8 +52,14 @@ function costGroups(db, { from, repo }, key) {
     .filter((row) => !repo || row.repo === repo);
 }
 
-const spend = (db, range) =>
-  costGroups(db, range, "session").map(({ key, ...row }) => ({ session: key, ...row }));
+function spend(db, range) {
+  const bySession = new Map();
+  for (const { key, repo, cost } of costGroups(db, range, "session")) {
+    const seen = bySession.get(key);
+    bySession.set(key, { session: key, repo: seen?.repo ?? repo, cost: (seen?.cost ?? 0) + cost });
+  }
+  return [...bySession.values()];
+}
 
 export function summary(db, { from, repo }, prs = mergedPrs(db, { from, repo })) {
   const shipped = new Set(prs.map((p) => p.session).filter(Boolean));

@@ -69,7 +69,7 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 @media (max-width:640px){
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
 .leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
-.cols span:nth-child(even){visibility:hidden}
+.cols span:nth-child(odd){visibility:hidden}
 table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}

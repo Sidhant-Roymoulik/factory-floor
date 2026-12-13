@@ -164,6 +164,17 @@ describe("ingest", () => {
     assert.equal(keptToolFields('{"file_path":"a.ts","content":"x"}'), '{"file_path":"a.ts"}');
   });
 
+  it("skips a span or metric missing a required field", () => {
+    const traces = JSON.parse(fixture("traces"));
+    delete traces.resourceSpans[0].scopeSpans[0].spans[0].traceId;
+    assert.equal(spanRows(redact(traces)).length, spanRows(body("traces")).length - 1);
+    const metrics = JSON.parse(fixture("metrics"));
+    const first = metrics.resourceMetrics[0].scopeMetrics[0].metrics[0];
+    const dropped = (first.sum?.dataPoints ?? []).length;
+    delete first.name;
+    assert.equal(metricRows(redact(metrics)).length, metricRows(body("metrics")).length - dropped);
+  });
+
   it("skips a record with no timestamp instead of failing the batch", () => {
     const logs = JSON.parse(fixture("logs"));
     const first = logs.resourceLogs[0].scopeLogs[0].logRecords[0];
@@ -293,6 +304,7 @@ describe("metrics", () => {
       addPr(db, { number: i, session }),
     );
     addCost(db, { session: "orphan", value: 2 });
+    addCost(db, { session: "orphan", repo: null, value: 3 });
     const range = { from: t0 - DAY };
     const flagged = (list) => list.map((w) => `${w.session}: ${w.signal}`).sort();
     const expected = [
@@ -302,6 +314,7 @@ describe("metrics", () => {
       "orphan: No PR opened",
     ];
     assert.deepEqual(flagged(watchList(db, range)), expected);
+    assert.equal(watchList(db, range).find((w) => w.session === "orphan").cost, 5);
     assert.deepEqual(flagged(watchList(db, { ...range, repo: REPO })), expected);
     assert.deepEqual(flagged(watchList(db, { ...range, repo: "other/repo" })), []);
     cleanup();
@@ -342,6 +355,14 @@ describe("metrics", () => {
   it("builds a session timeline from its spans and events", () => {
     const { db, cleanup } = tempDb();
     loadFixtures(db);
+    addEvent(db, { name: "hook_execution_complete", session: SESSION });
+    addEvent(db, { name: "tool_decision", session: SESSION });
+    db.prepare(
+      "UPDATE events SET attrs = json_object('duration_ms', 1500) WHERE name = 'hook_execution_complete'",
+    ).run();
+    db.prepare(
+      "UPDATE events SET attrs = json_object('source', 'user_temporary') WHERE name = 'tool_decision' AND attrs = '{}'",
+    ).run();
     const t = timeline(db, SESSION);
     assert.equal(t.working.length, 1);
     assert.equal(t.waiting.length, 2);
@@ -350,8 +371,8 @@ describe("metrics", () => {
       ["general-purpose"],
     );
     assert.equal(t.slowestTool.tool, "Agent");
-    assert.equal(t.hooks.runs, 0);
-    assert.equal(t.permissionAsks, 0);
+    assert.deepEqual({ ...t.hooks }, { runs: 1, ms: 1500 });
+    assert.equal(t.permissionAsks, 1);
     cleanup();
   });
 });
@@ -366,6 +387,7 @@ describe("query", () => {
     ["", /required/],
     ["delete from events", /only SELECT/],
     ["select 1; attach database 'x' as y", /ATTACH/],
+    ["select 1; detach database y", /DETACH/],
     ["select name from pragma_table_info('events')", null],
     ["explain pragma writable_schema = 1", /PRAGMA/],
   ];
@@ -385,7 +407,7 @@ describe("query", () => {
     assert.equal(capped.rows.length, 2);
     assert.equal(capped.truncated, true);
     assert.match(runQuery(ro, "select nope from events").error, /no such column/);
-    assert.match(runQuery(ro, "with x as (select 1) delete from events").error, /readonly|syntax/i);
+    assert.match(runQuery(ro, "with x as (select 1) delete from events").error, /readonly/);
     assert.throws(() => ro.exec("delete from events"));
     cleanup();
   });
@@ -473,7 +495,6 @@ describe("server", () => {
   let base;
   let tmp;
   let app;
-  let githubCalls = 0;
   const config = {
     ingestToken: "ingest",
     sessionSecret: "secret",
@@ -491,7 +512,6 @@ describe("server", () => {
       return { json: async () => ({ access_token: "t" }) };
     }
     if (target.endsWith("/user")) return { json: async () => ({ login: "octo" }) };
-    githubCalls++;
     await new Promise((resolve) => setTimeout(resolve, 20));
     return { ok: false, status: 503, json: async () => ({}) };
   };
@@ -530,6 +550,9 @@ describe("server", () => {
     assert.equal((await post("/v1/metrics", zipped, "ingest", gzip)).status, 200);
     assert.equal((await post("/v1/logs", fixture("logs"), "ingest", gzip)).status, 400);
     assert.equal((await post("/v1/logs", "not json", "ingest")).status, 400);
+    assert.equal((await post("/v1/logs", '{"resourceLogs":[]}', "ingest")).status, 200);
+    assert.equal((await post("/v1/logs", "null", "ingest")).status, 400);
+    assert.equal((await post("/query", "null", "ingest")).status, 400);
     assert.equal((await post("/v1/other", "{}", "ingest")).status, 405);
     assert.equal((await fetch(`${base}/healthz`)).status, 200);
   });
@@ -593,16 +616,43 @@ describe("server", () => {
     assert.match(out.headers.get("set-cookie"), /ft_session=;.*Max-Age=0/);
   });
 
-  it("renders from stored data while one GitHub sync runs, even when GitHub fails", async () => {
-    githubCalls = 0;
-    const page = () => fetch(`${base}/`, { headers: { cookie: cookie() } });
+  it("renders from stored data while one GitHub sync runs, and waits before retrying a failure", async () => {
+    const own = tempDb();
+    loadFixtures(own.db);
+    let clock = t0;
+    let calls = 0;
+    const failing = async () => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { ok: false, status: 503, json: async () => ({}) };
+    };
+    const ownApp = createApp(config, {
+      db: own.db,
+      readDb: openReadOnly(own.path),
+      fetchImpl: failing,
+      now: () => clock,
+    });
+    const ownServer = createServer(ownApp);
+    await new Promise((resolve) => ownServer.listen(0, "127.0.0.1", resolve));
+    const page = () =>
+      fetch(`http://127.0.0.1:${ownServer.address().port}/`, {
+        headers: { cookie: sessionCookie("secret", "octo", clock).split(";")[0] },
+      });
     const loads = await Promise.all([page(), page(), page()]);
     assert.deepEqual(
       loads.map((r) => r.status),
       [200, 200, 200],
     );
-    await app.startSyncIfStale();
-    assert.equal(githubCalls, 1);
-    assert.equal((await page()).status, 200);
+    await ownApp.startSyncIfStale();
+    assert.equal(calls, 1);
+    await page();
+    await ownApp.startSyncIfStale();
+    assert.equal(calls, 1);
+    clock += 6 * 60_000;
+    await page();
+    await ownApp.startSyncIfStale();
+    assert.equal(calls, 2);
+    ownServer.close();
+    own.cleanup();
   });
 });

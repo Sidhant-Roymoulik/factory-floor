@@ -136,7 +136,9 @@ const SIGNALS = {
 export const SIGNAL_NAMES = Object.keys(SIGNALS);
 
 export function ingest(db, signal, text, now = Date.now()) {
-  const body = redact(JSON.parse(text));
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object") throw new SyntaxError("not a JSON object");
+  const body = redact(parsed);
   const hash = createHash("sha256").update(`${signal}\n${text}`).digest("hex");
   return inTransaction(db, () => {
     const stored = db

@@ -139,7 +139,7 @@ export function metricRows(body) {
     ({ record, parent, ...r }) => {
       const ts = nanosToMs(record.timeUnixNano);
       const value = Number(record.asDouble ?? record.asInt ?? 0);
-      return timed({ ...r, ts, metric: parent.name, value }, ts, value);
+      return parent.name ? timed({ ...r, ts, metric: parent.name, value }, ts, value) : [];
     },
   );
 }
@@ -147,6 +147,7 @@ export function metricRows(body) {
 export function spanRows(body) {
   return [...records(body.resourceSpans, "scopeSpans", (s) => each(s.spans))].flatMap(
     ({ record, parent, ...r }) => {
+      if (!record.traceId || !record.spanId || !record.name) return [];
       const start = nanosToMs(record.startTimeUnixNano);
       const end = nanosToMs(record.endTimeUnixNano);
       return timed(

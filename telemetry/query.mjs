@@ -10,7 +10,7 @@ export function readOnlyProblem(sql) {
   return null;
 }
 
-export function runQuery(db, sql, limit = 200) {
+export function runQuery(db, sql, limit) {
   const problem = readOnlyProblem(sql);
   if (problem) return { error: problem };
   const cap = Math.min(Math.max(1, Number(limit) || 200), MAX_ROWS);
