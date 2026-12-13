@@ -1,6 +1,6 @@
 {
   "name": "factory-floor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "An agent-run software factory for Claude Code, synced into each project's .claude/",
   "license": "MIT",

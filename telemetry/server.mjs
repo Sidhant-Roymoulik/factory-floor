@@ -1,0 +1,216 @@
+import { createServer } from "node:http";
+import { gunzipSync } from "node:zlib";
+
+import {
+  CLEAR_STATE_COOKIE,
+  SIGN_OUT_COOKIE,
+  bearerOk,
+  finishLogin,
+  sessionCookie,
+  signedInLogin,
+  startLogin,
+} from "./auth.mjs";
+import { RANGES, overview, project, signInPage } from "./dashboard.mjs";
+import { SIGNAL_NAMES, ingest, openDb, openReadOnly, prune, prunedAt } from "./db.mjs";
+import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.mjs";
+import { runQuery } from "./query.mjs";
+
+const MAX_BODY = 4 * 1024 * 1024;
+const SYNC_EVERY = 5 * 60_000;
+const PRUNE_EVERY = 86_400_000;
+
+export function configFromEnv(env = process.env) {
+  const required = [
+    "INGEST_TOKEN",
+    "SESSION_SECRET",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "ALLOWED_LOGIN",
+    "PUBLIC_ORIGIN",
+  ];
+  const missing = required.filter((k) => !env[k]);
+  if (missing.length) throw new Error(`missing ${missing.join(", ")}`);
+  return {
+    dbPath: env.DB_PATH ?? "/data/telemetry.db",
+    port: Number(env.PORT ?? 8080),
+    ingestToken: env.INGEST_TOKEN,
+    sessionSecret: env.SESSION_SECRET,
+    origin: env.PUBLIC_ORIGIN,
+    clientId: env.GITHUB_CLIENT_ID,
+    clientSecret: env.GITHUB_CLIENT_SECRET,
+    allowedLogin: env.ALLOWED_LOGIN,
+    githubToken: env.GITHUB_TOKEN ?? null,
+    deployWorkflow: env.DEPLOY_WORKFLOW
+      ? new RegExp(env.DEPLOY_WORKFLOW, "i")
+      : DEFAULT_DEPLOY_WORKFLOW,
+    repos: (env.TELEMETRY_REPOS ?? "")
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean),
+  };
+}
+
+const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+function decode(req, buffer) {
+  if (req.headers["content-encoding"] !== "gzip") return buffer.toString("utf8");
+  try {
+    return gunzipSync(buffer, { maxOutputLength: MAX_BODY }).toString("utf8");
+  } catch {
+    throw badRequest("body is not gzip within the size limit");
+  }
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error("body too large"), { status: 413 }));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(decode(req, Buffer.concat(chunks)));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function readJson(req) {
+  const text = await readBody(req);
+  try {
+    const value = JSON.parse(text || "{}");
+    if (value && typeof value === "object") return value;
+  } catch {
+    throw badRequest("body is not JSON");
+  }
+  throw badRequest("body is not a JSON object");
+}
+
+const HARDENING = {
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "frame-ancestors 'none'",
+  "referrer-policy": "same-origin",
+};
+const send = (res, status, body, headers = {}) =>
+  res.writeHead(status, { ...HARDENING, ...headers }).end(body);
+const sendJson = (res, status, value) =>
+  send(res, status, JSON.stringify(value), { "content-type": "application/json" });
+const redirect = (res, location, cookie) =>
+  send(res, 302, "", { location, ...(cookie ? { "set-cookie": cookie } : {}) });
+
+export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => Date.now() }) {
+  const get = config.githubToken ? githubClient(config.githubToken, fetchImpl) : null;
+  let syncing = null;
+  let triedAt = 0;
+
+  function pruneIfDue() {
+    if (now() - prunedAt(db) > PRUNE_EVERY) prune(db, now());
+  }
+
+  async function syncAll() {
+    for (const repo of config.repos) {
+      try {
+        await syncRepo(db, get, repo, now(), config.deployWorkflow);
+      } catch (error) {
+        console.error(`sync ${repo}: ${error.message}`);
+      }
+    }
+  }
+
+  function startSyncIfStale() {
+    if (!get || syncing || now() - Math.max(lastSync(db) ?? 0, triedAt) < SYNC_EVERY) {
+      return syncing;
+    }
+    triedAt = now();
+    syncing = syncAll().finally(() => {
+      syncing = null;
+    });
+    return syncing;
+  }
+
+  const routes = {
+    "GET /healthz": (req, res) => send(res, 200, "ok"),
+    "POST /query": async (req, res) => {
+      if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
+      const { sql, limit } = await readJson(req);
+      const result = runQuery(readDb, sql, limit);
+      return sendJson(res, result.error ? 400 : 200, result);
+    },
+    "GET /auth/login": (req, res) => {
+      const { location, cookie } = startLogin(config.clientId, config.origin);
+      return redirect(res, location, cookie);
+    },
+    "GET /auth/callback": async (req, res) => {
+      const login = await finishLogin(req, config, fetchImpl);
+      if (!login) return send(res, 403, "This dashboard is not yours to open.");
+      return send(res, 302, "", {
+        location: "/",
+        "set-cookie": [sessionCookie(config.sessionSecret, login, now()), CLEAR_STATE_COOKIE],
+      });
+    },
+    "POST /auth/logout": (req, res) => redirect(res, "/", SIGN_OUT_COOKIE),
+  };
+
+  async function dashboard(req, res, url) {
+    const login = signedInLogin(req, config.sessionSecret, config.allowedLogin, now());
+    if (!login) return send(res, 200, signInPage(), { "content-type": "text/html; charset=utf-8" });
+    pruneIfDue();
+    startSyncIfStale();
+    const asked = Number(url.searchParams.get("days"));
+    const days = RANGES.includes(asked) ? asked : 30;
+    const match = url.pathname.match(/^\/p\/([\w.-]+\/[\w.-]+)$/);
+    if (url.pathname !== "/" && !match) return send(res, 404, "not found");
+    const html = match
+      ? project(db, {
+          login,
+          days,
+          repo: match[1],
+          prNumber: Number(url.searchParams.get("pr")) || null,
+          now: now(),
+        })
+      : overview(db, { login, days, now: now() });
+    return send(res, 200, html, { "content-type": "text/html; charset=utf-8" });
+  }
+
+  const app = async (req, res) => {
+    const url = new URL(req.url, config.origin);
+    try {
+      const signal = url.pathname.match(/^\/v1\/(\w+)$/)?.[1];
+      if (req.method === "POST" && SIGNAL_NAMES.includes(signal)) {
+        if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
+        const text = await readBody(req);
+        pruneIfDue();
+        try {
+          ingest(db, signal, text, now());
+        } catch (error) {
+          if (error instanceof SyntaxError) throw badRequest("body is not JSON");
+          throw error;
+        }
+        return sendJson(res, 200, {});
+      }
+      const route = routes[`${req.method} ${url.pathname}`];
+      if (route) return await route(req, res);
+      if (req.method === "GET") return await dashboard(req, res, url);
+      return send(res, 405, "method not allowed");
+    } catch (error) {
+      if (!error.status) console.error(error);
+      return send(res, error.status ?? 500, error.status ? error.message : "internal error");
+    }
+  };
+  return Object.assign(app, { startSyncIfStale });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const config = configFromEnv();
+  const db = openDb(config.dbPath);
+  const app = createApp(config, { db, readDb: openReadOnly(config.dbPath) });
+  createServer(app).listen(config.port, () => console.log(`factory-telemetry on :${config.port}`));
+}

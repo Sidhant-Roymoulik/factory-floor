@@ -20,6 +20,7 @@ keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory 
 | `sync.mjs`      | Copies `files/` into a project and merges the hooks.                            |
 | `action.yml`    | The CI check a project pins: `sync.mjs --check` from that release.              |
 | `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
+| `telemetry/`    | Optional collector and dashboard for your own sessions; never synced.           |
 
 ## Syncing a project
 
@@ -96,6 +97,65 @@ project moves to a new tag when it syncs from it.
   The review skill pastes each reviewer's file into its task.
 - `.claude/factory.lock`: committed, written by sync.
 - The engines' tests: in the project for now, run against its own `factory.json` and rules.
+
+## Telemetry (optional)
+
+`telemetry/` is a small app you deploy for yourself: it receives Claude Code's OpenTelemetry
+(metrics, events, traces), syncs your repos' pull requests from GitHub, and serves a dashboard
+behind GitHub sign-in: cost per merged PR, lead time by stage, send-backs, tiers, and a
+timeline per PR, overall and per project. Off until you set it up; nothing in this repo names
+your collector. No dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.13
+and later), one machine, SQLite on a volume.
+
+What it keeps, in every table including the raw payloads: tool inputs only as commands, file
+paths and skill or subagent names (file contents and subagent prompts are dropped); no prompt or
+response text; no user or org ids. A Bash command can still carry a secret typed into it, and it
+is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
+`telemetry/db.mjs`: raw payloads expire first, rows later, and weekly sums of every metric stay.
+
+### Setting it up
+
+1. A GitHub OAuth app (Settings → Developer settings → OAuth Apps), callback
+   `https://<app>.fly.dev/auth/callback`, and a fine-grained token with read access to the
+   repos' pull requests, issues and actions.
+2. The Fly app, volume and secrets:
+
+   ```sh
+   fly apps create <app>
+   fly volumes create telemetry_data -a <app> --region iad --size 1
+   fly secrets set -a <app> INGEST_TOKEN=<random> SESSION_SECRET=<random> \
+     GITHUB_CLIENT_ID=… GITHUB_CLIENT_SECRET=… GITHUB_TOKEN=… ALLOWED_LOGIN=<your login> \
+     PUBLIC_ORIGIN=https://<app>.fly.dev TELEMETRY_REPOS=<owner/repo,owner/repo>
+   ```
+
+   A PR's deploy time is when the first successful push run on its merge commit whose workflow
+   name matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
+
+3. Deploys: repository variable `TELEMETRY_FLY_APP=<app>` and secret `FLY_API_TOKEN` (a deploy
+   token for it) on your copy of this repo; `.github/workflows/telemetry-deploy.yml` deploys
+   `telemetry/` on each push to `main` that touches it. A copy without the variable skips it.
+4. Each cloud environment your sessions run in: allow the host `<app>.fly.dev`, save the
+   ingest token as a network secret for that host (Authorization: Bearer), and set:
+
+   ```sh
+   CLAUDE_CODE_ENABLE_TELEMETRY=1
+   CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+   OTEL_METRICS_EXPORTER=otlp
+   OTEL_LOGS_EXPORTER=otlp
+   OTEL_TRACES_EXPORTER=otlp
+   OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+   OTEL_EXPORTER_OTLP_ENDPOINT=https://<app>.fly.dev
+   OTEL_LOG_TOOL_DETAILS=1
+   OTEL_METRICS_INCLUDE_REPOSITORY=true
+   FACTORY_TELEMETRY_URL=https://<app>.fly.dev
+   ```
+
+   A repo's `.claude/settings.json` can't turn telemetry on, and a setup script's exports
+   don't reach Claude Code, so each environment needs these. Locally, put them in the `env` of
+   `~/.claude/settings.json` with `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`
+   and `FACTORY_TELEMETRY_TOKEN=<token>`.
+
+5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
 
 ## License
 
