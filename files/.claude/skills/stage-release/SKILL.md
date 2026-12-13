@@ -131,7 +131,9 @@ change for the user's look, never skip one the tier asks for.
    result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
    push, and pay again what the fix owes (step 7).
 
-3. Mark it ready and label it.
+3. Mark it ready and label it. A project whose `.claude/factory.json` has no `captain` has no
+   queue: its owner merges. Mark it ready, leave the label off, tell the user "PR #<N> is ready
+   for you to merge: <url>", and stop; skip 4.
 
    ```sh
    gh pr ready <N>
@@ -156,7 +158,9 @@ Then stop. Report the PR link and that it is queued. Never push to `main` or wat
 
 ## After the hand-off
 
-If the captain sends the PR back, it removes the label and comments on the PR what failed. A cloud
+With no captain, the owner merging the PR is the landing: on the merge, archive as below, and
+on review comments, fix and redo step 8. Otherwise, if the captain sends the PR back, it removes
+the label and comments on the PR what failed. A cloud
 session also gets that text as a direct message; a local session sees it only when the user
 brings it back.
 Fix it here, then check, commit and push to the same branch. Pay what it owes again if the fix

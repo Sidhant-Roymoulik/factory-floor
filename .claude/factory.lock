@@ -1,0 +1,28 @@
+{
+  "hooks": "7a401471deebf2f5af04b095b0ff94c98573c9a26b711ad2a7675b3e32e368cf",
+  "files": {
+    ".claude/agents/reviewer.md": "5e2f9e318df8219a9931f0700cb7d0899e221b6dc486215c1ec707ad55c3be7f",
+    ".claude/agents/verifier.md": "92f69e8ae7de3e575436ef3222b8675c3aee701a821ad3b01e29ae227ee3710e",
+    ".claude/hooks/config.mjs": "12a29f1b7d4bb14ea9a6d3cdf6538adeaf118c57960430bfe34a0df5a8a53380",
+    ".claude/hooks/local.mjs": "a7fe899a83783921d9560b4c266de61f2bb39141f2dfdf990a7298a78a377a65",
+    ".claude/hooks/owed.mjs": "0f7e43e6a4f87bab6a97d1f6e701a51f751a2a714c27b0fb36b6394e51850e71",
+    ".claude/hooks/setup.mjs": "63accce680e515b9885f40e72becbbfa61021c55ff1f6c92b61bf66d3bcb520c",
+    ".claude/hooks/shell-guard.mjs": "fe14a10261d4bd872335258fed7f274235cc4c252ef6c5f52bda6530cdce9785",
+    ".claude/hooks/stop-check.mjs": "3e843761d0240d30ed111d6bdbd33063105602140a0d313ab7a182ee9d358b3d",
+    ".claude/rules/factory.md": "38604b10d45562fd209ca241348edd1cab125983a2c66985cb2ae62734b39845",
+    ".claude/skills/release-captain/SKILL.md": "a572159921ea843f5e91a53319f87f3d7ee815e79ad5246740b813a3f29c1382",
+    ".claude/skills/review/SKILL.md": "6a76587343cb1bda9905d30b3bcabacbab41b3c502067875ebf62209d5c62a16",
+    ".claude/skills/review/reviewers/common.md": "707d1723b3236b728dfb5870f5f8f06469c32300d0707ddc6aed84278de95160",
+    ".claude/skills/review/reviewers/conventions.md": "90e92eee1e5bcf1d46df58866cf8c1d987ce63f4e0e5b762a176c4a9d45d90b5",
+    ".claude/skills/review/reviewers/correctness.md": "69f6643326fea85079be720f786afbadda82b564bd40dd39c31becedac1fc177",
+    ".claude/skills/review/reviewers/documentation.md": "b038aca749995a28659f70e5d7b1cdc960aeb657dc0784e05056ac68dfca6c7e",
+    ".claude/skills/review/reviewers/performance.md": "ac9d33b6ee39d5f42293aa1faf4de68d53ec36a220614544fa02574b1cbbb1fc",
+    ".claude/skills/review/reviewers/security.md": "5bff6e9a0da5aa84617f2fc2241bb80cdbd93306cb67bf680d212f60994953ff",
+    ".claude/skills/review/reviewers/simplification.md": "56e9da3c88b330ac5033addc3ef2e5bf42b9cd0a8d5b0a614c36677ec95e8724",
+    ".claude/skills/review/reviewers/tests.md": "c372e40be7c1e03eaa234443bd084eb18d3c6b5ce11a986ac3cd51c4f386bcb0",
+    ".claude/skills/review/reviewers/visual.md": "6cf89104251315810428bdccfc120845f84106cd9fd3a3cb49701d97458626f7",
+    ".claude/skills/stage-release/SKILL.md": "f130b4d279c83b5814671790d4ab267f2a47656396c16f6a57632d19c2f36f62",
+    ".claude/skills/telemetry-query/SKILL.md": "e28cb691dbca291206a459ebb1b3a4698f2d341eb5a0b416be04d5f78cac1a61",
+    ".claude/skills/telemetry-query/telemetry-query.mjs": "b3d0678511c7296b86f7b74ed85884e38e9d91544b56d33dfa64f5a11f4ad2bc"
+  }
+}

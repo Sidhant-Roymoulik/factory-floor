@@ -1,0 +1,29 @@
+{
+  "$comment": "factory-floor's data for the factory engines in .claude/hooks, which sync.mjs copies here from files/.claude. No captain: the owner merges. README.md \"Running the factory on itself\" says how a change to files/ reaches this copy.",
+  "project": "factory-floor",
+  "repo": "Sidhant-Roymoulik/factory-floor",
+  "defaultBranch": "main",
+  "policyDoc": "README.md",
+  "owed": {
+    "lookReviewers": ["visual"],
+    "proofWidths": { "phone": 402, "desktop": 1440 }
+  },
+  "guard": {
+    "deployCommands": ["fly deploy", "flyctl deploy"],
+    "allowCommands": [],
+    "checks": []
+  },
+  "stop": {
+    "code": "\\.(mjs|js)$",
+    "factoryOnly": "^\\.claude/",
+    "commands": []
+  },
+  "docs": {
+    "root": "^(README\\.md$|\\.claude/|files/)",
+    "code": "^(sync|telemetry/.*)\\.mjs$"
+  },
+  "setup": {
+    "blankEnvKeys": [],
+    "steps": []
+  }
+}

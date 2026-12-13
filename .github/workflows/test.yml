@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+      - run: node sync.mjs --target . --check
 
   action:
     runs-on: ubuntu-latest

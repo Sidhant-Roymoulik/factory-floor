@@ -81,6 +81,9 @@ project moves to a new tag when it syncs from it.
 - `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mjs` lists the
   required keys and validates them. The shell guard asks before every command while the file is
   missing or invalid.
+- `captain.environment` in it names the cloud environment the release captain runs in. A project
+  whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
+  owner instead of queueing it.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in
   `guard.checks`.
 - `.claude/project/owed.json`: what a change owes before it ships, by changed path: which
@@ -156,6 +159,17 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    and `FACTORY_TELEMETRY_TOKEN=<token>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
+
+## Running the factory on itself
+
+factory-floor is also a factory project: `sync.mjs` copies `files/.claude` into this repo's own
+`.claude/`, next to its data (`.claude/factory.json`, with no captain, and `.claude/project/`).
+Sessions here get the same hooks, reviewers and `stage-release` as any project; every code path
+owes the seven general reviewers (`.claude/project/owed.json`), and the owner merges.
+
+Edit the factory under `files/`, never the copy under `.claude/`, then run
+`node sync.mjs --target .` in the same change. CI runs `node sync.mjs --target . --check`, so a
+copy left behind fails the PR.
 
 ## License
 

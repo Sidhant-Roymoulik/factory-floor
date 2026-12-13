@@ -24,8 +24,9 @@ its own.
 - The user approves at the end of a feature session only when the tier asks; the captain's
   landing asks again only for go-ahead. Any other push to the default branch, and a deploy, asks
   in a permission prompt. Never route around it.
-- **Release it:** the captain's message that a cloud session's PR landed is the user's instruction
-  to archive: call `archive_session` as `stage-release`, "After the hand-off", says.
+- **Release it:** the captain's message that a cloud session's PR landed, or the PR's merge where
+  the project has no captain, is the user's instruction to archive: call `archive_session` as
+  `stage-release`, "After the hand-off", says.
 - A change to a procedure updates its skill in the same commit.
 
 ## Working with the user

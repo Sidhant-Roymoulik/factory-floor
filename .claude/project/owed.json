@@ -1,0 +1,77 @@
+{
+  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mjs. Every code path owes the seven general reviewers; visual only where the telemetry dashboard changes. The synced copy under .claude/ is left out: its source under files/ is what gets reviewed.",
+  "reviewers": {
+    "correctness": {
+      "paths": ["**"],
+      "except": [
+        "**/*.md",
+        "**/fixtures/**",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**"
+      ]
+    },
+    "tests": {
+      "paths": ["**"],
+      "except": [
+        "**/*.md",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**"
+      ]
+    },
+    "conventions": {
+      "paths": ["**"],
+      "except": [".claude/hooks/**", ".claude/skills/**", ".claude/agents/**", ".claude/rules/**"]
+    },
+    "simplification": {
+      "paths": ["**"],
+      "except": [
+        "**/*.md",
+        "**/fixtures/**",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**"
+      ]
+    },
+    "security": {
+      "paths": ["**"],
+      "except": [
+        "**/*.md",
+        "**/*.test.*",
+        "**/fixtures/**",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**"
+      ]
+    },
+    "performance": {
+      "paths": ["**"],
+      "except": [
+        "**/*.md",
+        "**/*.test.*",
+        "**/fixtures/**",
+        ".claude/hooks/**",
+        ".claude/skills/**",
+        ".claude/agents/**",
+        ".claude/rules/**"
+      ]
+    },
+    "documentation": {
+      "paths": ["**/*.md"],
+      "except": [".claude/skills/**", ".claude/agents/**", ".claude/rules/**"]
+    },
+    "visual": { "paths": ["telemetry/dashboard.mjs"] }
+  },
+  "userYes": {
+    "factory engines and skills": {
+      "paths": ["files/.claude/**", "hooks.json", "sync.mjs", "action.yml"]
+    },
+    "workflows": { "paths": [".github/**"] },
+    "this project's factory data": { "paths": [".claude/factory.json", ".claude/project/**"] }
+  }
+}
