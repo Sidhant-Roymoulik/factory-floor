@@ -151,15 +151,21 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    OTEL_TRACES_EXPORTER=otlp
    OTEL_EXPORTER_OTLP_PROTOCOL=http/json
    OTEL_EXPORTER_OTLP_ENDPOINT=https://<app>.fly.dev
+   OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <INGEST_TOKEN>
    OTEL_LOG_TOOL_DETAILS=1
    OTEL_METRICS_INCLUDE_REPOSITORY=true
    FACTORY_TELEMETRY_URL=https://<app>.fly.dev
    ```
 
-   A repo's `.claude/settings.json` can't turn telemetry on, and a setup script's exports
-   don't reach Claude Code, so each environment needs these. Locally, put them in the `env` of
-   `~/.claude/settings.json` with `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`
-   and `FACTORY_TELEMETRY_TOKEN=<token>`.
+   Claude Code's own export skips the agent proxy, so the network secret never reaches it: it
+   needs the token in `OTEL_EXPORTER_OTLP_HEADERS`, after a plain space (Claude Code sends `%20`
+   as is, and the collector rejects it). That variable is stored in plain text, and the
+   token also runs `/query` over all the telemetry, so anyone who can read the environment can
+   read the data: keep the environment personal. In a cloud session Claude Code doesn't pass
+   `OTEL_*` variables to the commands it runs, so `env` won't list them. A repo's
+   `.claude/settings.json`, `~/.claude/settings.json` and a setup script's exports can't turn
+   telemetry on in a cloud session, so each environment needs these. Locally, put them in the
+   `env` of `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
 
