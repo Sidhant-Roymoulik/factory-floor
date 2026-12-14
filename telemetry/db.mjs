@@ -53,16 +53,27 @@ export function openDb(path) {
   return db;
 }
 
-// Rows stored before repo names were lowercased: fold them onto the lowercase key.
+// One-time: rows stored before repo keys were lowercased fold onto the lowercase key.
 function foldRepoCase(db) {
+  if (db.prepare("SELECT 1 FROM meta WHERE key = 'repo_case_folded'").get()) return;
   inTransaction(db, () => {
+    // Where both casings hold a row, keep the newest PR and the oldest sync time (so the next
+    // sync re-fetches what either missed).
+    db.exec(`DELETE FROM prs WHERE EXISTS (SELECT 1 FROM prs o
+      WHERE lower(o.repo) = lower(prs.repo) AND o.number = prs.number AND o.repo <> prs.repo
+        AND (o.updated_at > prs.updated_at OR (o.updated_at = prs.updated_at AND o.rowid > prs.rowid)))`);
+    db.exec(`DELETE FROM sync WHERE EXISTS (SELECT 1 FROM sync o
+      WHERE lower(o.repo) = lower(sync.repo) AND o.repo <> sync.repo
+        AND (o.synced_at < sync.synced_at OR (o.synced_at = sync.synced_at AND o.rowid > sync.rowid)))`);
     for (const table of ["events", "points", "spans", "prs", "sync"]) {
-      db.exec(`UPDATE OR REPLACE ${table} SET repo = lower(repo) WHERE repo <> lower(repo)`);
+      db.exec(`UPDATE ${table} SET repo = lower(repo) WHERE repo <> lower(repo)`);
     }
+    // "AND true" keeps SQLite from reading ON CONFLICT as a join constraint of the SELECT.
     db.exec(`INSERT INTO weekly (week, repo, metric, value)
       SELECT week, lower(repo), metric, value FROM weekly WHERE repo <> lower(repo) AND true
       ON CONFLICT DO UPDATE SET value = value + excluded.value`);
     db.exec("DELETE FROM weekly WHERE repo <> lower(repo)");
+    db.exec("INSERT INTO meta (key, value) VALUES ('repo_case_folded', 1)");
   });
 }
 
