@@ -49,7 +49,21 @@ export function openDb(path) {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  foldRepoCase(db);
   return db;
+}
+
+// Rows stored before repo names were lowercased: fold them onto the lowercase key.
+function foldRepoCase(db) {
+  inTransaction(db, () => {
+    for (const table of ["events", "points", "spans", "prs", "sync"]) {
+      db.exec(`UPDATE OR REPLACE ${table} SET repo = lower(repo) WHERE repo <> lower(repo)`);
+    }
+    db.exec(`INSERT INTO weekly (week, repo, metric, value)
+      SELECT week, lower(repo), metric, value FROM weekly WHERE repo <> lower(repo) AND true
+      ON CONFLICT DO UPDATE SET value = value + excluded.value`);
+    db.exec("DELETE FROM weekly WHERE repo <> lower(repo)");
+  });
 }
 
 export function openReadOnly(path) {

@@ -45,7 +45,7 @@ export function configFromEnv(env = process.env) {
       : DEFAULT_DEPLOY_WORKFLOW,
     repos: (env.TELEMETRY_REPOS ?? "")
       .split(",")
-      .map((r) => r.trim())
+      .map((r) => r.trim().toLowerCase())
       .filter(Boolean),
   };
 }
@@ -172,7 +172,7 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
       ? project(db, {
           login,
           days,
-          repo: match[1],
+          repo: match[1].toLowerCase(),
           prNumber: Number(url.searchParams.get("pr")) || null,
           now: now(),
         })

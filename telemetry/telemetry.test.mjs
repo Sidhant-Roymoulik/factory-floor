@@ -11,7 +11,7 @@ import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.mjs"
 import { duration, overview, project } from "./dashboard.mjs";
 import { ingest, openDb, openReadOnly, prune, prunedAt } from "./db.mjs";
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
-import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.mjs";
+import { keptToolFields, logRows, metricRows, redact, repoOf, spanRows } from "./ingest.mjs";
 import {
   WATCH,
   costBy,
@@ -24,7 +24,7 @@ import {
   weeklyCostPerPr,
 } from "./metrics.mjs";
 import { readOnlyProblem, runQuery } from "./query.mjs";
-import { createApp } from "./server.mjs";
+import { configFromEnv, createApp } from "./server.mjs";
 
 const fixture = (name) => readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), "utf8");
 const body = (name) => redact(JSON.parse(fixture(name)));
@@ -197,6 +197,50 @@ describe("storage", () => {
     assert.ok(Math.abs(costSum(db, "points") - weekly) < 1e-9);
     ingest(db, "metrics", `${fixture("metrics")} `, t0);
     assert.ok(Math.abs(costSum(db, "weekly") - 2 * weekly) < 1e-9);
+    cleanup();
+  });
+
+  it("keys a repo in lowercase, wherever its name came from", () => {
+    assert.equal(repoOf({ "vcs.owner.name": "Acme", "vcs.repository.name": "Demo" }), "acme/demo");
+    assert.deepEqual(configFromEnv({
+        ...Object.fromEntries(
+          ["INGEST_TOKEN", "SESSION_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "ALLOWED_LOGIN"].map((k) => [k, "x"]),
+        ),
+        PUBLIC_ORIGIN: "https://t.example",
+        TELEMETRY_REPOS: "Acme/Demo, other/x",
+      }).repos, [
+      "acme/demo",
+      "other/x",
+    ]);
+  });
+
+  it("folds rows stored under a mixed-case repo onto the lowercase one", () => {
+    const { path, db, cleanup } = tempDb();
+    const pr = (repo) =>
+      db.prepare(`INSERT INTO prs (repo, number, title, url, created_at, state, updated_at)
+        VALUES (?, 1, 't', 'u', 0, 'merged', 0)`).run(repo);
+    pr("Acme/Demo");
+    db.prepare("INSERT INTO sync (repo, synced_at) VALUES ('Acme/Demo', 5)").run();
+    for (const table of ["events", "points", "spans"]) {
+      const cols = {
+        events: "(ts, name, repo, attrs) VALUES (0, 'e', 'Acme/Demo', '{}')",
+        points: "(ts, metric, value, repo, attrs) VALUES (0, 'm', 1, 'Acme/Demo', '{}')",
+        spans: "(trace_id, span_id, name, start, end, repo, attrs) VALUES ('t', 's', 'n', 0, 0, 'Acme/Demo', '{}')",
+      };
+      db.exec(`INSERT INTO ${table} ${cols[table]}`);
+    }
+    const weekly = db.prepare("INSERT INTO weekly (week, repo, metric, value) VALUES (0, ?, 'm', ?)");
+    weekly.run("acme/demo", 1);
+    weekly.run("Acme/Demo", 2);
+    weekly.run("ACME/demo", 4);
+    db.close();
+    const reopened = openDb(path);
+    for (const table of ["events", "points", "spans", "prs", "sync", "weekly"]) {
+      const repos = reopened.prepare(`SELECT DISTINCT repo FROM ${table}`).all().map((r) => r.repo);
+      assert.deepEqual(repos, ["acme/demo"], table);
+    }
+    assert.equal(reopened.prepare("SELECT value FROM weekly").get().value, 7);
+    reopened.close();
     cleanup();
   });
 
