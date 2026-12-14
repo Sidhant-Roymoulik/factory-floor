@@ -134,6 +134,8 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
      PUBLIC_ORIGIN=https://<app>.fly.dev TELEMETRY_REPOS=<owner/repo,owner/repo>
    ```
 
+   Repo names match in any case: the collector keys every repo by its lowercase name.
+
    A PR's deploy time is when the first successful push run on its merge commit whose workflow
    name matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
 

@@ -49,7 +49,33 @@ export function openDb(path) {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  foldRepoCase(db);
   return db;
+}
+
+// One-time: rows stored before repo keys were lowercased fold onto the lowercase key. Delete
+// once every deployed database has the repo_case_folded meta row.
+function foldRepoCase(db) {
+  if (db.prepare("SELECT 1 FROM meta WHERE key = 'repo_case_folded'").get()) return;
+  inTransaction(db, () => {
+    // Where both casings hold a row, keep the newest PR and the oldest sync time (so the next
+    // sync re-fetches what either missed).
+    db.exec(`DELETE FROM prs WHERE EXISTS (SELECT 1 FROM prs o
+      WHERE lower(o.repo) = lower(prs.repo) AND o.number = prs.number AND o.repo <> prs.repo
+        AND (o.updated_at > prs.updated_at OR (o.updated_at = prs.updated_at AND o.rowid > prs.rowid)))`);
+    db.exec(`DELETE FROM sync WHERE EXISTS (SELECT 1 FROM sync o
+      WHERE lower(o.repo) = lower(sync.repo) AND o.repo <> sync.repo
+        AND (o.synced_at < sync.synced_at OR (o.synced_at = sync.synced_at AND o.rowid > sync.rowid)))`);
+    for (const table of ["events", "points", "spans", "prs", "sync"]) {
+      db.exec(`UPDATE ${table} SET repo = lower(repo) WHERE repo <> lower(repo)`);
+    }
+    // "AND true" keeps SQLite from reading ON CONFLICT as a join constraint of the SELECT.
+    db.exec(`INSERT INTO weekly (week, repo, metric, value)
+      SELECT week, lower(repo), metric, value FROM weekly WHERE repo <> lower(repo) AND true
+      ON CONFLICT DO UPDATE SET value = value + excluded.value`);
+    db.exec("DELETE FROM weekly WHERE repo <> lower(repo)");
+    db.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('repo_case_folded', 1)");
+  });
 }
 
 export function openReadOnly(path) {

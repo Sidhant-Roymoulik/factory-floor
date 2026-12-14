@@ -24,7 +24,7 @@ import {
   weeklyCostPerPr,
 } from "./metrics.mjs";
 import { readOnlyProblem, runQuery } from "./query.mjs";
-import { createApp } from "./server.mjs";
+import { configFromEnv, createApp } from "./server.mjs";
 
 const fixture = (name) => readFileSync(new URL(`fixtures/${name}.json`, import.meta.url), "utf8");
 const body = (name) => redact(JSON.parse(fixture(name)));
@@ -184,6 +184,31 @@ describe("ingest", () => {
   });
 });
 
+describe("repo keys", () => {
+  it("stores a repo under its lowercase name, from telemetry and from the config", () => {
+    const { db, cleanup } = tempDb();
+    for (const signal of ["logs", "metrics", "traces"]) {
+      const mixed = fixture(signal).replaceAll('"stringValue":"example"', '"stringValue":"Example"');
+      ingest(db, signal, mixed, t0);
+    }
+    for (const table of ["events", "points", "spans"]) {
+      const repos = db.prepare(`SELECT DISTINCT repo FROM ${table} WHERE repo IS NOT NULL`).all().map((r) => r.repo);
+      assert.deepEqual(repos, [REPO], table);
+    }
+    cleanup();
+    const env = {
+      INGEST_TOKEN: "x",
+      SESSION_SECRET: "x",
+      GITHUB_CLIENT_ID: "x",
+      GITHUB_CLIENT_SECRET: "x",
+      ALLOWED_LOGIN: "x",
+      PUBLIC_ORIGIN: "https://t.example",
+      TELEMETRY_REPOS: "Acme/Demo, other/x",
+    };
+    assert.deepEqual(configFromEnv(env).repos, ["acme/demo", "other/x"]);
+  });
+});
+
 describe("storage", () => {
   it("keeps the raw payload redacted, and stores a resent batch once", () => {
     const { db, cleanup } = tempDb();
@@ -197,6 +222,46 @@ describe("storage", () => {
     assert.ok(Math.abs(costSum(db, "points") - weekly) < 1e-9);
     ingest(db, "metrics", `${fixture("metrics")} `, t0);
     assert.ok(Math.abs(costSum(db, "weekly") - 2 * weekly) < 1e-9);
+    cleanup();
+  });
+
+  it("folds rows stored under a mixed-case repo onto the lowercase one, once", () => {
+    const { path, db, cleanup } = tempDb();
+    db.exec("DELETE FROM meta WHERE key = 'repo_case_folded'"); // a database from before the fold
+    const pr = db.prepare(`INSERT INTO prs (repo, number, title, url, created_at, state, updated_at)
+      VALUES (?, ?, ?, 'u', 0, 'merged', ?)`);
+    pr.run("Acme/Demo", 1, "stale mixed", 100);
+    pr.run("acme/demo", 1, "fresh lower", 200);
+    pr.run("Acme/Demo", 2, "fresh mixed", 300);
+    pr.run("acme/demo", 2, "stale lower", 50);
+    pr.run("Acme/Demo", 3, "only mixed", 0);
+    const sync = db.prepare("INSERT INTO sync (repo, synced_at) VALUES (?, ?)");
+    sync.run("Acme/Demo", 100);
+    sync.run("acme/demo", 200);
+    db.exec(`INSERT INTO events (ts, name, repo, attrs) VALUES (0, 'e', 'Acme/Demo', '{}');
+      INSERT INTO points (ts, metric, value, repo, attrs) VALUES (0, 'm', 1, 'Acme/Demo', '{}');
+      INSERT INTO spans (trace_id, span_id, name, start, end, repo, attrs)
+        VALUES ('t', 's', 'n', 0, 0, 'Acme/Demo', '{}')`);
+    const weekly = db.prepare("INSERT INTO weekly (week, repo, metric, value) VALUES (0, ?, 'm', ?)");
+    weekly.run("acme/demo", 1);
+    weekly.run("Acme/Demo", 2);
+    weekly.run("ACME/demo", 4);
+    db.close();
+    for (let open = 0; open < 2; open++) {
+      const reopened = openDb(path);
+      for (const table of ["events", "points", "spans", "prs", "sync", "weekly"]) {
+        const repos = reopened.prepare(`SELECT DISTINCT repo FROM ${table}`).all().map((r) => r.repo);
+        assert.deepEqual(repos, ["acme/demo"], table);
+      }
+      const titles = reopened.prepare("SELECT number, title FROM prs ORDER BY number").all();
+      assert.deepEqual(
+        titles.map((r) => `${r.number} ${r.title}`),
+        ["1 fresh lower", "2 fresh mixed", "3 only mixed"],
+      );
+      assert.equal(reopened.prepare("SELECT synced_at FROM sync").get().synced_at, 100);
+      assert.equal(reopened.prepare("SELECT value FROM weekly").get().value, 7);
+      reopened.close();
+    }
     cleanup();
   });
 
@@ -590,7 +655,10 @@ describe("server", () => {
       }
     }
     const res = await fetch(`${base}/p/example/demo?days=7`, { headers: { cookie: cookie() } });
-    assert.match(await res.text(), /demo, last 7 days/);
+    const html = await res.text();
+    assert.match(html, /demo, last 7 days/);
+    const mixed = await fetch(`${base}/p/Example/Demo?days=7`, { headers: { cookie: cookie() } });
+    assert.equal(await mixed.text(), html);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
     const missing = await fetch(`${base}/nope`, { headers: { cookie: cookie() } });
     assert.equal(missing.status, 404);

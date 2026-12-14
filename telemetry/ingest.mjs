@@ -80,7 +80,7 @@ export function sessionKey(ccrSessionId) {
 export function repoOf(attrs) {
   const owner = attrs["vcs.owner.name"];
   const name = attrs["vcs.repository.name"];
-  return owner && name ? `${owner}/${name}` : null;
+  return owner && name ? `${owner}/${name}`.toLowerCase() : null;
 }
 
 const nanosToMs = (nanos) => Math.round(Number(nanos) / 1e6);
