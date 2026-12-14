@@ -53,7 +53,8 @@ export function openDb(path) {
   return db;
 }
 
-// One-time: rows stored before repo keys were lowercased fold onto the lowercase key.
+// One-time: rows stored before repo keys were lowercased fold onto the lowercase key. Delete
+// once every deployed database has the repo_case_folded meta row.
 function foldRepoCase(db) {
   if (db.prepare("SELECT 1 FROM meta WHERE key = 'repo_case_folded'").get()) return;
   inTransaction(db, () => {
@@ -73,7 +74,7 @@ function foldRepoCase(db) {
       SELECT week, lower(repo), metric, value FROM weekly WHERE repo <> lower(repo) AND true
       ON CONFLICT DO UPDATE SET value = value + excluded.value`);
     db.exec("DELETE FROM weekly WHERE repo <> lower(repo)");
-    db.exec("INSERT INTO meta (key, value) VALUES ('repo_case_folded', 1)");
+    db.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('repo_case_folded', 1)");
   });
 }
 
