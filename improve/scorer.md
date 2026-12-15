@@ -36,7 +36,7 @@ never contact the telemetry collector. `gh api` is for GET only.
 - One verdict per distinct failure. The same failure repeated in one run is one verdict.
 - Each needs a pointer to where it happened: `event <uuid>` with the event's full uuid, a comment's
   `html_url`, or the PR's URL and the section.
-- Evidence is one line in your words, at most 300 characters. Never quote code, file contents,
+- Evidence is one line in your words, at most 300 characters, with no line breaks or tabs. Never quote code, file contents,
   commands or anything that may hold a secret or personal detail.
 - `rule` names the rule or step it breaks, e.g. `factory.md: Think first` or
   `stage-release step 7`, at most 200 characters.

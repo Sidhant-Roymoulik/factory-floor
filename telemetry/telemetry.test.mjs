@@ -63,10 +63,10 @@ const costSum = (db, table) =>
   db.prepare(`SELECT SUM(value) AS v FROM ${table} WHERE metric = 'claude_code.cost.usage'`).get()
     .v;
 
-function addEvent(db, { name, session = "s1", repo = REPO, tool = null, toolInput = null }) {
+function addEvent(db, { name, session = "s1", repo = REPO }) {
   db.prepare(
     "INSERT INTO events (ts, name, session, repo, tool, tool_input, attrs) VALUES (?, ?, ?, ?, ?, ?, '{}')",
-  ).run(t0, name, session, repo, tool, toolInput);
+  ).run(t0, name, session, repo, null, null);
 }
 
 function addCost(db, { session = "s1", repo = REPO, value = 1, attrs = {} }) {
@@ -307,9 +307,13 @@ describe("verdicts", () => {
     assert.equal(runProblem(run(1, [verdict("skipped-skill:review")])), null);
     assert.equal(runProblem(run(1, [], { syncedAt: null })), null);
     const long = (n) => "x".repeat(n);
+    assert.equal(runProblem(run(1, [verdict(long(100))], { repo: `${long(100)}/${long(100)}` })), null);
     const bad = [
       [{ repo: "nope" }, /repo/],
       [{ repo: "" }, /repo/],
+      [{ repo: 5 }, /repo/],
+      [{ repo: `${long(101)}/a` }, /repo/],
+      [{ repo: `a/${long(101)}` }, /repo/],
       [{ number: 0 }, /number/],
       [{ number: 1.5 }, /number/],
       [{ syncedAt: "soon" }, /syncedAt/],
@@ -319,9 +323,13 @@ describe("verdicts", () => {
       [{ verdicts: [verdict("Has Caps")] }, /tag/],
       [{ verdicts: [verdict("trailing:")] }, /tag/],
       [{ verdicts: [verdict(long(101))] }, /tag/],
+      [{ verdicts: [verdict(7)] }, /tag/],
       [{ verdicts: [verdict("a", { rule: "" })] }, /rule/],
       [{ verdicts: [verdict("a", { rule: long(201) })] }, /rule/],
       [{ verdicts: [verdict("a", { evidence: long(301) })] }, /evidence/],
+      [{ verdicts: [verdict("a", { evidence: "one\n\ntwo" })] }, /evidence/],
+      [{ verdicts: [verdict("a", { rule: "a\tb" })] }, /rule/],
+      [{ verdicts: [verdict("a", { pointer: "p\r" })] }, /pointer/],
       [{ verdicts: [verdict("a", { pointer: 3 })] }, /pointer/],
     ];
     for (const [change, message] of bad) assert.match(runProblem(run(1, [], change)), message);

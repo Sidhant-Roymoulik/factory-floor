@@ -215,7 +215,9 @@ const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const TAG = /^(?=.{1,100}$)[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
 const matches = (value, re) => typeof value === "string" && re.test(value);
 const MAX_VERDICTS = 20;
-const text = (value, max) => typeof value === "string" && value.trim() && value.length <= max;
+// One line of text: a field the loop quotes into a PR body must not break out of its line.
+const text = (value, max) =>
+  typeof value === "string" && value.trim() && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 
 // What's wrong with one scored run, as POST /verdicts sends it; null when it is fine.
 export function runProblem(run) {
@@ -226,7 +228,7 @@ export function runProblem(run) {
     return `verdicts is a list of at most ${MAX_VERDICTS}`;
   for (const v of run.verdicts) {
     if (!v || typeof v !== "object") return "each verdict is an object";
-    if (!matches(v.tag, TAG)) return `tag "${v.tag}" is lowercase slugs joined by colons`;
+    if (!matches(v.tag, TAG)) return `tag "${String(v.tag).slice(0, 100)}" is lowercase slugs joined by colons`;
     if (!text(v.rule, 200)) return "rule is up to 200 characters";
     if (!text(v.evidence, 300)) return "evidence is up to 300 characters";
     if (!text(v.pointer, 500)) return "pointer is up to 500 characters";
