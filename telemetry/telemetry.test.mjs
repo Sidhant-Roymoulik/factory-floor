@@ -21,7 +21,6 @@ import {
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
 import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.mjs";
 import {
-  WATCH,
   costBy,
   leadOf,
   median,
@@ -29,7 +28,6 @@ import {
   stagesOf,
   summary,
   timeline,
-  watchList,
   weeklyCostPerPr,
 } from "./metrics.mjs";
 import { readOnlyProblem, runQuery } from "./query.mjs";
@@ -377,7 +375,7 @@ describe("verdicts", () => {
     cleanup();
   });
 
-  it("lists the ten tags with the most sessions, ties by tag", () => {
+  it("lists every tag, most sessions first, ties by tag", () => {
     const { db, cleanup } = tempDb();
     const tags = ["m", "l", "k", "j", "i", "h", "g", "f", "e", "d", "c", "b"];
     tags.forEach((tag, i) => {
@@ -388,7 +386,7 @@ describe("verdicts", () => {
     recordVerdicts(db, run(99, [verdict("m")]), t0);
     assert.deepEqual(
       patterns(db).map((p) => p.tag),
-      ["m", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
+      ["m", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"],
     );
     cleanup();
   });
@@ -467,36 +465,6 @@ describe("metrics", () => {
     assert.deepEqual(stagesOf(pr), { working: null, review: null, queue: 15, deploy: null });
     assert.equal(leadOf({ started_at: 1, created_at: 5, merged_at: 9, deployed_at: 11 }), 10);
     assert.equal(leadOf({ started_at: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
-  });
-
-  it("flags loops, compactions and API errors at their thresholds, and sessions with no PR", () => {
-    const { db, cleanup } = tempDb();
-    const times = (n, event) => Array.from({ length: n }, () => addEvent(db, event));
-    const bash = { name: "tool_result", tool: "Bash", toolInput: "a" };
-    times(WATCH.repeatedCommand, { ...bash, session: "loop" });
-    times(WATCH.repeatedCommand - 1, { ...bash, session: "fine" });
-    times(WATCH.compactions, { name: "compaction", session: "compact" });
-    times(WATCH.compactions - 1, { name: "compaction", session: "fine" });
-    times(WATCH.apiErrors, { name: "api_error", session: "errors" });
-    times(WATCH.apiErrors - 1, { name: "api_error", session: "fine" });
-    ["loop", "compact", "errors", "fine"].forEach((session, i) =>
-      addPr(db, { number: i, session }),
-    );
-    addCost(db, { session: "orphan", value: 2 });
-    addCost(db, { session: "orphan", repo: null, value: 3 });
-    const range = { from: t0 - DAY };
-    const flagged = (list) => list.map((w) => `${w.session}: ${w.signal}`).sort();
-    const expected = [
-      "compact: 2 compactions",
-      "errors: 3 API errors",
-      "loop: Same command ×5",
-      "orphan: No PR opened",
-    ];
-    assert.deepEqual(flagged(watchList(db, range)), expected);
-    assert.equal(watchList(db, range).find((w) => w.session === "orphan").cost, 5);
-    assert.deepEqual(flagged(watchList(db, { ...range, repo: REPO })), expected);
-    assert.deepEqual(flagged(watchList(db, { ...range, repo: "other/repo" })), []);
-    cleanup();
   });
 
   it("sums cost by attribute per repo, taking an untagged session's repo from its PR", () => {
@@ -655,6 +623,8 @@ describe("dashboard", () => {
     assert.match(one, /class="pill look"/);
     assert.match(one, /data-label="Lead time"/);
     assert.doesNotMatch(all, /Repeated failures/);
+    assert.doesNotMatch(all, /Worth a look/);
+    assert.doesNotMatch(one, /Worth a look/);
     for (let n = 101; n <= 106; n++) {
       addPr(db, { number: n, session: `v${n}` });
       recordVerdicts(db, run(n, n < 106 ? [verdict("a:b")] : [verdict("c")]), t0);
