@@ -22,7 +22,9 @@ your output file and nothing else; no edits, posts, pushes or messages.
    `Q --limit 2000 "select ts, name, tool, tool_input from events where session = '<id without prefix>' and name in ('tool_result', 'skill_activated', 'user_prompt', 'hook_execution_complete') order by ts"`.
    It shows which skills and files were read before the first edit, and hook runs.
 4. The transcript: `list_events` with `session_id` `session_<id>`, `kinds` `["user", "assistant"]`,
-   `limit` 100, paging back with `before_id` set to `first_id` while `has_more`, up to 20 pages.
+   `limit` 100, paging back with `before_id` set to `first_id` while `has_more`, until you reach the
+   first user message or 20 pages. The telemetry in step 3 covers the session's start when the
+   transcript is too long to reach it.
    Look for the user's own messages (text, not tool results or system notifications): each one
    after the first is a chance of a correction. Also look for refused actions and repeated
    failing commands. A session that no longer exists leaves the PR alone to judge; say so in
@@ -33,8 +35,9 @@ your output file and nothing else; no edits, posts, pushes or messages.
 
 ## 2. Judge it
 
+- Tag coarsely, as `improve/tags.md` says: the specifics go in the evidence.
 - One verdict per distinct failure. The same failure repeated in one run is one verdict.
-- Each needs a pointer to where it happened: `event <uuid>` from the transcript, a comment's
+- Each needs a pointer to where it happened: `event <uuid>` with the event's full uuid, a comment's
   `html_url`, or the PR's URL and the section.
 - Evidence is one line in your words, at most 300 characters. Never quote code, file contents,
   commands or anything that may hold a secret or personal detail.
