@@ -11,10 +11,15 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.major }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: ["22.18", 24]
+        include:
+          - major: 22
+            node: "22.18"
+          - major: 24
+            node: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
