@@ -21,7 +21,6 @@ import {
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
 import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.mjs";
 import {
-  RECURRING,
   WATCH,
   costBy,
   leadOf,
@@ -300,7 +299,6 @@ const verdict = (tag, extra = {}) => ({
 const run = (number, verdicts, extra = {}) => ({
   repo: "Example/Demo",
   number,
-  session: `s${number}`,
   syncedAt: t0,
   verdicts,
   ...extra,
@@ -309,14 +307,13 @@ const run = (number, verdicts, extra = {}) => ({
 describe("verdicts", () => {
   it("accepts a well-formed run and names each problem with a bad one", () => {
     assert.equal(runProblem(run(1, [verdict("skipped-skill:review")])), null);
-    assert.equal(runProblem(run(1, [], { session: null, syncedAt: null })), null);
+    assert.equal(runProblem(run(1, [], { syncedAt: null })), null);
     const long = (n) => "x".repeat(n);
     const bad = [
       [{ repo: "nope" }, /repo/],
       [{ repo: "" }, /repo/],
       [{ number: 0 }, /number/],
       [{ number: 1.5 }, /number/],
-      [{ session: 5 }, /session/],
       [{ syncedAt: "soon" }, /syncedAt/],
       [{ verdicts: "none" }, /verdicts/],
       [{ verdicts: Array.from({ length: 21 }, () => verdict("a")) }, /verdicts/],
@@ -332,12 +329,29 @@ describe("verdicts", () => {
     for (const [change, message] of bad) assert.match(runProblem(run(1, [], change)), message);
   });
 
+  it("refuses a run with no synced PR or no session, taking the session from the PR", () => {
+    const { db, cleanup } = tempDb();
+    assert.equal(recordVerdicts(db, run(1, [verdict("a")])), false);
+    addPr(db, { number: 1 });
+    assert.equal(recordVerdicts(db, run(1, [verdict("a")])), false);
+    addPr(db, { number: 2, session: "real" });
+    assert.equal(recordVerdicts(db, run(2, [verdict("a")], { session: "forged" })), true);
+    assert.deepEqual(
+      db.prepare("SELECT repo, number, session FROM scored").all().map((r) => ({ ...r })),
+      [{ repo: REPO, number: 2, session: "real" }],
+    );
+    assert.equal(count(db, "verdicts"), 1);
+    cleanup();
+  });
+
   it("replaces a rescored run, counts distinct sessions per tag, and keeps clean runs", () => {
     const { db, cleanup } = tempDb();
+    for (const [number, session] of [[1, "s1"], [2, "s1"], [3, "s2"], [4, "s4"]])
+      addPr(db, { number, session });
     recordVerdicts(db, run(1, [verdict("skipped-skill:review"), verdict("rule:no-diagram")]), t0);
     recordVerdicts(db, run(1, [verdict("skipped-skill:review")]), t0 + 1);
     recordVerdicts(db, run(2, [verdict("skipped-skill:review")]), t0 + 2);
-    recordVerdicts(db, run(3, [verdict("skipped-skill:review")], { session: "s2" }), t0 + 3);
+    recordVerdicts(db, run(3, [verdict("skipped-skill:review")]), t0 + 3);
     recordVerdicts(db, run(4, []), t0 + 4);
     assert.equal(count(db, "verdicts"), 3);
     assert.equal(count(db, "scored"), 4);
@@ -347,10 +361,9 @@ describe("verdicts", () => {
         {
           tag: "skipped-skill:review",
           sessions: 2,
-          scored: 4,
+          scored: 3,
           projects: 1,
           repos: REPO,
-          first_scored: t0 + 1,
           last_scored: t0 + 3,
         },
       ],
@@ -360,6 +373,22 @@ describe("verdicts", () => {
     assert.deepEqual(
       db.prepare("SELECT number FROM verdicts ORDER BY number").all().map((r) => r.number),
       [3],
+    );
+    cleanup();
+  });
+
+  it("lists the ten tags with the most sessions, ties by tag", () => {
+    const { db, cleanup } = tempDb();
+    const tags = ["m", "l", "k", "j", "i", "h", "g", "f", "e", "d", "c", "b"];
+    tags.forEach((tag, i) => {
+      addPr(db, { number: i + 1, session: `s${i}` });
+      recordVerdicts(db, run(i + 1, [verdict(tag)]), t0);
+    });
+    addPr(db, { number: 99, session: "extra" });
+    recordVerdicts(db, run(99, [verdict("m")]), t0);
+    assert.deepEqual(
+      patterns(db).map((p) => p.tag),
+      ["m", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
     );
     cleanup();
   });
@@ -626,13 +655,16 @@ describe("dashboard", () => {
     assert.match(one, /class="pill look"/);
     assert.match(one, /data-label="Lead time"/);
     assert.doesNotMatch(all, /Repeated failures/);
-    for (let n = 1; n <= RECURRING; n++) recordVerdicts(db, run(n, [verdict("a:b")]), t0);
-    recordVerdicts(db, run(9, [verdict("c")]), t0);
+    for (let n = 101; n <= 106; n++) {
+      addPr(db, { number: n, session: `v${n}` });
+      recordVerdicts(db, run(n, n < 106 ? [verdict("a:b")] : [verdict("c")]), t0);
+    }
     const withPatterns = overview(db, { login: "octo", days: 30, now: t0 + DAY });
     assert.match(withPatterns, /Repeated failures/);
-    assert.match(withPatterns, /a:b <span class="pill warn">recurring<\/span>/);
-    assert.match(withPatterns, /<td data-label="Failure"><span>c<\/span><\/td>/);
-    assert.match(withPatterns, /83%/);
+    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right">a:b<\/span><\/td>/);
+    assert.match(withPatterns, /<td data-label="Sessions"><span class="num">5<\/span><\/td>/);
+    assert.match(withPatterns, /<td data-label="Share of scored">83%<\/td>/);
+    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right">c<\/span><\/td>/);
     cleanup();
   });
 
@@ -726,8 +758,12 @@ describe("server", () => {
     assert.equal((await ask("select 1", null)).status, 401);
   });
 
-  it("stores verdicts only with the token and a well-formed run", async () => {
+  it("stores verdicts only with the token, a well-formed run and a synced PR", async () => {
     const send = (payload, token = "ingest") => post("/verdicts", JSON.stringify(payload), token);
+    addPr(tmp.db, { number: 1, session: "s1" });
+    const unknown = await send(run(2, [verdict("a")]));
+    assert.equal(unknown.status, 400);
+    assert.match(await unknown.text(), /no synced PR/);
     assert.equal((await send(run(1, [verdict("a")]), null)).status, 401);
     assert.equal((await send(run(1, [verdict("a")]), "wrong")).status, 401);
     const refused = await send(run(1, [verdict("Bad Tag")]));

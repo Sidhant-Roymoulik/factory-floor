@@ -177,18 +177,12 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
 ## Improving the factory
 
 `improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
-that starts a fresh cloud session in factory-floor. It needs the telemetry collector.
-
-1. **Score:** a subagent reads each new PR, its comments and its session's transcript, and tags
-   each failure from `improve/tags.md`, e.g. `skipped-skill:stage-release`. It stores one row per
-   run in the collector's `scored` table and one per failure in `verdicts`. Clean runs are kept
-   too, so rates have a denominator.
-2. **Find patterns:** the `patterns` view counts each tag's distinct sessions across all projects.
-   The dashboard's "Repeated failures" section shows it.
-3. **Propose:** a tag in 5 or more sessions gets one factory PR, labeled `factory-improvement`,
-   that cites every case. One session alone never makes a rule.
-4. **Measure:** once at least 10 runs come from projects that synced after the fix merged, the
-   loop comments the failure's rate before and after on the fix PR.
+that starts a fresh cloud session in factory-floor; it needs the telemetry collector. It tags each
+run's failures, counts each tag's distinct sessions across all projects (the collector's
+`patterns` view, and the dashboard's "Repeated failures"), and opens a factory PR, labeled
+`factory-improvement` and citing every case, only for a failure seen in many sessions. It then
+measures whether the fix lowered that failure's rate. `improve/loop.md` holds the steps and their
+thresholds.
 
 ## Running the factory on itself
 

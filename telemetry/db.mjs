@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS prs_session ON prs (session);
 CREATE TABLE IF NOT EXISTS sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS scored (
-  repo TEXT NOT NULL, number INTEGER NOT NULL, session TEXT, scored_at INTEGER NOT NULL,
+  repo TEXT NOT NULL, number INTEGER NOT NULL, session TEXT NOT NULL, scored_at INTEGER NOT NULL,
   synced_at INTEGER, PRIMARY KEY (repo, number));
 CREATE TABLE IF NOT EXISTS verdicts (
   repo TEXT NOT NULL, number INTEGER NOT NULL, tag TEXT NOT NULL, rule TEXT NOT NULL,
@@ -50,10 +50,9 @@ CREATE TABLE IF NOT EXISTS verdicts (
 CREATE INDEX IF NOT EXISTS verdicts_run ON verdicts (repo, number);
 CREATE INDEX IF NOT EXISTS verdicts_tag ON verdicts (tag);
 CREATE VIEW IF NOT EXISTS patterns AS
-  SELECT v.tag, count(DISTINCT coalesce(s.session, s.repo || '#' || s.number)) AS sessions,
-    (SELECT count(*) FROM scored) AS scored, count(DISTINCT s.repo) AS projects,
-    group_concat(DISTINCT s.repo) AS repos, min(s.scored_at) AS first_scored,
-    max(s.scored_at) AS last_scored
+  SELECT v.tag, count(DISTINCT s.session) AS sessions,
+    (SELECT count(DISTINCT session) FROM scored) AS scored, count(DISTINCT s.repo) AS projects,
+    group_concat(DISTINCT s.repo) AS repos, max(s.scored_at) AS last_scored
   FROM verdicts v JOIN scored s USING (repo, number) GROUP BY v.tag;
 `;
 
@@ -220,7 +219,6 @@ const text = (value, max) => typeof value === "string" && value.trim() && value.
 export function runProblem(run) {
   if (!text(run.repo, 200) || !/^[\w.-]+\/[\w.-]+$/.test(run.repo)) return "repo is owner/name";
   if (!Number.isInteger(run.number) || run.number < 1) return "number is a PR number";
-  if (run.session != null && !text(run.session, 100)) return "session is a string";
   if (run.syncedAt != null && !Number.isInteger(run.syncedAt)) return "syncedAt is epoch ms";
   if (!Array.isArray(run.verdicts) || run.verdicts.length > MAX_VERDICTS)
     return `verdicts is a list of at most ${MAX_VERDICTS}`;
@@ -235,17 +233,23 @@ export function runProblem(run) {
 }
 
 // Stores one run's verdicts, replacing any from an earlier scoring of the same PR. A run with
-// no verdicts is stored too: it is the denominator of every rate.
+// no verdicts is stored too: it is the denominator of every rate. The session comes from the
+// synced PR, never from the caller; false when no synced PR has one.
 export function recordVerdicts(db, run, now = Date.now()) {
   const repo = run.repo.toLowerCase();
-  inTransaction(db, () => {
+  const session = db
+    .prepare("SELECT session FROM prs WHERE repo = ? AND number = ?")
+    .get(repo, run.number)?.session;
+  if (!session) return false;
+  return inTransaction(db, () => {
     db.prepare(`INSERT INTO scored (repo, number, session, scored_at, synced_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET session = excluded.session, scored_at = excluded.scored_at,
-        synced_at = excluded.synced_at`).run(repo, run.number, run.session ?? null, now, run.syncedAt ?? null);
+        synced_at = excluded.synced_at`).run(repo, run.number, session, now, run.syncedAt ?? null);
     db.prepare("DELETE FROM verdicts WHERE repo = ? AND number = ?").run(repo, run.number);
     const insert = db.prepare(
       "INSERT INTO verdicts (repo, number, tag, rule, evidence, pointer) VALUES (?, ?, ?, ?, ?, ?)",
     );
     for (const v of run.verdicts) insert.run(repo, run.number, v.tag, v.rule, v.evidence, v.pointer);
+    return true;
   });
 }

@@ -1,8 +1,8 @@
 # Failure tags
 
 The scorer tags each failure in a run with one tag from this list. A fixed list keeps the count of
-a failure across sessions a `GROUP BY`. Tags are lowercase slugs joined by colons; `<…>` is filled
-in from the run.
+a failure across sessions a `GROUP BY`. Tags are slugs of lowercase letters, digits, `.`, `_` and
+`-`, joined by colons; `<…>` is filled in from the run.
 
 | Tag                          | When                                                                                                              | Rule it breaks                                    |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |

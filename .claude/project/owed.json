@@ -33,6 +33,7 @@
       ]
     },
     "workflows": { "paths": [".github/**"] },
+    "the improvement loop": { "paths": ["improve/**"] },
     "this project's factory data": { "paths": [".claude/factory.json", ".claude/project/**"] }
   }
 }

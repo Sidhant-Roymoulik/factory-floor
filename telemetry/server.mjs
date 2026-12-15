@@ -158,7 +158,7 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
       const run = await readJson(req);
       const problem = runProblem(run);
       if (problem) return send(res, 400, problem);
-      recordVerdicts(db, run, now());
+      if (!recordVerdicts(db, run, now())) return send(res, 400, "no synced PR with a session");
       return sendJson(res, 200, {});
     },
     "GET /auth/login": (req, res) => {
