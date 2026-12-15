@@ -22,13 +22,18 @@ never contact the telemetry collector. `gh api` is for GET only.
    saying what failed.
 3. The session's telemetry, `telemetry.json` in your run's folder (empty for an older session). It
    shows which skills and files were read before the first edit, and hook runs.
-4. The transcript: `list_events` with `session_id` `session_<id>`, `kinds` `["user", "assistant"]`,
-   `limit` 100, paging back with `before_id` set to `first_id` while `has_more`, until you reach the
-   first user message or 20 pages. The telemetry in step 3 covers the session's start when the
-   transcript is too long to reach it. Look for the user's own messages (text, not tool results or
-   system notifications): each one after the first is a chance of a correction. Also look for
-   refused actions and repeated failing commands. A session that no longer exists leaves the PR
-   alone to judge; say so in your reply.
+4. The whole transcript: `list_events` with `session_id` `session_<id>`, `kinds`
+   `["user", "assistant"]`, `limit` 100, paging back with `before_id` set to `first_id` until
+   `has_more` is false. There is no page cap: `limit` counts events before the filter, so a long
+   session takes many pages, and the corrections that matter most are often near its start. A page
+   too large to return is saved to a file: query that file with `jq` or `python3 -I` for what is
+   listed below, and don't read it whole. Keep a short note per page of what you found, not the
+   pages themselves.
+
+   Look for the user's own messages (text, not tool results, system notifications or messages from
+   other sessions): each one after the first is a chance of a correction. Also look for refused
+   actions and repeated failing commands. A session that no longer exists leaves the PR alone to
+   judge.
 
 ## 2. Judge it
 
@@ -45,11 +50,15 @@ never contact the telemetry collector. `gh api` is for GET only.
 
 ## 3. Write it
 
-Write this JSON to `verdicts.json` in your run's folder, then reply with one line: the path and the
-number of verdicts (and whether the transcript was missing).
+Write this JSON to `verdicts.json` in your run's folder, then reply with one line: the path, the
+number of verdicts and `transcript`. `transcript` is `full` when you paged until `has_more` was
+false, `missing` when the session no longer exists, and `partial` when you stopped before its start
+for any reason. A run is scored only once, so a partial one is not stored and is scored again next
+week.
 
 ```json
 {
+  "transcript": "full",
   "verdicts": [
     {
       "tag": "skipped-skill:stage-release",

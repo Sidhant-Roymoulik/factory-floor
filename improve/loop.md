@@ -1,9 +1,13 @@
 # Improve the factory
 
-The weekly self-improvement loop. A scheduled task starts a fresh cloud session in factory-floor
-with "Read improve/loop.md and follow it". The session scores finished sessions from every project,
-finds failures that recur across sessions, and opens at most one factory PR, for the biggest. "Dry
-run" in the prompt: stop after step 4.
+The weekly self-improvement loop. A scheduled task sends "follow improve/loop.md" each week to one
+persistent cloud session, titled "Self-improvement loop", started on factory-floor with every other
+project attached by `add_repo`. The session must be persistent: a session a scheduled task starts
+has no repositories and no `add_repo`, so `gh api` fails with 403. The task list's "run now" starts
+such a session, so test by sending the task's prompt to this one. The scheduled message is the
+owner's standing instruction to run every step here, the collector writes and the PR included. The
+session scores finished sessions from every project, finds failures that recur across sessions, and
+opens at most one factory PR, for the biggest. "Dry run" in the prompt: stop after step 4.
 
 ```mermaid
 flowchart TD
@@ -58,7 +62,8 @@ One `general-purpose` subagent per run, model `sonnet`, at most 10 at a time. It
 > Read `improve/scorer.md` and follow it. Repo `<repo>`, PR `<number>`, session `<session>`. Your
 > run's folder is `<scratchpad>/runs/<owner>__<name>__<number>/`.
 
-A subagent that fails or writes no `verdicts.json` leaves its run unscored for next week.
+A subagent that fails, writes no `verdicts.json`, or reports `transcript` `partial`
+(`improve/scorer.md` step 3) leaves its run unscored for next week.
 
 ## 3. Store
 
