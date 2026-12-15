@@ -172,7 +172,7 @@ function patternsSection(rows) {
   return `<section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Repeated failures</h2>${table(
     ["Failure", "Sessions", "Share of scored", "Projects", "Last scored"],
     rows.map((p) => [
-      `<span style="text-align:right">${esc(p.tag)}</span>`,
+      `<span style="text-align:right;max-width:60%">${esc(p.tag)}</span>`,
       `<span class="num">${p.sessions}</span>`,
       pct(p.scored ? p.sessions / p.scored : null),
       esc(p.repos.split(",").map((r) => r.split("/")[1]).join(", ")),

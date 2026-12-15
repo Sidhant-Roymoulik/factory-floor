@@ -211,20 +211,22 @@ export function prunedAt(db) {
   return db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get()?.value ?? 0;
 }
 
-const TAG = /^[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
+const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+const TAG = /^(?=.{1,100}$)[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
+const matches = (value, re) => typeof value === "string" && re.test(value);
 const MAX_VERDICTS = 20;
 const text = (value, max) => typeof value === "string" && value.trim() && value.length <= max;
 
 // What's wrong with one scored run, as POST /verdicts sends it; null when it is fine.
 export function runProblem(run) {
-  if (!text(run.repo, 200) || !/^[\w.-]+\/[\w.-]+$/.test(run.repo)) return "repo is owner/name";
+  if (!matches(run.repo, REPO)) return "repo is owner/name";
   if (!Number.isInteger(run.number) || run.number < 1) return "number is a PR number";
   if (run.syncedAt != null && !Number.isInteger(run.syncedAt)) return "syncedAt is epoch ms";
   if (!Array.isArray(run.verdicts) || run.verdicts.length > MAX_VERDICTS)
     return `verdicts is a list of at most ${MAX_VERDICTS}`;
   for (const v of run.verdicts) {
     if (!v || typeof v !== "object") return "each verdict is an object";
-    if (!text(v.tag, 100) || !TAG.test(v.tag)) return `tag "${v.tag}" is lowercase slugs joined by colons`;
+    if (!matches(v.tag, TAG)) return `tag "${v.tag}" is lowercase slugs joined by colons`;
     if (!text(v.rule, 200)) return "rule is up to 200 characters";
     if (!text(v.evidence, 300)) return "evidence is up to 300 characters";
     if (!text(v.pointer, 500)) return "pointer is up to 500 characters";

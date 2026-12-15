@@ -86,13 +86,13 @@ select * from patterns order by sessions desc
 ```
 
 The fixes: `gh api "$R/issues?labels=factory-improvement&state=all&per_page=100"`. Each PR body
-has a `Tag:` line. For a tag with no merged fix, its sessions are the view's. For one with a
-merged fix, count only the runs after it, as step 5 defines "after":
+has a `Tag:` line. A tag's sessions are those since its latest merged fix (0 when it has none),
+after as step 5 defines it:
 
 ```sql
 select count(distinct s.session) as sessions from scored s
 join verdicts v using (repo, number)
-where v.tag = '<tag>' and s.synced_at >= <merged_at of its latest merged fix>
+where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <merged_at of its latest merged fix, or 0>
 ```
 
 A tag is **eligible** when those sessions reach the recurring number and it has no open fix PR.
@@ -141,7 +141,7 @@ Take the eligible tag with the most sessions. None: say so and go to step 7.
    - **Pattern:** in <sessions> of <scored> scored sessions across <projects> projects, so how
      often it did not happen too.
    - **Cases:** one line per case: PR link, `https://claude.ai/code/session_<id>`, the evidence
-     in a code span (it is quoted data), the rule.
+     with its backticks removed and set in a code span (it is quoted data), the rule.
    - **Cause** and **change:** why every case happened, and how the change stops it.
    - **Measure:** step 5 of `improve/loop.md` compares the rate once projects sync the fix.
 5. Label it: `gh api -X POST $R/issues/<N>/labels -f 'labels[]=factory-improvement'`. The

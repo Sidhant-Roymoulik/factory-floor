@@ -38,7 +38,7 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "se
 | `sync`     | repo and when its PRs were last synced                                       |
 | `scored`   | PR scored by factory-floor's improvement loop, clean or not                  |
 | `verdicts` | failure the loop found in a scored PR: `tag`, `rule`, `evidence`, `pointer`  |
-| `patterns` | view: each tag's distinct sessions, projects and the runs scored             |
+| `patterns` | view: each tag's distinct sessions, projects and the sessions scored            |
 | `meta`     | `pruned_at`: when retention last ran                                         |
 
 - `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the

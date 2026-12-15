@@ -661,10 +661,10 @@ describe("dashboard", () => {
     }
     const withPatterns = overview(db, { login: "octo", days: 30, now: t0 + DAY });
     assert.match(withPatterns, /Repeated failures/);
-    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right">a:b<\/span><\/td>/);
+    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right;max-width:60%">a:b<\/span><\/td>/);
     assert.match(withPatterns, /<td data-label="Sessions"><span class="num">5<\/span><\/td>/);
     assert.match(withPatterns, /<td data-label="Share of scored">83%<\/td>/);
-    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right">c<\/span><\/td>/);
+    assert.match(withPatterns, /<td data-label="Failure"><span style="text-align:right;max-width:60%">c<\/span><\/td>/);
     cleanup();
   });
 
