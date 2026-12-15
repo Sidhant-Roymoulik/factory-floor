@@ -53,7 +53,8 @@ never contact the telemetry collector. `gh api` is for GET only.
 Write this JSON to `verdicts.json` in your run's folder, then reply with one line: the path, the
 number of verdicts and `transcript`. `transcript` is `full` when you paged until `has_more` was
 false, `missing` when the session no longer exists, and `partial` when you stopped before its start
-for any reason; a partial run is not stored and is scored again next week.
+for any reason. A run is scored only once, so a partial one is not stored and is scored again next
+week.
 
 ```json
 {
