@@ -1,8 +1,8 @@
 const usage =
-  'usage: node telemetry-query.mjs [--limit N] "select ..." ["select ..." ...] (FACTORY_TELEMETRY_URL must name the collector)';
+  'usage: node telemetry-query.mts [--limit N] "select ..." ["select ..." ...] (FACTORY_TELEMETRY_URL must name the collector)';
 
-export function parseArgs(argv) {
-  const statements = [];
+export function parseArgs(argv: string[]) {
+  const statements: string[] = [];
   let limit = 200;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--limit") limit = Number(argv[++i]);
@@ -12,8 +12,14 @@ export function parseArgs(argv) {
   return { statements, limit };
 }
 
-export async function query(base, statements, limit, token, fetchImpl = fetch) {
-  const results = [];
+export async function query(
+  base: string,
+  statements: string[],
+  limit: number,
+  token: string | null | undefined,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const results: Record<string, unknown>[] = [];
   for (const sql of statements) {
     const res = await fetchImpl(new URL("/query", base), {
       method: "POST",
@@ -39,7 +45,7 @@ async function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
+  main().catch((error: Error) => {
     console.error(error.message);
     process.exit(1);
   });

@@ -4,47 +4,55 @@ An agent-run software factory for Claude Code: gated, reviewed, one-deploy-per-P
 repos.
 
 The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
-deploys, say what a change owes before it ships, and check code when a turn ends; the `review`
-skill with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release
-queue: `stage-release`, where every session ends with a PR ready to ship, and `release-captain`,
-the session that lands those PRs one deploy at a time; a project with no captain has its owner
-merge them. Every session also
-follows the working rules in `.claude/rules/factory.md`. Each project
-keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory into it.
+deploys, say what a change owes before it ships, and check code when a turn ends; the `review` skill
+with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release queue:
+`stage-release`, where every session ends with a PR ready to ship, and `release-captain`, the
+session that lands those PRs one deploy at a time; a project with no captain has its owner merge
+them. Every session also follows the working rules in `.claude/rules/factory.md`. Each project keeps
+its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it.
 
 ## Layout
 
-| Path            | What it is                                                                      |
-| --------------- | ------------------------------------------------------------------------------- |
-| `files/`        | The factory's files, at the paths they take in a project (`files/.claude/...`). |
-| `hooks.json`    | The factory's hook wiring for a project's `.claude/settings.json`.              |
-| `sync.mjs`      | Copies `files/` into a project and merges the hooks.                            |
-| `action.yml`    | The CI check a project pins: `sync.mjs --check` from that release.              |
-| `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
-| `telemetry/`    | Optional collector and dashboard for your own sessions; never synced.           |
-| `improve/`      | The weekly loop that turns failures seen in many sessions into factory PRs.     |
+| Path                           | What it is                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                  |
+| `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                               |
+| `sync.ts`                      | Copies `files/` into a project and merges the hooks.                                             |
+| `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                |
+| `*.test.ts`                    | `npm test`: Node's test runner.                                                                  |
+| `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100). |
+| `telemetry/`                   | Optional collector and dashboard for your own sessions; never synced.                            |
+| `improve/`                     | The weekly loop that turns failures seen in many sessions into factory PRs.                      |
 
 ## Syncing a project
+
+The factory is TypeScript that Node runs as it is, with no build step, so a project needs Node 22.18
+or later. The synced files are `.mts`, so they run as ES modules whatever the project's
+`package.json` says. On an older Node the shell guard blocks every command, and a session-start hook
+says why. factory-floor type-checks these files, so a project's own lint and typecheck can leave
+`.claude/` out. A project that runs Prettier needs the same `*.md` override as this repo's
+`.prettierrc` (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced
+Markdown and `sync.ts --check` reports drift.
 
 From the project's root, with this repo cloned beside it:
 
 ```sh
-node ../factory-floor/sync.mjs --target .          # copy and merge; exits 2 and writes nothing on a conflict
-node ../factory-floor/sync.mjs --target . --check  # exits 1 when the project has drifted
+node ../factory-floor/sync.ts --target .          # copy and merge; exits 2 and writes nothing on a conflict
+node ../factory-floor/sync.ts --target . --check  # exits 1 when the project has drifted
 ```
 
 - **Factory files are copied verbatim and never edited in a project.** `.claude/factory.lock`
-  records the hash of each file the last sync wrote. Sync refuses a file the project changed
-  since, and a project file sitting where a factory file goes. Move the change into this repo,
-  or into a project file.
+  records the hash of each file the last sync wrote. Sync refuses a file the project changed since,
+  and a project file sitting where a factory file goes. Move the change into this repo, or into a
+  project file.
 - **A file dropped from the factory** is removed from the project, unless the project changed it.
-- **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's
-  own `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
+- **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's own
+  `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
   belongs to the project.
 - **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
   sync names any hook it drops.
-- **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry
-  outside it.
+- **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
+  it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
 
 ## Checking a project in CI
@@ -68,65 +76,64 @@ jobs:
       - uses: Sidhant-Roymoulik/factory-floor@v0.1.0
 ```
 
-The action runs `sync.mjs --check` from the pinned release. A private factory-floor needs
-Settings → Actions → General → Access to allow the owner's repositories, and no wider.
+The action runs `sync.ts --check` from the pinned release. A private factory-floor needs Settings →
+Actions → General → Access to allow the owner's repositories, and no wider.
 
 ## Releasing
 
-Versions follow semver and stay at `0.x.y`: a minor bump may break a project, a patch never does.
-A PR bumps `version` in `package.json`; once it merges and CI passes on `main`, CI tags that
-commit `v<version>`. A tag pushed by hand must match `version`, or CI fails. Tags never move. A
-project moves to a new tag when it syncs from it.
+Versions follow semver and stay at `0.x.y`: a minor bump may break a project, a patch never does. A
+PR bumps `version` in `package.json`; once it merges and CI passes on `main`, CI tags that commit
+`v<version>`. A tag pushed by hand must match `version`, or CI fails. Tags never move. A project
+moves to a new tag when it syncs from it.
 
 ## A project's side
 
-- `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mjs` lists the
-  required keys and validates them. The shell guard asks before every command while the file is
-  missing or invalid.
+- `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mts` lists the required
+  keys and validates them. The shell guard asks before every command while the file is missing or
+  invalid.
 - `captain.environment` in it names the cloud environment the release captain runs in. A project
   whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
   owner instead of queueing it.
-- `.claude/project/`: the project's own hook code, such as the shell checks named in
-  `guard.checks`.
-- `.claude/project/owed.json`: what a change owes before it ships, by changed path: which
-  reviewers, and which changes need the user's go-ahead. Its optional `generated` list names paths
-  no reviewer is owed for, such as a copy sync writes.
-- `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory
-  reviewer prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and
-  `<name>.md` with no factory prompt is a reviewer only the project has.
-- `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release`
-  and `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`, `## Proof`,
-  `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks is
-  skipped.
+- `.claude/project/`: the project's own hook code, such as the shell checks named in `guard.checks`.
+- `.claude/project/owed.json`: what a change owes before it ships, by changed path: which reviewers,
+  and which changes need the user's go-ahead. Its optional `generated` list names paths no reviewer
+  is owed for, such as a copy sync writes.
+- `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory reviewer
+  prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and `<name>.md`
+  with no factory prompt is a reviewer only the project has.
+- `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release` and
+  `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`,
+  `## Proof`, `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks
+  is skipped.
 - `review`, `stage-release` and `release-captain` end with a `!` command that runs
-  `files/.claude/hooks/local.mjs` as the skill loads, which inlines these files into the skill.
-  The review skill pastes each reviewer's file into its task.
+  `files/.claude/hooks/local.mts` as the skill loads, which inlines these files into the skill. The
+  review skill pastes each reviewer's file into its task.
 - `.claude/factory.lock`: committed, written by sync.
-- The engines' tests: mostly in the project for now, run against its own `factory.json` and
-  rules. `self.test.mjs` here covers what factory-floor's own config relies on.
+- The engines' tests: mostly in the project for now, run against its own `factory.json` and rules.
+  `self.test.ts` here covers what factory-floor's own config relies on.
 
 ## Telemetry (optional)
 
 `telemetry/` is a small app you deploy for yourself: it receives Claude Code's OpenTelemetry
 (metrics, events, traces), syncs your repos' pull requests from GitHub, and serves a dashboard
-behind GitHub sign-in: cost per merged PR, lead time by stage, send-backs, tiers, and a
-timeline per PR, overall and per project. Off until you set it up; nothing in this repo names
-your collector. No dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.13
-and later), one machine, SQLite on a volume.
+behind GitHub sign-in: cost per merged PR, lead time by stage, send-backs, tiers, and a timeline per
+PR, overall and per project. Off until you set it up; nothing in this repo names your collector. No
+runtime dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.18 and later), one
+machine, SQLite on a volume.
 
-What it keeps, in every table including the raw payloads: tool inputs only as commands, file
-paths and skill or subagent names (file contents and subagent prompts are dropped); no prompt or
-response text; no user or org ids. The one exception is `verdicts`: the improvement loop's
-one-line summary of each failure it found, in its own words, with a pointer to where it happened.
-A Bash command can still carry a secret typed into it, and it
-is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
-`telemetry/db.mjs`: raw payloads expire first, rows later, and weekly sums of every metric stay.
+What it keeps, in every table including the raw payloads: tool inputs only as commands, file paths
+and skill or subagent names (file contents and subagent prompts are dropped); no prompt or response
+text; no user or org ids. The one exception is `verdicts`: the improvement loop's one-line summary
+of each failure it found, in its own words, with a pointer to where it happened. A Bash command can
+still carry a secret typed into it, and it is stored as typed. A resent batch is stored once.
+Retention is `RETENTION` in `telemetry/db.ts`: raw payloads expire first, rows later, and weekly
+sums of every metric stay.
 
 ### Setting it up
 
 1. A GitHub OAuth app (Settings → Developer settings → OAuth Apps), callback
-   `https://<app>.fly.dev/auth/callback`, and a fine-grained token with read access to the
-   repos' pull requests, issues and actions.
+   `https://<app>.fly.dev/auth/callback`, and a fine-grained token with read access to the repos'
+   pull requests, issues and actions.
 2. The Fly app, volume and secrets:
 
    ```sh
@@ -139,14 +146,14 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
 
    Repo names match in any case: the collector keys every repo by its lowercase name.
 
-   A PR's deploy time is when the first successful push run on its merge commit whose workflow
-   name matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
+   A PR's deploy time is when the first successful push run on its merge commit whose workflow name
+   matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
 
-3. Deploys: repository variable `TELEMETRY_FLY_APP=<app>` and secret `FLY_API_TOKEN` (a deploy
-   token for it) on your copy of this repo; `.github/workflows/telemetry-deploy.yml` deploys
-   `telemetry/` on each push to `main` that touches it. A copy without the variable skips it.
-4. Each cloud environment your sessions run in: allow the host `<app>.fly.dev`, save the
-   ingest token as a network secret for that host (Authorization: Bearer), and set:
+3. Deploys: repository variable `TELEMETRY_FLY_APP=<app>` and secret `FLY_API_TOKEN` (a deploy token
+   for it) on your copy of this repo; `.github/workflows/telemetry-deploy.yml` deploys `telemetry/`
+   on each push to `main` that touches it. A copy without the variable skips it.
+4. Each cloud environment your sessions run in: allow the host `<app>.fly.dev`, save the ingest
+   token as a network secret for that host (Authorization: Bearer), and set:
 
    ```sh
    CLAUDE_CODE_ENABLE_TELEMETRY=1
@@ -162,15 +169,15 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    FACTORY_TELEMETRY_URL=https://<app>.fly.dev
    ```
 
-   Claude Code's own export skips the agent proxy, so the network secret never reaches it: it
-   needs the token in `OTEL_EXPORTER_OTLP_HEADERS`, after a plain space (Claude Code sends `%20`
-   as is, and the collector rejects it). That variable is stored in plain text, and the
-   token also runs `/query` over all the telemetry, so anyone who can read the environment can
-   read the data: keep the environment personal. In a cloud session Claude Code doesn't pass
-   `OTEL_*` variables to the commands it runs, so `env` won't list them. A repo's
-   `.claude/settings.json`, `~/.claude/settings.json` and a setup script's exports can't turn
-   telemetry on in a cloud session, so each environment needs these. Locally, put them in the
-   `env` of `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
+   Claude Code's own export skips the agent proxy, so the network secret never reaches it: it needs
+   the token in `OTEL_EXPORTER_OTLP_HEADERS`, after a plain space (Claude Code sends `%20` as is,
+   and the collector rejects it). That variable is stored in plain text, and the token also runs
+   `/query` over all the telemetry, so anyone who can read the environment can read the data: keep
+   the environment personal. In a cloud session Claude Code doesn't pass `OTEL_*` variables to the
+   commands it runs, so `env` won't list them. A repo's `.claude/settings.json`,
+   `~/.claude/settings.json` and a setup script's exports can't turn telemetry on in a cloud
+   session, so each environment needs these. Locally, put them in the `env` of
+   `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
 
@@ -178,23 +185,22 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
 
 `improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
 that starts a fresh cloud session in factory-floor; it needs the telemetry collector. It tags each
-run's failures, counts each tag's distinct sessions across all projects (the collector's
-`patterns` view, and the dashboard's "Repeated failures"), and opens a factory PR, labeled
+run's failures, counts each tag's distinct sessions across all projects (the collector's `patterns`
+view, and the dashboard's "Repeated failures"), and opens a factory PR, labeled
 `factory-improvement` and citing every case, only for a failure seen in many sessions. It then
 measures whether the fix lowered that failure's rate. `improve/loop.md` holds the steps and their
 thresholds.
 
 ## Running the factory on itself
 
-factory-floor is also a factory project: `sync.mjs` copies `files/.claude` into this repo's own
+factory-floor is also a factory project: `sync.ts` copies `files/.claude` into this repo's own
 `.claude/`, next to its data (`.claude/factory.json`, with no captain, and `.claude/project/`).
-Sessions here get the same hooks, reviewers and `stage-release` as any project; every code path
-owes the general reviewers that `.claude/project/owed.json` names for its kind of path, and the
-owner merges.
+Sessions here get the same hooks, reviewers and `stage-release` as any project; every code path owes
+the general reviewers that `.claude/project/owed.json` names for its kind of path, and the owner
+merges.
 
-Edit the factory under `files/`, never the copy under `.claude/`, then run
-`node sync.mjs --target .` in the same change. CI runs `node sync.mjs --target . --check`, so a
-copy left behind fails the PR.
+Edit the factory under `files/`, never the copy under `.claude/`, then run `node sync.ts --target .`
+in the same change. CI runs `node sync.ts --target . --check`, so a copy left behind fails the PR.
 
 ## License
 

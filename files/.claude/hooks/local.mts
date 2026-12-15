@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-const within = (base, full) => {
+const within = (base: string, full: string) => {
   const rel = relative(base, full);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-const inside = (root, path) => {
+const inside = (root: string, path: string) => {
   const full = resolve(root, path);
   if (!within(join(root, ".claude/project"), full)) return false;
   return (
@@ -18,7 +18,7 @@ const inside = (root, path) => {
   );
 };
 
-const files = (root, path) => {
+const files = (root: string, path: string) => {
   const full = resolve(root, path);
   if (!statSync(full).isDirectory()) return [path];
   return readdirSync(full)
@@ -27,7 +27,7 @@ const files = (root, path) => {
     .map((name) => join(path, name));
 };
 
-export function render(root, paths) {
+export function render(root: string, paths: string[]) {
   return paths
     .map((path) => {
       if (!inside(root, path)) throw new Error(`${path} is outside .claude/project`);

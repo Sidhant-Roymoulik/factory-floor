@@ -1,23 +1,33 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+
+type HeaderReq = Pick<IncomingMessage, "headers">;
+export type OAuthConfig = {
+  origin: string;
+  clientId: string;
+  clientSecret: string;
+  allowedLogin: string;
+};
 
 const SESSION_COOKIE = "ft_session";
 const STATE_COOKIE = "ft_oauth_state";
 const SESSION_DAYS = 30;
 
-const sign = (secret, value) => createHmac("sha256", secret).update(value).digest("base64url");
+const sign = (secret: string, value: string) =>
+  createHmac("sha256", secret).update(value).digest("base64url");
 
-export function sameSecret(a, b) {
+export function sameSecret(a: unknown, b: unknown) {
   const x = Buffer.from(String(a ?? ""));
   const y = Buffer.from(String(b ?? ""));
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function bearerOk(req, token) {
+export function bearerOk(req: HeaderReq, token: string | undefined) {
   const header = req.headers.authorization ?? "";
   return Boolean(token) && header.startsWith("Bearer ") && sameSecret(header.slice(7), token);
 }
 
-function safeDecode(value) {
+function safeDecode(value: string) {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -25,7 +35,7 @@ function safeDecode(value) {
   }
 }
 
-export function cookies(req) {
+export function cookies(req: HeaderReq): Record<string, string> {
   return Object.fromEntries(
     (req.headers.cookie ?? "")
       .split(";")
@@ -35,14 +45,20 @@ export function cookies(req) {
   );
 }
 
-export function sessionCookie(secret, login, now = Date.now()) {
+export function sessionCookie(secret: string, login: string, now = Date.now()) {
   const value = `${login}.${now + SESSION_DAYS * 86_400_000}`;
   return `${SESSION_COOKIE}=${value}.${sign(secret, value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86_400}`;
 }
 
-const sameLogin = (a, b) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+const sameLogin = (a: unknown, b: string): a is string =>
+  typeof a === "string" && a.toLowerCase() === b.toLowerCase();
 
-export function signedInLogin(req, secret, allowedLogin, now = Date.now()) {
+export function signedInLogin(
+  req: HeaderReq,
+  secret: string,
+  allowedLogin: string,
+  now = Date.now(),
+) {
   const raw = cookies(req)[SESSION_COOKIE];
   if (!raw) return null;
   const [login, expires, mac] = raw.split(".");
@@ -50,7 +66,7 @@ export function signedInLogin(req, secret, allowedLogin, now = Date.now()) {
   return Number(expires) > now && sameLogin(login, allowedLogin) ? login : null;
 }
 
-export function startLogin(clientId, origin) {
+export function startLogin(clientId: string, origin: string) {
   const state = randomBytes(16).toString("base64url");
   const url = new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id", clientId);
@@ -63,8 +79,12 @@ export function startLogin(clientId, origin) {
   };
 }
 
-export async function finishLogin(req, config, fetchImpl = fetch) {
-  const url = new URL(req.url, config.origin);
+export async function finishLogin(
+  req: HeaderReq & { url?: string },
+  config: OAuthConfig,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const url = new URL(req.url!, config.origin);
   const state = url.searchParams.get("state");
   if (!state || !sameSecret(state, cookies(req)[STATE_COOKIE])) return null;
   const tokenRes = await fetchImpl("https://github.com/login/oauth/access_token", {
@@ -77,12 +97,12 @@ export async function finishLogin(req, config, fetchImpl = fetch) {
       redirect_uri: `${config.origin}/auth/callback`,
     }),
   });
-  const { access_token: accessToken } = await tokenRes.json();
+  const { access_token: accessToken } = (await tokenRes.json()) as { access_token?: string };
   if (!accessToken) return null;
   const userRes = await fetchImpl("https://api.github.com/user", {
     headers: { authorization: `Bearer ${accessToken}`, "user-agent": "factory-telemetry" },
   });
-  const { login } = await userRes.json();
+  const { login } = (await userRes.json()) as { login?: string };
   return sameLogin(login, config.allowedLogin) ? login : null;
 }
 

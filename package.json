@@ -1,14 +1,21 @@
 {
   "name": "factory-floor",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "description": "An agent-run software factory for Claude Code, synced into each project's .claude/",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test \"**/*.test.ts\"",
+    "typecheck": "tsc",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3"
   }
 }

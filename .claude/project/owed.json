@@ -1,5 +1,5 @@
 {
-  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mjs. `generated` is the copy sync.mjs writes from files/: no reviewer is owed for it, since its source under files/ is reviewed.",
+  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mts. `generated` is the copy sync.ts writes from files/: no reviewer is owed for it, since its source under files/ is reviewed.",
   "generated": [
     ".claude/hooks/**",
     ".claude/skills/**",
@@ -16,14 +16,14 @@
     "security": { "paths": ["**"], "except": ["**/*.md", "**/*.test.*", "**/fixtures/**"] },
     "performance": { "paths": ["**"], "except": ["**/*.md", "**/*.test.*", "**/fixtures/**"] },
     "documentation": { "paths": ["**/*.md"] },
-    "visual": { "paths": ["telemetry/dashboard.mjs"] }
+    "visual": { "paths": ["telemetry/dashboard.ts"] }
   },
   "userYes": {
     "factory engines and skills": {
       "paths": [
         "files/.claude/**",
         "hooks.json",
-        "sync.mjs",
+        "sync.ts",
         "action.yml",
         ".claude/hooks/**",
         ".claude/skills/**",

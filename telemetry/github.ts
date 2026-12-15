@@ -1,25 +1,30 @@
-import { sessionKey } from "./ingest.mjs";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+
+import { sessionKey } from "./ingest.ts";
+
+type Gh = Record<string, any>;
+export type Get = (path: string) => Promise<any>;
 
 export const READY_LABEL = "ready-to-ship";
 const API = "https://api.github.com";
 
-const time = (iso) => (iso ? Date.parse(iso) : null);
+const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
 
-export function sessionFromBody(body = "") {
+export function sessionFromBody(body: string | null = "") {
   const ids = [...(body ?? "").matchAll(/https:\/\/claude\.ai\/code\/(session_[A-Za-z0-9]+)/g)];
-  return ids.length ? sessionKey(ids.at(-1)[1]) : null;
+  return ids.length ? sessionKey(ids.at(-1)![1]) : null;
 }
 
-export function tierFromBody(body = "") {
+export function tierFromBody(body: string | null = "") {
   return (body ?? "").match(/\*\*Tier:\*\*\s*(auto|look|go-ahead)/i)?.[1].toLowerCase() ?? null;
 }
 
-export function prRow(repo, pr, events) {
+export function prRow(repo: string, pr: Gh, events: Gh[]): Record<string, SQLInputValue> {
   const merged = time(pr.merged_at);
   const readyEvents = events.filter((e) => e.label?.name === READY_LABEL);
-  const labeled = readyEvents.filter((e) => e.event === "labeled").map((e) => time(e.created_at));
+  const labeled = readyEvents.filter((e) => e.event === "labeled").map((e) => time(e.created_at)!);
   const sendBacks = readyEvents.filter(
-    (e) => e.event === "unlabeled" && (merged === null || time(e.created_at) < merged),
+    (e) => e.event === "unlabeled" && (merged === null || time(e.created_at)! < merged),
   ).length;
   return {
     repo,
@@ -38,12 +43,12 @@ export function prRow(repo, pr, events) {
   };
 }
 
-export function deployTime(runs, deployWorkflow) {
+export function deployTime(runs: Gh[], deployWorkflow: RegExp) {
   const deploy = runs.find((r) => r.conclusion === "success" && deployWorkflow.test(r.name ?? ""));
   return deploy ? time(deploy.updated_at) : null;
 }
 
-export function githubClient(token, fetchImpl = fetch) {
+export function githubClient(token: string, fetchImpl: typeof fetch = fetch): Get {
   return async (path) => {
     const res = await fetchImpl(`${API}${path}`, {
       headers: {
@@ -58,8 +63,8 @@ export function githubClient(token, fetchImpl = fetch) {
   };
 }
 
-async function allPages(get, path) {
-  const items = [];
+async function allPages(get: Get, path: string) {
+  const items: Gh[] = [];
   for (let page = 1; ; page++) {
     const batch = await get(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
     items.push(...batch);
@@ -67,13 +72,13 @@ async function allPages(get, path) {
   }
 }
 
-async function changedPulls(get, repo, since) {
-  const pulls = [];
+async function changedPulls(get: Get, repo: string, since: number) {
+  const pulls: Gh[] = [];
   for (let page = 1; ; page++) {
     const batch = await get(
       `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
     );
-    const fresh = batch.filter((p) => time(p.updated_at) >= since);
+    const fresh = batch.filter((p: Gh) => time(p.updated_at)! >= since);
     pulls.push(...fresh);
     if (batch.length < 100 || fresh.length < batch.length) return pulls;
   }
@@ -83,13 +88,15 @@ const DEPLOY_WAIT = 3 * 86_400_000;
 export const DEFAULT_DEPLOY_WORKFLOW = /deploy/i;
 
 export async function syncRepo(
-  db,
-  get,
-  repo,
+  db: DatabaseSync,
+  get: Get,
+  repo: string,
   now = Date.now(),
   deployWorkflow = DEFAULT_DEPLOY_WORKFLOW,
 ) {
-  const since = db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at ?? 0;
+  const since =
+    (db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at as
+      number | undefined) ?? 0;
   const upsert = db.prepare(`INSERT INTO prs (repo, number, title, url, session, tier, created_at,
       ready_at, merged_at, merge_sha, send_backs, state, updated_at)
     VALUES (:repo, :number, :title, :url, :session, :tier, :createdAt, :readyAt, :mergedAt,
@@ -112,13 +119,13 @@ export async function syncRepo(
   );
   for (const pr of awaitingDeploy) {
     const runs = await get(`/repos/${repo}/actions/runs?event=push&head_sha=${pr.merge_sha}`);
-    checked.run(deployTime(runs.workflow_runs, deployWorkflow), now, repo, pr.number);
+    checked.run(deployTime(runs.workflow_runs, deployWorkflow), now, repo, pr.number as number);
   }
   db.prepare(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
 }
 
-export function lastSync(db) {
-  return db.prepare("SELECT MIN(synced_at) AS at FROM sync").get()?.at ?? null;
+export function lastSync(db: DatabaseSync) {
+  return (db.prepare("SELECT MIN(synced_at) AS at FROM sync").get()?.at as number | null) ?? null;
 }

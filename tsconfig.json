@@ -1,0 +1,20 @@
+{
+  "include": [
+    "*.ts",
+    "telemetry/*.ts",
+    "files/.claude/hooks/*.mts",
+    "files/.claude/skills/*/*.mts"
+  ],
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  }
+}

@@ -14,13 +14,13 @@
     "checks": []
   },
   "stop": {
-    "code": "\\.(mjs|js)$",
+    "code": "\\.m?ts$",
     "factoryOnly": "^\\.claude/",
-    "commands": []
+    "commands": [{ "run": ["typescript/bin/tsc"], "on": "code" }]
   },
   "docs": {
     "root": "^(README\\.md$|\\.claude/|files/)",
-    "code": "^(sync|telemetry/.*)\\.mjs$"
+    "code": "^(sync|telemetry/.*)\\.ts$"
   },
   "setup": {
     "blankEnvKeys": [],

@@ -10,7 +10,7 @@ runs:
     - uses: actions/setup-node@v7
       with:
         node-version: 24
-    - run: node "$GITHUB_ACTION_PATH/sync.mjs" --target "$TARGET" --check
+    - run: node "$GITHUB_ACTION_PATH/sync.ts" --target "$TARGET" --check
       shell: bash
       env:
         TARGET: ${{ inputs.target }}

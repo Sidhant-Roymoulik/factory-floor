@@ -4,12 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { parseConfig } from "./files/.claude/hooks/config.mjs";
-import { owedFor, parseRules } from "./files/.claude/hooks/owed.mjs";
-import { decide, gate, guardFor } from "./files/.claude/hooks/shell-guard.mjs";
+import { parseConfig } from "./files/.claude/hooks/config.mts";
+import { owedFor, parseRules } from "./files/.claude/hooks/owed.mts";
+import { decide, gate, guardFor } from "./files/.claude/hooks/shell-guard.mts";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const BASE = {
   project: "demo",
   repo: "owner/demo",
@@ -17,28 +18,28 @@ const BASE = {
   policyDoc: "README.md",
   owed: { lookReviewers: [], proofWidths: { phone: 402, desktop: 1440 } },
   guard: { deployCommands: ["fly deploy"], allowCommands: [], checks: [] },
-  stop: { code: "\\.mjs$", factoryOnly: "^\\.claude/", commands: [] },
-  docs: { root: "^README", code: "\\.mjs$" },
+  stop: { code: "\\.ts$", factoryOnly: "^\\.claude/", commands: [] },
+  docs: { root: "^README", code: "\\.ts$" },
   setup: { blankEnvKeys: [], steps: [] },
 };
-const parse = (config) => parseConfig(JSON.stringify(config));
+const parse = (config: unknown) => parseConfig(JSON.stringify(config));
 
 test("factory-floor's own config parses, and its synced copy owes only the user's yes", () => {
   parseConfig(read(".claude/factory.json"));
   const rules = parseRules(read(".claude/project/owed.json"));
-  for (const path of [".claude/settings.json", ".claude/hooks/shell-guard.mjs"]) {
+  for (const path of [".claude/settings.json", ".claude/hooks/shell-guard.mts"]) {
     assert.deepEqual(
       owedFor(rules, [path]).map((o) => o.kind),
       ["yes"],
       path,
     );
   }
-  assert.ok(owedFor(rules, ["sync.mjs"]).some((o) => o.name === "correctness"));
+  assert.ok(owedFor(rules, ["sync.ts"]).some((o) => o.name === "correctness"));
 });
 
 test("captain is optional, and names its cloud environment when given", () => {
   assert.equal(parse(BASE).captain, undefined);
-  assert.equal(parse({ ...BASE, captain: { environment: "Rally" } }).captain.environment, "Rally");
+  assert.equal(parse({ ...BASE, captain: { environment: "Rally" } }).captain!.environment, "Rally");
   for (const captain of [{}, { environment: "" }, { environment: 5 }, "Rally", 5, null]) {
     assert.throws(() => parse({ ...BASE, captain }), /captain\.environment/);
   }
@@ -69,7 +70,7 @@ test("only a project with a captain lets the captain's landing skip the ask", ()
         () => branch,
         () => "auto",
         without,
-      ),
+      ) ?? "",
       /can land on main/,
       command,
     );
@@ -84,13 +85,13 @@ test("generated paths owe no reviewer, but still owe the user's yes", () => {
       userYes: { guardrails: { paths: [".claude/**"] } },
     }),
   );
-  const owed = (files) => owedFor(rules, files).map((o) => `${o.kind} ${o.name}`);
-  assert.deepEqual(owed([".claude/hooks/owed.mjs"]), ["yes guardrails"]);
-  assert.deepEqual(owed(["sync.mjs"]), ["review correctness"]);
+  const owed = (files: string[]) => owedFor(rules, files).map((o) => `${o.kind} ${o.name}`);
+  assert.deepEqual(owed([".claude/hooks/owed.mts"]), ["yes guardrails"]);
+  assert.deepEqual(owed(["sync.ts"]), ["review correctness"]);
 });
 test("a push is judged by the branch it names, or else the branch of the folder it runs in", () => {
   const guard = guardFor(parse(BASE));
-  const asks = (command, branches) =>
+  const asks = (command: string, branches: Record<string, string>) =>
     gate(
       command,
       (dir) => branches[dir ?? "."] ?? null,
@@ -124,7 +125,7 @@ test("a push is judged by the branch it names, or else the branch of the folder 
 
 test("a push the guard can't read asks", () => {
   const guard = guardFor(parse(BASE));
-  const asks = (command, branches) =>
+  const asks = (command: string, branches: Record<string, string>) =>
     gate(
       command,
       (dir) => branches[dir ?? "."] ?? null,
@@ -216,7 +217,8 @@ test("a push the guard can't read asks", () => {
 test("the hook resolves a push's folder against the session's folder", async () => {
   const root = mkdtempSync(join(tmpdir(), "guard-"));
   try {
-    const run = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "ignore" });
     run(root, "init", "-q", "-b", "main");
     run(
       root,
@@ -235,7 +237,8 @@ test("the hook resolves a push's folder against the session's folder", async () 
     run(root, "worktree", "add", "-q", "-b", "claude/topic", "feat");
     mkdirSync(join(root, "plain"));
     const load = () => parse(BASE);
-    const decided = async (command, cwd = root) => (await decide("Bash", command, cwd, load))[0];
+    const decided = async (command: string, cwd = root) =>
+      (await decide("Bash", command, cwd, load))[0];
     assert.equal(await decided("cd feat && git push"), undefined);
     assert.equal(await decided("cd feat && git push origin HEAD 2>&1"), undefined);
     assert.equal(await decided("git -C feat push origin HEAD"), undefined);
@@ -246,4 +249,16 @@ test("the hook resolves a push's folder against the session's folder", async () 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a Node that can't strip types is told why the hooks fail, and a current one hears nothing", () => {
+  const hook = fileURLToPath(new URL("files/.claude/hooks/node-version.mjs", import.meta.url));
+  const run = (...flags: string[]) =>
+    execFileSync(process.execPath, [...flags, hook], { encoding: "utf8" });
+  assert.equal(run(), "");
+  const { systemMessage, hookSpecificOutput } = JSON.parse(run("--no-experimental-strip-types"));
+  const floor = JSON.parse(read("package.json")).engines.node.replace(">=", "");
+  assert.ok(systemMessage.includes(`Install Node ${floor} or later `), systemMessage);
+  assert.match(systemMessage, /can't run the factory's TypeScript hooks/);
+  assert.equal(hookSpecificOutput.additionalContext, systemMessage);
 });
