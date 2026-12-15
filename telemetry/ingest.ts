@@ -149,7 +149,7 @@ export function metricRows(body: Otlp) {
     ({ record, parent, ...r }) => {
       const ts = nanosToMs(record.timeUnixNano);
       const value = Number(record.asDouble ?? record.asInt ?? 0);
-      return parent?.name ? timed({ ...r, ts, metric: parent.name, value }, ts, value) : [];
+      return parent!.name ? timed({ ...r, ts, metric: parent!.name, value }, ts, value) : [];
     },
   );
 }
