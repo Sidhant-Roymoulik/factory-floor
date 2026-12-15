@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 
 import {
@@ -9,8 +11,8 @@ import {
   sessionCookie,
   signedInLogin,
   startLogin,
-} from "./auth.mjs";
-import { RANGES, overview, project, signInPage } from "./dashboard.mjs";
+} from "./auth.ts";
+import { RANGES, overview, project, signInPage } from "./dashboard.ts";
 import {
   SIGNAL_NAMES,
   ingest,
@@ -20,13 +22,19 @@ import {
   prunedAt,
   recordVerdicts,
   runProblem,
-} from "./db.mjs";
-import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.mjs";
-import { runQuery } from "./query.mjs";
+} from "./db.ts";
+import type { Run, Signal } from "./db.ts";
+import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.ts";
+import { runQuery } from "./query.ts";
 
 const MAX_BODY = 4 * 1024 * 1024;
 const SYNC_EVERY = 5 * 60_000;
 const PRUNE_EVERY = 86_400_000;
+
+type Req = IncomingMessage;
+type Res = ServerResponse;
+type HttpError = Error & { status?: number };
+export type ServerConfig = ReturnType<typeof configFromEnv>;
 
 export function configFromEnv(env = process.env) {
   const required = [
@@ -42,12 +50,12 @@ export function configFromEnv(env = process.env) {
   return {
     dbPath: env.DB_PATH ?? "/data/telemetry.db",
     port: Number(env.PORT ?? 8080),
-    ingestToken: env.INGEST_TOKEN,
-    sessionSecret: env.SESSION_SECRET,
-    origin: env.PUBLIC_ORIGIN,
-    clientId: env.GITHUB_CLIENT_ID,
-    clientSecret: env.GITHUB_CLIENT_SECRET,
-    allowedLogin: env.ALLOWED_LOGIN,
+    ingestToken: env.INGEST_TOKEN!,
+    sessionSecret: env.SESSION_SECRET!,
+    origin: env.PUBLIC_ORIGIN!,
+    clientId: env.GITHUB_CLIENT_ID!,
+    clientSecret: env.GITHUB_CLIENT_SECRET!,
+    allowedLogin: env.ALLOWED_LOGIN!,
     githubToken: env.GITHUB_TOKEN ?? null,
     deployWorkflow: env.DEPLOY_WORKFLOW
       ? new RegExp(env.DEPLOY_WORKFLOW, "i")
@@ -59,9 +67,9 @@ export function configFromEnv(env = process.env) {
   };
 }
 
-const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+const badRequest = (message: string) => Object.assign(new Error(message), { status: 400 });
 
-function decode(req, buffer) {
+function decode(req: Req, buffer: Buffer) {
   if (req.headers["content-encoding"] !== "gzip") return buffer.toString("utf8");
   try {
     return gunzipSync(buffer, { maxOutputLength: MAX_BODY }).toString("utf8");
@@ -70,11 +78,11 @@ function decode(req, buffer) {
   }
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
+function readBody(req: Req) {
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
     let size = 0;
-    req.on("data", (chunk) => {
+    req.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > MAX_BODY) {
         reject(Object.assign(new Error("body too large"), { status: 413 }));
@@ -92,7 +100,7 @@ function readBody(req) {
   });
 }
 
-async function readJson(req) {
+async function readJson(req: Req): Promise<Record<string, unknown>> {
   const text = await readBody(req);
   try {
     const value = JSON.parse(text || "{}");
@@ -108,16 +116,33 @@ const HARDENING = {
   "content-security-policy": "frame-ancestors 'none'",
   "referrer-policy": "same-origin",
 };
-const send = (res, status, body, headers = {}) =>
-  res.writeHead(status, { ...HARDENING, ...headers }).end(body);
-const sendJson = (res, status, value) =>
+const send = (
+  res: Res,
+  status: number,
+  body: string,
+  headers: Record<string, string | string[]> = {},
+) => res.writeHead(status, { ...HARDENING, ...headers }).end(body);
+const sendJson = (res: Res, status: number, value: unknown) =>
   send(res, status, JSON.stringify(value), { "content-type": "application/json" });
-const redirect = (res, location, cookie) =>
+const redirect = (res: Res, location: string, cookie?: string) =>
   send(res, 302, "", { location, ...(cookie ? { "set-cookie": cookie } : {}) });
 
-export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => Date.now() }) {
+export function createApp(
+  config: Omit<ServerConfig, "dbPath" | "port">,
+  {
+    db,
+    readDb,
+    fetchImpl = fetch,
+    now = () => Date.now(),
+  }: {
+    db: DatabaseSync;
+    readDb: DatabaseSync;
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+  },
+) {
   const get = config.githubToken ? githubClient(config.githubToken, fetchImpl) : null;
-  let syncing = null;
+  let syncing: Promise<void> | null = null;
   let triedAt = 0;
 
   function pruneIfDue() {
@@ -127,9 +152,9 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
   async function syncAll() {
     for (const repo of config.repos) {
       try {
-        await syncRepo(db, get, repo, now(), config.deployWorkflow);
+        await syncRepo(db, get!, repo, now(), config.deployWorkflow);
       } catch (error) {
-        console.error(`sync ${repo}: ${error.message}`);
+        console.error(`sync ${repo}: ${(error as Error).message}`);
       }
     }
   }
@@ -145,7 +170,8 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
     return syncing;
   }
 
-  const routes = {
+  type Route = (req: Req, res: Res) => unknown;
+  const routes: Record<string, Route> = {
     "GET /healthz": (req, res) => send(res, 200, "ok"),
     "POST /query": async (req, res) => {
       if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
@@ -158,7 +184,8 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
       const run = await readJson(req);
       const problem = runProblem(run);
       if (problem) return send(res, 400, problem);
-      if (!recordVerdicts(db, run, now())) return send(res, 400, "no synced PR with a session");
+      if (!recordVerdicts(db, run as Run, now()))
+        return send(res, 400, "no synced PR with a session");
       return sendJson(res, 200, {});
     },
     "GET /auth/login": (req, res) => {
@@ -176,7 +203,7 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
     "POST /auth/logout": (req, res) => redirect(res, "/", SIGN_OUT_COOKIE),
   };
 
-  async function dashboard(req, res, url) {
+  async function dashboard(req: Req, res: Res, url: URL) {
     const login = signedInLogin(req, config.sessionSecret, config.allowedLogin, now());
     if (!login) return send(res, 200, signInPage(), { "content-type": "text/html; charset=utf-8" });
     pruneIfDue();
@@ -197,16 +224,16 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
     return send(res, 200, html, { "content-type": "text/html; charset=utf-8" });
   }
 
-  const app = async (req, res) => {
-    const url = new URL(req.url, config.origin);
+  const app = async (req: Req, res: Res) => {
+    const url = new URL(req.url!, config.origin);
     try {
       const signal = url.pathname.match(/^\/v1\/(\w+)$/)?.[1];
-      if (req.method === "POST" && SIGNAL_NAMES.includes(signal)) {
+      if (req.method === "POST" && SIGNAL_NAMES.includes(signal as Signal)) {
         if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
         const text = await readBody(req);
         pruneIfDue();
         try {
-          ingest(db, signal, text, now());
+          ingest(db, signal as Signal, text, now());
         } catch (error) {
           if (error instanceof SyntaxError) throw badRequest("body is not JSON");
           throw error;
@@ -217,7 +244,8 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
       if (route) return await route(req, res);
       if (req.method === "GET") return await dashboard(req, res, url);
       return send(res, 405, "method not allowed");
-    } catch (error) {
+    } catch (caught) {
+      const error = caught as HttpError;
       if (!error.status) console.error(error);
       return send(res, error.status ?? 500, error.status ? error.message : "internal error");
     }

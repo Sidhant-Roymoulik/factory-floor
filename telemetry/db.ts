@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 
-import { logRows, metricRows, redact, spanRows } from "./ingest.mjs";
+import { logRows, metricRows, redact, spanRows } from "./ingest.ts";
+import type { Otlp } from "./ingest.ts";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -58,7 +60,7 @@ CREATE VIEW IF NOT EXISTS patterns AS
 
 export const RETENTION = { rawDays: 30, rowDays: 365 };
 
-export function openDb(path) {
+export function openDb(path: string) {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
@@ -68,7 +70,7 @@ export function openDb(path) {
 
 // One-time: rows stored before repo keys were lowercased fold onto the lowercase key. Delete
 // once every deployed database has the repo_case_folded meta row.
-function foldRepoCase(db) {
+function foldRepoCase(db: DatabaseSync) {
   if (db.prepare("SELECT 1 FROM meta WHERE key = 'repo_case_folded'").get()) return;
   inTransaction(db, () => {
     // Where both casings hold a row, keep the newest PR and the oldest sync time (so the next
@@ -91,16 +93,16 @@ function foldRepoCase(db) {
   });
 }
 
-export function openReadOnly(path) {
+export function openReadOnly(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   db.exec("PRAGMA query_only = 1;");
   return db;
 }
 
-const json = (value) => JSON.stringify(value);
-const weekOf = (ts) => Math.floor(ts / WEEK) * WEEK;
+const json = (value: unknown) => JSON.stringify(value);
+const weekOf = (ts: number) => Math.floor(ts / WEEK) * WEEK;
 
-export function inTransaction(db, work) {
+export function inTransaction<T>(db: DatabaseSync, work: () => T): T {
   db.exec("BEGIN");
   try {
     const result = work();
@@ -113,7 +115,7 @@ export function inTransaction(db, work) {
 }
 
 const SIGNALS = {
-  logs: (db, body) => {
+  logs: (db: DatabaseSync, body: Otlp) => {
     const insert = db.prepare(`INSERT INTO events
       (ts, name, session, local_session, repo, prompt_id, agent_id, tool, tool_input, attrs)
       VALUES (:ts, :name, :session, :localSession, :repo, :promptId, :agentId, :tool, :toolInput, :attrs)`);
@@ -126,13 +128,13 @@ const SIGNALS = {
         repo: r.repo,
         promptId: r.promptId,
         agentId: r.agentId,
-        tool: r.attrs.tool_name ?? null,
-        toolInput: r.attrs.tool_input ?? null,
+        tool: (r.attrs.tool_name as SQLInputValue | undefined) ?? null,
+        toolInput: (r.attrs.tool_input as SQLInputValue | undefined) ?? null,
         attrs: json(r.attrs),
       });
     }
   },
-  metrics: (db, body) => {
+  metrics: (db: DatabaseSync, body: Otlp) => {
     const insert =
       db.prepare(`INSERT INTO points (ts, metric, value, session, local_session, repo, attrs)
       VALUES (:ts, :metric, :value, :session, :localSession, :repo, :attrs)`);
@@ -151,7 +153,7 @@ const SIGNALS = {
       rollup.run(weekOf(r.ts), r.repo ?? "", r.metric, r.value);
     }
   },
-  traces: (db, body) => {
+  traces: (db: DatabaseSync, body: Otlp) => {
     const insert = db.prepare(`INSERT OR REPLACE INTO spans
       (trace_id, span_id, parent_id, name, start, end, session, local_session, repo, attrs)
       VALUES (:traceId, :spanId, :parentId, :name, :start, :end, :session, :localSession, :repo, :attrs)`);
@@ -172,12 +174,13 @@ const SIGNALS = {
   },
 };
 
-export const SIGNAL_NAMES = Object.keys(SIGNALS);
+export type Signal = keyof typeof SIGNALS;
+export const SIGNAL_NAMES = Object.keys(SIGNALS) as Signal[];
 
-export function ingest(db, signal, text, now = Date.now()) {
+export function ingest(db: DatabaseSync, signal: Signal, text: string, now = Date.now()) {
   const parsed = JSON.parse(text);
   if (!parsed || typeof parsed !== "object") throw new SyntaxError("not a JSON object");
-  const body = redact(parsed);
+  const body = redact(parsed) as Otlp;
   const hash = createHash("sha256").update(`${signal}\n${text}`).digest("hex");
   return inTransaction(db, () => {
     const stored = db
@@ -189,7 +192,7 @@ export function ingest(db, signal, text, now = Date.now()) {
   });
 }
 
-export function prune(db, now = Date.now(), retention = RETENTION) {
+export function prune(db: DatabaseSync, now = Date.now(), retention = RETENTION) {
   const rawBefore = now - retention.rawDays * DAY;
   const rowsBefore = now - retention.rowDays * DAY;
   inTransaction(db, () => {
@@ -207,20 +210,27 @@ export function prune(db, now = Date.now(), retention = RETENTION) {
   });
 }
 
-export function prunedAt(db) {
-  return db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get()?.value ?? 0;
+export function prunedAt(db: DatabaseSync): number {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get();
+  return (row?.value as number | undefined) ?? 0;
 }
 
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const TAG = /^(?=.{1,100}$)[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
-const matches = (value, re) => typeof value === "string" && re.test(value);
+const matches = (value: unknown, re: RegExp) => typeof value === "string" && re.test(value);
 const MAX_VERDICTS = 20;
 // One line of text: a field the loop quotes into a PR body must not break out of its line.
-const text = (value, max) =>
-  typeof value === "string" && value.trim() && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
+const text = (value: unknown, max: number) =>
+  typeof value === "string" &&
+  value.trim() &&
+  value.length <= max &&
+  !/[\x00-\x1f\x7f]/.test(value);
 
 // What's wrong with one scored run, as POST /verdicts sends it; null when it is fine.
-export function runProblem(run) {
+export type Verdict = { tag: string; rule: string; evidence: string; pointer: string };
+export type Run = { repo: string; number: number; syncedAt?: number | null; verdicts: Verdict[] };
+
+export function runProblem(run: Record<string, any>) {
   if (!matches(run.repo, REPO)) return "repo is owner/name";
   if (!Number.isInteger(run.number) || run.number < 1) return "number is a PR number";
   if (run.syncedAt != null && !Number.isInteger(run.syncedAt)) return "syncedAt is epoch ms";
@@ -228,7 +238,8 @@ export function runProblem(run) {
     return `verdicts is a list of at most ${MAX_VERDICTS}`;
   for (const v of run.verdicts) {
     if (!v || typeof v !== "object") return "each verdict is an object";
-    if (!matches(v.tag, TAG)) return `tag "${String(v.tag).slice(0, 100)}" is lowercase slugs joined by colons`;
+    if (!matches(v.tag, TAG))
+      return `tag "${String(v.tag).slice(0, 100)}" is lowercase slugs joined by colons`;
     if (!text(v.rule, 200)) return "rule is up to 200 characters";
     if (!text(v.evidence, 300)) return "evidence is up to 300 characters";
     if (!text(v.pointer, 500)) return "pointer is up to 500 characters";
@@ -239,21 +250,24 @@ export function runProblem(run) {
 // Stores one run's verdicts, replacing any from an earlier scoring of the same PR. A run with
 // no verdicts is stored too: it is the denominator of every rate. The session comes from the
 // synced PR, never from the caller; false when no synced PR has one.
-export function recordVerdicts(db, run, now = Date.now()) {
+export function recordVerdicts(db: DatabaseSync, run: Run, now = Date.now()) {
   const repo = run.repo.toLowerCase();
   const session = db
     .prepare("SELECT session FROM prs WHERE repo = ? AND number = ?")
-    .get(repo, run.number)?.session;
+    .get(repo, run.number)?.session as string | null | undefined;
   if (!session) return false;
   return inTransaction(db, () => {
-    db.prepare(`INSERT INTO scored (repo, number, session, scored_at, synced_at) VALUES (?, ?, ?, ?, ?)
+    db.prepare(
+      `INSERT INTO scored (repo, number, session, scored_at, synced_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET session = excluded.session, scored_at = excluded.scored_at,
-        synced_at = excluded.synced_at`).run(repo, run.number, session, now, run.syncedAt ?? null);
+        synced_at = excluded.synced_at`,
+    ).run(repo, run.number, session, now, run.syncedAt ?? null);
     db.prepare("DELETE FROM verdicts WHERE repo = ? AND number = ?").run(repo, run.number);
     const insert = db.prepare(
       "INSERT INTO verdicts (repo, number, tag, rule, evidence, pointer) VALUES (?, ?, ?, ?, ?, ?)",
     );
-    for (const v of run.verdicts) insert.run(repo, run.number, v.tag, v.rule, v.evidence, v.pointer);
+    for (const v of run.verdicts)
+      insert.run(repo, run.number, v.tag, v.rule, v.evidence, v.pointer);
     return true;
   });
 }

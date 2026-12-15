@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { render } from "./files/.claude/hooks/local.mjs";
+import { render } from "./files/.claude/hooks/local.mts";
 
-const project = (files) => {
+const project = (files: Record<string, string>) => {
   const root = mkdtempSync(join(tmpdir(), "local-"));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, ".."), { recursive: true });

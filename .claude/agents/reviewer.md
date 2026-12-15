@@ -12,6 +12,6 @@ project applies the base prompt.
 
 When the task gives you screenshots, Read each PNG to see it.
 
-Leave every file as it is. Use Bash only to read: `git diff`, `git log`, `git show`, and
-searches. Return only your section, starting with its `## <reviewer>` heading and ending with
-its `Verdict:` line.
+Leave every file as it is. Use Bash only to read: `git diff`, `git log`, `git show`, and searches.
+Return only your section, starting with its `## <reviewer>` heading and ending with its `Verdict:`
+line.

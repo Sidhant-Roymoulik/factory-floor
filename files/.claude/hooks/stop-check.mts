@@ -3,12 +3,23 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.mjs";
-import { changedFiles, git } from "./owed.mjs";
+import { loadConfig } from "./config.mts";
+import type { Config } from "./config.mts";
+import { changedFiles, git } from "./owed.mts";
 
 const TAIL = 40;
 
-export function plan({ input, branch, files, config = loadConfig() }) {
+export function plan({
+  input,
+  branch,
+  files,
+  config = loadConfig(),
+}: {
+  input: { stop_hook_active?: boolean };
+  branch: string;
+  files: string[];
+  config?: Config;
+}) {
   const { stop, defaultBranch } = config;
   if (input.stop_hook_active || !branch || branch === defaultBranch) return null;
   const isCode = new RegExp(stop.code);
@@ -24,7 +35,7 @@ export function plan({ input, branch, files, config = loadConfig() }) {
   };
 }
 
-export function fingerprint(cwd, files) {
+export function fingerprint(cwd: string, files: string[]) {
   const hash = createHash("sha256");
   for (const f of files)
     hash
@@ -35,7 +46,7 @@ export function fingerprint(cwd, files) {
   return hash.digest("hex");
 }
 
-export function firstFailure(cwd, commands) {
+export function firstFailure(cwd: string, commands: string[][]) {
   for (const [bin, ...args] of commands) {
     const r = spawnSync(process.execPath, [join(cwd, "node_modules", bin), ...args], {
       cwd,

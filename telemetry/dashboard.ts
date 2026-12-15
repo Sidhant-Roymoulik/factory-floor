@@ -6,23 +6,31 @@ import {
   summary,
   timeline,
   weeklyCostPerPr,
-} from "./metrics.mjs";
+} from "./metrics.ts";
+import type { DatabaseSync } from "node:sqlite";
+import type { MergedPr, Pattern, Span, stagesOf } from "./metrics.ts";
+
+type Stages = ReturnType<typeof stagesOf>;
+type Summary = ReturnType<typeof summary>;
+type Page = { login: string; days: number; now?: number };
 
 const DAY = 86_400_000;
 export const RANGES = [7, 30, 90];
-const STAGES = [
+const STAGES: [keyof Stages, string][] = [
   ["working", "Working"],
   ["review", "Review and proof"],
   ["queue", "Captain queue"],
   ["deploy", "Deploy"],
 ];
 
-const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const usd = (v) => (v == null ? "—" : `$${v.toFixed(2)}`);
-const pct = (v) => (v == null ? "—" : `${Math.round(v * 100)}%`);
-const num = (v) => (v == null ? "—" : Number.isInteger(v) ? String(v) : v.toFixed(1));
+const esc = (value: unknown) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const usd = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
+const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}%`);
+const num = (v: number | null | undefined) =>
+  v == null ? "—" : Number.isInteger(v) ? String(v) : v.toFixed(1);
 
-export function duration(ms) {
+export function duration(ms: number | null | undefined) {
   if (ms == null) return "—";
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   const minutes = Math.round(ms / 60_000);
@@ -79,13 +87,13 @@ td>div{flex:1;max-width:60%}.stagecell{min-width:0}}
 const FONTS =
   "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@500..700&display=swap";
 
-function page(title, body) {
+function page(title: string, body: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="stylesheet" href="${FONTS}"><style>${CSS}</style></head>
 <body class="ft">${body}</body></html>`;
 }
 
-function header({ login, days, path }) {
+function header({ login, days, path }: { login: string; days: number; path: string }) {
   const ranges = RANGES.map(
     (d) =>
       `<a href="${esc(path)}?days=${d}"${d === days ? ' aria-current="true"' : ""}>${d} days</a>`,
@@ -97,15 +105,15 @@ function header({ login, days, path }) {
 <form method="post" action="/auth/logout" style="margin:0"><button class="chip" style="font-size:12px;padding:4px 10px;cursor:pointer">Sign out</button></form></div></div></header>`;
 }
 
-function tabs(all, current, days) {
-  const tab = (href, label, on) =>
+function tabs(all: string[], current: string | null, days: number) {
+  const tab = (href: string, label: string, on: boolean) =>
     `<a class="chip" href="${esc(href)}?days=${days}"${on ? ' aria-current="page"' : ""}>${esc(label)}</a>`;
   return `<nav aria-label="Projects" style="display:flex;flex-wrap:wrap;gap:8px">${tab("/", "Overall", !current)}${all
     .map((r) => tab(`/p/${r}`, r.split("/")[1], r === current))
     .join("")}</nav>`;
 }
 
-function kpis(s, extra) {
+function kpis(s: Summary, extra: [string, string, string]) {
   const tiles = [
     ["Merged PRs", String(s.merged), `in range`],
     ["Cost per merged PR", usd(s.costPerPr), "median, estimated"],
@@ -124,17 +132,17 @@ function kpis(s, extra) {
 const legend = () =>
   `<div class="legend">${STAGES.map(([, name], i) => `<span><span class="sw" style="background:var(--s${i + 1})"></span>${name}</span>`).join("")}</div>`;
 
-function stackBar(stages, height = 22) {
+function stackBar(stages: Stages, height = 22) {
   const total = STAGES.reduce((sum, [key]) => sum + (stages[key] ?? 0), 0);
   if (!total) return `<div class="stack" style="height:${height}px"></div>`;
   return `<div class="stack" style="height:${height}px">${STAGES.map(([key, name], i) =>
     stages[key]
-      ? `<span title="${esc(name)}: ${duration(stages[key])}" style="width:${((stages[key] / total) * 100).toFixed(1)}%;background:var(--s${i + 1})"></span>`
+      ? `<span title="${esc(name)}: ${duration(stages[key])}" style="width:${((stages[key]! / total) * 100).toFixed(1)}%;background:var(--s${i + 1})"></span>`
       : "",
   ).join("")}</div>`;
 }
 
-function meters(title, entries, note) {
+function meters(title: string, entries: [string, number][], note: string) {
   const top = [...entries].sort((a, b) => b[1] - a[1]).slice(0, 8);
   const max = top[0]?.[1] ?? 0;
   return `<section class="card narrow"><h2 style="font-size:18px">${esc(title)}</h2>${top
@@ -146,12 +154,12 @@ function meters(title, entries, note) {
     .join("")}<p class="note">${esc(note)}</p></section>`;
 }
 
-function table(headers, rows) {
+function table(headers: string[], rows: string[][]) {
   return `<div class="scroll"><table><thead><tr>${headers.map((h) => `<th class="lbl">${esc(h)}</th>`).join("")}</tr></thead>
 <tbody>${rows.map((cells) => `<tr>${cells.map((c, i) => `<td data-label="${esc(headers[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-function patternsSection(rows) {
+function patternsSection(rows: Pattern[]) {
   if (!rows.length) return "";
   return `<section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Repeated failures</h2>${table(
     ["Failure", "Sessions", "Share of scored", "Projects", "Last scored"],
@@ -159,18 +167,26 @@ function patternsSection(rows) {
       `<span style="text-align:right;max-width:60%">${esc(p.tag)}</span>`,
       `<span class="num">${p.sessions}</span>`,
       pct(p.scored ? p.sessions / p.scored : null),
-      esc(p.repos.split(",").map((r) => r.split("/")[1]).join(", ")),
+      esc(
+        p.repos
+          .split(",")
+          .map((r) => r.split("/")[1])
+          .join(", "),
+      ),
       new Date(p.last_scored).toISOString().slice(0, 10),
     ]),
   )}<p class="note" style="margin:0 12px 12px">Distinct sessions with each failure, across all projects since scoring began, from the weekly scoring of finished sessions. improve/loop.md decides which get a factory PR.</p></section>`;
 }
 
-export function overview(db, { login, days, now = Date.now() }) {
+export function overview(db: DatabaseSync, { login, days, now = Date.now() }: Page) {
   const from = now - days * DAY;
   const all = repos(db);
   const s = summary(db, { from });
   const perRepo = all.map((repo) => ({ repo, s: summary(db, { from, repo }) }));
-  const leadRows = [["Overall", s], ...perRepo.map(({ repo, s: r }) => [repo.split("/")[1], r])];
+  const leadRows: [string, Summary][] = [
+    ["Overall", s],
+    ...perRepo.map(({ repo, s: r }): [string, Summary] => [repo.split("/")[1], r]),
+  ];
   const skills = costBy(db, { from }, "skill.name");
   const body = `${header({ login, days, path: "/" })}<main>${tabs(all, null, days)}
 <h1 style="font-size:30px">All projects, last ${days} days</h1>
@@ -186,7 +202,7 @@ ${leadRows
   )}<p class="note">Captain queue is the wait from the ready-to-ship label to the merge. Hover a segment for its time.</p></section>
 ${meters(
   "Cost by skill",
-  [...skills].map(([k, v]) => [k || "No skill (main thread)", v]),
+  [...skills].map(([k, v]): [string, number] => [k || "No skill (main thread)", v]),
   "Estimates at API prices, not your bill.",
 )}</div>
 <section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Projects</h2>${table(
@@ -215,7 +231,7 @@ ${patternsSection(patterns(db))}</main>`;
   return page("Factory telemetry", body);
 }
 
-function laneSpans(spans, from, to, color) {
+function laneSpans(spans: Span[], from: number, to: number, color: string) {
   const width = to - from || 1;
   return spans
     .map(
@@ -225,18 +241,20 @@ function laneSpans(spans, from, to, color) {
     .join("");
 }
 
-function timelineSection(db, pr) {
-  const t = timeline(db, pr.session);
+function timelineSection(db: DatabaseSync, pr: MergedPr) {
+  const t = timeline(db, pr.session!);
   const from = pr.started_at ?? pr.created_at;
   const to = pr.deployed_at ?? pr.merged_at ?? from;
-  const subagentTypes = [...new Set(t.subagents.map((s) => s.attrs.subagent_type ?? "subagent"))];
-  const lanes = [
+  const subagentTypes = [
+    ...new Set(t.subagents.map((s) => (s.attrs.subagent_type as string | undefined) ?? "subagent")),
+  ];
+  const lanes: [string, string][] = [
     [
       "Worker session",
       laneSpans(t.working, from, to, "var(--accent)") +
         laneSpans(t.waiting, from, to, "var(--live)"),
     ],
-    ...subagentTypes.map((type) => [
+    ...subagentTypes.map((type): [string, string] => [
       type,
       laneSpans(
         t.subagents.filter((s) => (s.attrs.subagent_type ?? "subagent") === type),
@@ -262,7 +280,16 @@ function timelineSection(db, pr) {
 <div class="kpis">${facts.map(([l, v]) => `<div class="card kpi" style="padding:10px 12px"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div></section>`;
 }
 
-export function project(db, { login, days, repo, prNumber, now = Date.now() }) {
+export function project(
+  db: DatabaseSync,
+  {
+    login,
+    days,
+    repo,
+    prNumber,
+    now = Date.now(),
+  }: Page & { repo: string; prNumber?: number | null },
+) {
   const from = now - days * DAY;
   const recent = mergedPrs(db, { from: Math.min(from, now - 56 * DAY), repo });
   const s = summary(
@@ -291,7 +318,7 @@ ${kpis(s, ["Prompts per PR", num(s.promptsPerPr), "your messages, median"])}
 ${meters(
   "Cost by who did the work",
   agents.size > 1 || !agents.has("")
-    ? [...agents].map(([k, v]) => [k || "Main session", v])
+    ? [...agents].map(([k, v]): [string, number] => [k || "Main session", v])
     : [...sources],
   "Named subagents need OTEL_LOG_TOOL_DETAILS=1; custom ones show as custom.",
 )}</div>

@@ -16,9 +16,9 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { LOCK, apply, drift, mergedHooks, plan } from "./sync.mjs";
+import { LOCK, apply, drift, mergedHooks, plan } from "./sync.ts";
 
-const SYNC = fileURLToPath(new URL("sync.mjs", import.meta.url));
+const SYNC = fileURLToPath(new URL("sync.ts", import.meta.url));
 const FACTORY_HOOKS = {
   PreToolUse: [
     {
@@ -31,18 +31,18 @@ const PROJECT_HOOKS = {
   PostToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command: "prettier" }] }],
 };
 
-let root;
+let root = "";
 afterEach(() => {
   if (root) rmSync(root, { recursive: true, force: true });
-  root = undefined;
+  root = "";
 });
 
-function put(dir, path, text) {
+function put(dir: string, path: string, text: string) {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
   writeFileSync(join(dir, path), text);
 }
-const read = (dir, path) => readFileSync(join(dir, path), "utf8");
-const json = (dir, path) => JSON.parse(read(dir, path));
+const read = (dir: string, path: string) => readFileSync(join(dir, path), "utf8");
+const json = (dir: string, path: string) => JSON.parse(read(dir, path));
 
 function setup() {
   root = mkdtempSync(join(tmpdir(), "factory-sync-"));
@@ -61,7 +61,7 @@ function setup() {
   put(target, ".claude/hooks/owed.test.mjs", "project-owned test\n");
   return { from, target };
 }
-const sync = (from, target) => apply(plan({ from, target }));
+const sync = (from: string, target: string) => apply(plan({ from, target }));
 
 describe("sync", () => {
   it("copies the factory's files, merges hooks, keeps the rest of settings, and records a lock", () => {
@@ -294,7 +294,8 @@ describe("mergedHooks", () => {
 });
 
 describe("the command line", () => {
-  const run = (...args) => spawnSync(process.execPath, [SYNC, ...args], { encoding: "utf8" });
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [SYNC, ...args], { encoding: "utf8" });
 
   it("checks this repo's own files into a project: drift exits 1, a sync fixes it, then 0", () => {
     root = mkdtempSync(join(tmpdir(), "factory-cli-"));
@@ -317,7 +318,7 @@ describe("the command line", () => {
 
   it("reports a conflict as drift under --check", () => {
     root = mkdtempSync(join(tmpdir(), "factory-cli-"));
-    put(root, ".claude/hooks/owed.mjs", "the project's own\n");
+    put(root, ".claude/hooks/owed.mts", "the project's own\n");
     assert.equal(run("--target", root, "--check").status, 1);
   });
 
@@ -331,10 +332,10 @@ describe("the command line", () => {
 
   it("exits 2 and writes nothing on a conflict", () => {
     root = mkdtempSync(join(tmpdir(), "factory-cli-"));
-    put(root, ".claude/hooks/owed.mjs", "the project's own\n");
+    put(root, ".claude/hooks/owed.mts", "the project's own\n");
     const r = run("--target", root);
     assert.equal(r.status, 2);
-    assert.match(r.stderr, /owed\.mjs/);
+    assert.match(r.stderr, /owed\.mts/);
     assert.equal(existsSync(join(root, LOCK)), false);
   });
 });

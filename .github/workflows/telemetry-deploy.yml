@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: node --test telemetry/telemetry.test.mjs
+      - run: node --test telemetry/telemetry.test.ts
       - uses: superfly/flyctl-actions/setup-flyctl@v1
       - run: flyctl deploy telemetry --remote-only -a "$APP"
         env:

@@ -1,3 +1,7 @@
+export type Otlp = Record<string, any>;
+type KeyValue = { key: string; value?: Otlp };
+export type Attrs = Record<string, unknown>;
+
 const DROPPED_ATTRIBUTES = new Set([
   "user.id",
   "user.email",
@@ -28,7 +32,7 @@ const KEPT_TOOL_FIELDS = new Set([
   "command_name",
 ]);
 
-export function keptToolFields(json) {
+export function keptToolFields(json: unknown) {
   if (typeof json !== "string") return undefined;
   let parsed;
   try {
@@ -41,14 +45,14 @@ export function keptToolFields(json) {
   return Object.keys(kept).length ? JSON.stringify(kept) : undefined;
 }
 
-function redactAttribute({ key, value }) {
+function redactAttribute({ key, value }: KeyValue): KeyValue[] {
   if (DROPPED_ATTRIBUTES.has(key)) return [];
   if (!TOOL_CONTENT_ATTRIBUTES.includes(key)) return [{ key, value }];
   const kept = keptToolFields(value?.stringValue);
   return kept === undefined ? [] : [{ key, value: { stringValue: kept } }];
 }
 
-export function redact(node) {
+export function redact(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(redact);
   if (!node || typeof node !== "object") return node;
   return Object.fromEntries(
@@ -59,11 +63,11 @@ export function redact(node) {
   );
 }
 
-export function attributes(list = []) {
+export function attributes(list: KeyValue[] = []): Attrs {
   return Object.fromEntries(list.map(({ key, value }) => [key, scalar(value)]));
 }
 
-function scalar(value = {}) {
+function scalar(value: Otlp = {}): unknown {
   if ("stringValue" in value) return value.stringValue;
   if ("boolValue" in value) return value.boolValue;
   if ("intValue" in value) return Number(value.intValue);
@@ -73,19 +77,23 @@ function scalar(value = {}) {
   return null;
 }
 
-export function sessionKey(ccrSessionId) {
+export function sessionKey(ccrSessionId: unknown) {
   return typeof ccrSessionId === "string" ? ccrSessionId.replace(/^(cse|session)_/, "") : null;
 }
 
-export function repoOf(attrs) {
+export function repoOf(attrs: Attrs) {
   const owner = attrs["vcs.owner.name"];
   const name = attrs["vcs.repository.name"];
   return owner && name ? `${owner}/${name}`.toLowerCase() : null;
 }
 
-const nanosToMs = (nanos) => Math.round(Number(nanos) / 1e6);
+const nanosToMs = (nanos: unknown) => Math.round(Number(nanos) / 1e6);
 
-function* records(groups, scopesKey, recordsOf) {
+function* records(
+  groups: Otlp[] | undefined,
+  scopesKey: string,
+  recordsOf: (scope: Otlp) => { record: Otlp; parent?: Otlp }[],
+) {
   for (const group of groups ?? []) {
     const resource = attributes(group.resource?.attributes);
     for (const scope of group[scopesKey] ?? []) {
@@ -96,7 +104,7 @@ function* records(groups, scopesKey, recordsOf) {
           parent,
           attrs,
           session: sessionKey(attrs["ccr.session.id"]),
-          localSession: attrs["session.id"] ?? null,
+          localSession: (attrs["session.id"] as string | undefined) ?? null,
           repo: repoOf(attrs),
         };
       }
@@ -104,13 +112,15 @@ function* records(groups, scopesKey, recordsOf) {
   }
 }
 
-const each = (list) => (list ?? []).map((record) => ({ record }));
-const timed = (row, ...times) => (times.every(Number.isFinite) ? [row] : []);
+const each = (list: Otlp[] | undefined) => (list ?? []).map((record) => ({ record }));
+const timed = <T>(row: T, ...times: number[]) => (times.every(Number.isFinite) ? [row] : []);
 
-export function logRows(body) {
+export function logRows(body: Otlp) {
   return [...records(body.resourceLogs, "scopeLogs", (s) => each(s.logRecords))].flatMap(
     ({ record, parent, ...r }) => {
-      const name = r.attrs["event.name"] ?? record.body?.stringValue?.replace(/^claude_code\./, "");
+      const name: string | undefined =
+        (r.attrs["event.name"] as string | undefined) ??
+        record.body?.stringValue?.replace(/^claude_code\./, "");
       const ts = nanosToMs(record.timeUnixNano ?? record.observedTimeUnixNano);
       if (!name) return [];
       return timed(
@@ -118,8 +128,8 @@ export function logRows(body) {
           ...r,
           ts,
           name,
-          promptId: r.attrs["prompt.id"] ?? null,
-          agentId: r.attrs.agent_id ?? null,
+          promptId: (r.attrs["prompt.id"] as string | undefined) ?? null,
+          agentId: (r.attrs.agent_id as string | undefined) ?? null,
         },
         ts,
       );
@@ -127,10 +137,10 @@ export function logRows(body) {
   );
 }
 
-export function metricRows(body) {
-  const points = (scope) =>
-    (scope.metrics ?? []).flatMap((metric) =>
-      (metric.sum?.dataPoints ?? metric.gauge?.dataPoints ?? []).map((record) => ({
+export function metricRows(body: Otlp) {
+  const points = (scope: Otlp) =>
+    (scope.metrics ?? []).flatMap((metric: Otlp) =>
+      (metric.sum?.dataPoints ?? metric.gauge?.dataPoints ?? []).map((record: Otlp) => ({
         record,
         parent: metric,
       })),
@@ -139,12 +149,12 @@ export function metricRows(body) {
     ({ record, parent, ...r }) => {
       const ts = nanosToMs(record.timeUnixNano);
       const value = Number(record.asDouble ?? record.asInt ?? 0);
-      return parent.name ? timed({ ...r, ts, metric: parent.name, value }, ts, value) : [];
+      return parent?.name ? timed({ ...r, ts, metric: parent.name, value }, ts, value) : [];
     },
   );
 }
 
-export function spanRows(body) {
+export function spanRows(body: Otlp) {
   return [...records(body.resourceSpans, "scopeSpans", (s) => each(s.spans))].flatMap(
     ({ record, parent, ...r }) => {
       if (!record.traceId || !record.spanId || !record.name) return [];

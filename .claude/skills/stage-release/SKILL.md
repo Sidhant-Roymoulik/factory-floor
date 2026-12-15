@@ -1,7 +1,7 @@
 ---
 name: stage-release
 description: "Stage, check and commit the current task's changes, open them as a draft PR, pay what it owes on the pushed branch, then mark the PR ready and hand it off: labeled ready-to-ship for the release captain, or, in a project with no captain, to its owner to merge. Every session ends here; no session pushes to main. Works on Windows Git Bash and Linux."
-allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" *)
+allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 ---
 
 # Stage a release
@@ -22,22 +22,22 @@ git branch --show-current     # main: the main checkout, see below. Anything els
 git status --short
 ```
 
-On `main` you are in the main checkout, which other sessions may be editing. Sort every changed
-path into **mine** (this task) or **not mine**. A path you didn't touch is someone else's
-in-flight work. Leave it unstaged and don't revert it.
-In a worktree or a cloud container, every change is this session's.
+On `main` you are in the main checkout, which other sessions may be editing. Sort every changed path
+into **mine** (this task) or **not mine**. A path you didn't touch is someone else's in-flight work.
+Leave it unstaged and don't revert it. In a worktree or a cloud container, every change is this
+session's.
 
 ## 2. Specs and docs
 
-A change updates the specs and docs that state what it changes, in the same commit, as the
-project's `## Specs` says.
+A change updates the specs and docs that state what it changes, in the same commit, as the project's
+`## Specs` says.
 
 ## 3. Check
 
 Run the project's `## Checks`: the full check once, before the first commit. Every later check in
-this skill (after a rebase that moved `HEAD`, a formatter's reformat or a round of review fixes)
-is the **quick check** it names. CI runs the full check on every push, and step 8 waits for it.
-Stop and report on a failure. Don't commit around it.
+this skill (after a rebase that moved `HEAD`, a formatter's reformat or a round of review fixes) is
+the **quick check** it names. CI runs the full check on every push, and step 8 waits for it. Stop
+and report on a failure. Don't commit around it.
 
 ## 4. Stage explicit paths
 
@@ -46,14 +46,14 @@ git add <path> <path> …        # never `git add -A` / `git add .` / `git commi
 git diff --cached --stat       # must list exactly the "mine" paths
 ```
 
-If a file holds both your hunks and someone else's, stage only yours with `git add -p <file>`. Where that
-can't run (no TTY), build the blob yourself: write base-plus-your-hunks to a temp file, then
+If a file holds both your hunks and someone else's, stage only yours with `git add -p <file>`. Where
+that can't run (no TTY), build the blob yourself: write base-plus-your-hunks to a temp file, then
 `git hash-object -w <tmp>` and `git update-index --cacheinfo 100644,<sha>,<path>`.
 
 ## 5. Commit
 
-Write the message to a file with your file-writing tool, then commit with `-F`. Don't pipe a
-heredoc into `git commit` or use PowerShell here-strings (`CLAUDE.md`, shell conventions).
+Write the message to a file with your file-writing tool, then commit with `-F`. Don't pipe a heredoc
+into `git commit` or use PowerShell here-strings (`CLAUDE.md`, shell conventions).
 
 - Subject: imperative, says what changed for the user, no trailing period.
 - Body: why, plus anything a reviewer would miss.
@@ -66,21 +66,20 @@ git status --short              # the hook didn't leave your files modified
 ```
 
 The pre-commit hook (`lint-staged`) runs Prettier on staged files and re-stages them, so the
-committed tree can differ from the one you checked. If it reformatted any code file, run the
-quick check (step 3).
+committed tree can differ from the one you checked. If it reformatted any code file, run the quick
+check (step 3).
 
 ## 6. Open a draft PR
 
-Once the change is committed and checked, rebase, run the quick check (step 3) if the rebase
-moved `HEAD`, push, and open a draft so CI runs
-while you pay what it owes. The gate (`.claude/hooks/shell-guard.mjs`) asks on a push
-that names `main` or runs from `main`; a push to this task's own branch runs without asking. A
-push that names no branch is judged by the folder it runs in (its `cd` or `git -C`), and one the
-gate can't read asks. Push in a call of
-its own and never route around the gate. Write the body file first: what the change does
-(`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mjs --print`), and any field the project's
-`## PR body` names. A cloud session ends the body with its `https://claude.ai/code/session_…` line and
-keeps it last through step 8: a send-back reaches that session through it. Step 8 adds the rest.
+Once the change is committed and checked, rebase, run the quick check (step 3) if the rebase moved
+`HEAD`, push, and open a draft so CI runs while you pay what it owes. The gate
+(`.claude/hooks/shell-guard.mts`) asks on a push that names `main` or runs from `main`; a push to
+this task's own branch runs without asking. A push that names no branch is judged by the folder it
+runs in (its `cd` or `git -C`), and one the gate can't read asks. Push in a call of its own and
+never route around the gate. Write the body file first: what the change does (`Fixes #N`), its
+**Owes** (`node .claude/hooks/owed.mts --print`), and any field the project's `## PR body` names. A
+cloud session ends the body with its `https://claude.ai/code/session_…` line and keeps it last
+through step 8: a send-back reaches that session through it. Step 8 adds the rest.
 
 ```sh
 git rev-parse HEAD             # note it; the quick check is owed only if the rebase changes it
@@ -102,29 +101,30 @@ Once the PR is open, rebase again only if it is sent back for a conflict. That r
 
 ## 7. Pay what the change owes
 
-`node .claude/hooks/owed.mjs --print` lists it and the change's tier. Pay it on the
-pushed PR, each part shown in the chat. A captain doesn't redo the review unless its rebase
-changes code. The tier comes from the rules, never from this session: you may hold a
-change for the user's look, never skip one the tier asks for.
+`node .claude/hooks/owed.mts --print` lists it and the change's tier. Pay it on the pushed PR, each
+part shown in the chat. A captain doesn't redo the review unless its rebase changes code. The tier
+comes from the rules, never from this session: you may hold a change for the user's look, never skip
+one the tier asks for.
 
-- **Reviewers:** a `review` report from each one listed. Check, commit and push each
-  round of fixes before the next pass.
+- **Reviewers:** a `review` report from each one listed. Check, commit and push each round of fixes
+  before the next pass.
 - **Proof**, when the project's `## Proof` says one is owed: run on the pushed commit, every check
   passing and at least one failing without the change (a refactor: none may). When a look reviewer
-  is listed it shows every affected screen at the phone and desktop widths
-  (`owed.proofWidths` in `.claude/factory.json`), or says "no screen changed". Send it.
+  is listed it shows every affected screen at the phone and desktop widths (`owed.proofWidths` in
+  `.claude/factory.json`), or says "no screen changed". Send it.
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each
   go-ahead listed. An auto tier asks for none.
 
 ## 8. Hand it off
 
-1. Add these to the body, then run `gh pr edit <N> --body-file "$(git rev-parse --git-dir)/PR_BODY_TMP"`:
+1. Add these to the body, then run
+   `gh pr edit <N> --body-file "$(git rev-parse --git-dir)/PR_BODY_TMP"`:
    - **Review:** the verdict, and how each confirmed finding was resolved;
-   - **Proof:** each behavior and its verdict, the unproven ones named, and the screens shown or
-     "no screen changed";
+   - **Proof:** each behavior and its verdict, the unproven ones named, and the screens shown or "no
+     screen changed";
    - **Tier:** the tier `--print` gave, and the user's words when it is look or go-ahead.
-2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the
-   tests. A PR CI skips (the project's `## Deploy`) has no run, so run the full step 3 instead.
+2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the tests. A
+   PR CI skips (the project's `## Deploy`) has no run, so run the full step 3 instead.
 
    ```sh
    gh pr checks <N> --watch       # waits for the checks to appear and finish
@@ -134,8 +134,8 @@ change for the user's look, never skip one the tier asks for.
    result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
    push, and pay again what the fix owes (step 7).
 
-3. Mark it ready (a cloud session with no captain leaves it a draft: "In a cloud container").
-   With a captain, label it too. With none, leave the label off: the owner merges.
+3. Mark it ready (a cloud session with no captain leaves it a draft: "In a cloud container"). With a
+   captain, label it too. With none, leave the label off: the owner merges.
 
    ```sh
    gh pr ready <N>
@@ -143,39 +143,39 @@ change for the user's look, never skip one the tier asks for.
    ```
 
 4. With a captain, wake it: the cloud session titled "Release captain" (`release-captain`) with
-   "PR #<N> is ready to ship: <url>". A captain already shipping picks the PR up when it reads
-   the queue again.
-   - **Cloud:** `send_message` with `session_name: "Release captain"` and no `session_id` lists
-     it; send to its `session_id` with `priority: "later"`. If none is listed, start it:
+   "PR #<N> is ready to ship: <url>". A captain already shipping picks the PR up when it reads the
+   queue again.
+   - **Cloud:** `send_message` with `session_name: "Release captain"` and no `session_id` lists it;
+     send to its `session_id` with `priority: "later"`. If none is listed, start it:
      `list_environments`, take the `environment_id` of the one named by `captain.environment` in
-     `.claude/factory.json`, then `create_session` with that `environment_id`, title
-     "Release captain", `source_url` `https://github.com/<repo>` (`repo` in `factory.json`) and prompt
-     `/release-captain`. Never let it inherit this session's environment, which may lack the
-     deploy token. If no environment has that name, start nothing: tell the user the PR is queued
-     and the captain's environment is missing.
-   - **Local:** `SendMessage` to the "Release captain" row of `ListAgents`. If it isn't listed,
-     tell the user the PR is queued and no captain is running.
+     `.claude/factory.json`, then `create_session` with that `environment_id`, title "Release
+     captain", `source_url` `https://github.com/<repo>` (`repo` in `factory.json`) and prompt
+     `/release-captain`. Never let it inherit this session's environment, which may lack the deploy
+     token. If no environment has that name, start nothing: tell the user the PR is queued and the
+     captain's environment is missing.
+   - **Local:** `SendMessage` to the "Release captain" row of `ListAgents`. If it isn't listed, tell
+     the user the PR is queued and no captain is running.
 
-Then stop. Report the PR link and that it is queued, or, with no captain, "PR #<N> is ready for
-you to merge". Never push to `main` or watch a deploy.
+Then stop. Report the PR link and that it is queued, or, with no captain, "PR #<N> is ready for you
+to merge". Never push to `main` or watch a deploy.
 
 ## After the hand-off
 
 A PR comes back when the captain sends it back (it removes the label and comments on the PR what
 failed, and a cloud session also gets the text as a direct message) or, with no captain, when the
-owner asks for changes on it. A local session sees either only when the user brings it back. Fix
-it here, then check, commit and push to the same branch. Pay what it owes again if the fix changed
+owner asks for changes on it. A local session sees either only when the user brings it back. Fix it
+here, then check, commit and push to the same branch. Pay what it owes again if the fix changed
 reviewed code, then redo step 8.
 
-It has landed when the captain's message says the PR landed and prod answered, or, with no
-captain, when the owner merges it. Until then a merged or closed PR hasn't shipped: its deploy can
-still fail or be rolled back. A local session is archived by the desktop app's auto-archive
-setting. A cloud session stays until the PR has landed; then, if `git status --porcelain` and
-`git log @{u}..` are both empty, call `archive_session` with this session's id (`get_session`
-gives it). The landing is the user's instruction to archive. Otherwise don't: tell the user what
-is unpushed. If the captain's message says the deploy failed, do what its comment says: a new PR
-from `main` for a merged PR, a new commit on this branch for one still open. A PR closed without
-landing (the user dropped it): tell the user and wait.
+It has landed when the captain's message says the PR landed and prod answered, or, with no captain,
+when the owner merges it. Until then a merged or closed PR hasn't shipped: its deploy can still fail
+or be rolled back. A local session is archived by the desktop app's auto-archive setting. A cloud
+session stays until the PR has landed; then, if `git status --porcelain` and `git log @{u}..` are
+both empty, call `archive_session` with this session's id (`get_session` gives it). The landing is
+the user's instruction to archive. Otherwise don't: tell the user what is unpushed. If the captain's
+message says the deploy failed, do what its comment says: a new PR from `main` for a merged PR, a
+new commit on this branch for one still open. A PR closed without landing (the user dropped it):
+tell the user and wait.
 
 ## In a cloud container
 
@@ -196,4 +196,4 @@ gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, the label (
 
 # The project's steps
 
-!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mjs" .claude/project/skills/release.local.md`
+!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" .claude/project/skills/release.local.md`

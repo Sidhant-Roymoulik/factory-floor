@@ -14,27 +14,33 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [22, 24]
+        node: ["22.18", 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run format:check
       - run: npm test
 
   action:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: node sync.mjs --target . --check
-      - run: mkdir -p ../fixture && node sync.mjs --target ../fixture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node sync.ts --target . --check
+      - run: mkdir -p ../fixture && node sync.ts --target ../fixture
       - uses: ./
         with:
           target: ../fixture
       - run: echo edited >> ../fixture/.claude/rules/factory.md
       - run: |
           status=0
-          out=$(node sync.mjs --target ../fixture --check 2>&1) || status=$?
+          out=$(node sync.ts --target ../fixture --check 2>&1) || status=$?
           echo "$out"
           [ "$status" -eq 1 ] || { echo "expected drift (exit 1), got exit $status"; exit 1; }
           grep -qx ".claude/rules/factory.md: differs from the factory and from what the last sync wrote" <<<"$out"

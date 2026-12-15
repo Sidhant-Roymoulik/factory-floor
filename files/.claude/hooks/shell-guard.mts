@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadConfig, parseConfig } from "./config.mjs";
-import { RULES, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mjs";
+import { loadConfig, parseConfig } from "./config.mts";
+import type { Config } from "./config.mts";
+import { RULES, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
 
 const PIPE = /(^|[^|])\|(?!\|)/;
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const WRITE_METHOD = /\s(?:-X|--method)[\s=]*(?:PUT|POST|PATCH|DELETE)\b/i;
 const READ_METHOD = /\s(?:-X|--method)[\s=]*GET\b/i;
 const FIELDS = /\s(?:-[fF]|--field|--raw-field|--input)\s/;
@@ -25,9 +26,16 @@ const UNKNOWN = Symbol("unknown folder");
 const REDIRECT = /^\d*(?:[<>]|&>)/;
 const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
-export function guardFor(config) {
+type Dir = string | null | typeof UNKNOWN;
+type Guard = ReturnType<typeof guardFor>;
+type Branch = (dir?: string) => string | null;
+type TierOf = (sha: string) => string;
+type Check = (raw: string) => string | null | undefined;
+export type Decision = [] | ["allow" | "ask" | "deny", string];
+
+export function guardFor(config: Config) {
   const main = escape(config.defaultBranch);
-  const runs = (command) => {
+  const runs = (command: string) => {
     const [program, ...sub] = command.split(/\s+/).map(escape);
     return `\\b${program}(?:\\.exe)?${FLAGS}\\s+${sub.join("\\s+")}\\b`;
   };
@@ -48,22 +56,22 @@ export function guardFor(config) {
   };
 }
 
-const commands = (command) => command.replace(/\\\n/g, " ").split(/&&|\|\||[;|\n]/);
+const commands = (command: string) => command.replace(/\\\n/g, " ").split(/&&|\|\||[;|\n]/);
 
-const enter = (dir, next) =>
+const enter = (dir: Dir, next: string): Dir =>
   dir === UNKNOWN || !PLAIN_PATH.test(next)
     ? UNKNOWN
     : isAbsolute(next)
       ? next
       : join(dir ?? ".", next);
 
-function pushDir(dir, invocation) {
+function pushDir(dir: Dir, invocation: string) {
   const options = invocation.trim().split(/\s+/).slice(1, -1);
   return options.reduce((at, word, i) => (options[i - 1] === "-C" ? enter(at, word) : at), dir);
 }
 
-function argsOf(text) {
-  const args = [];
+function argsOf(text: string) {
+  const args: string[] = [];
   const words = text.trim().split(/\s+/);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
@@ -74,14 +82,14 @@ function argsOf(text) {
   return args.map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, ""))).filter(Boolean);
 }
 
-function pushes(command) {
-  const found = [];
-  let dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
+function pushes(command: string) {
+  const found: { dir: Dir; args: string[] }[] = [];
+  let dir: Dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
   for (const part of commands(command)) {
     const words = part.trim();
     const m = part.match(PUSH);
     if (m) {
-      const args = argsOf(part.slice(m.index + m[0].length));
+      const args = argsOf(part.slice(m.index! + m[0].length));
       found.push({ dir: pushDir(dir, m[0]), args });
     } else if (MOVES.test(words)) {
       const cd = words.match(CD);
@@ -91,15 +99,15 @@ function pushes(command) {
   return found;
 }
 
-const unquote = (text) =>
-  text.replace(QUOTED, (_, runs, single, double) => {
-    const inner = single ?? double;
+const unquote = (text: string) =>
+  text.replace(QUOTED, (_, runs: string | undefined, single?: string, double?: string) => {
+    const inner = single ?? double ?? "";
     return runs ? runs + inner : /\s/.test(inner) ? "''" : inner;
   });
 
-export function unquoted(command) {
-  const kept = [];
-  let end = null;
+export function unquoted(command: string) {
+  const kept: string[] = [];
+  let end: string | null = null;
   for (const line of command.split("\n")) {
     if (end) {
       if (line.trim() === end) end = null;
@@ -111,14 +119,14 @@ export function unquoted(command) {
   return unquote(kept.join("\n"));
 }
 
-const writesMain = (command, apiMain) =>
+const writesMain = (command: string, apiMain: RegExp) =>
   commands(command).some(
     (part) =>
       apiMain.test(part) &&
       (WRITE_METHOD.test(part) || (FIELDS.test(part) && !READ_METHOD.test(part))),
   );
 
-function tierAt(cwd, sha, config) {
+function tierAt(cwd: string, sha: string, config: Config) {
   const main = git(cwd, "ls-remote", "origin", `refs/heads/${config.defaultBranch}`).split(/\s/)[0];
   const rules = main && git(cwd, "show", `${main}:${RULES}`);
   const mainConfig = main && git(cwd, "show", `${main}:.claude/factory.json`);
@@ -131,7 +139,7 @@ function tierAt(cwd, sha, config) {
   }
 }
 
-function captainLands(command, branch, tierOf, p) {
+function captainLands(command: string, branch: Branch, tierOf: TierOf, p: Guard) {
   if (!p.config.captain) return false;
   const merge = command.match(p.captainMerge);
   if (merge) return branch() === `ship/${merge[1]}` && tierOf(merge[2]) !== "go-ahead";
@@ -140,8 +148,8 @@ function captainLands(command, branch, tierOf, p) {
   );
 }
 
-function target(args) {
-  const positional = [];
+function target(args: string[]) {
+  const positional: string[] = [];
   for (const [i, arg] of args.entries()) {
     const before = args[i - 1] ?? "";
     if (arg.startsWith("-") || VALUE_FLAGS.has(before)) continue;
@@ -154,18 +162,18 @@ function target(args) {
 }
 
 export function gate(
-  raw,
-  branch = () => null,
-  tierOf = () => "go-ahead",
+  raw: string,
+  branch: Branch = () => null,
+  tierOf: TierOf = () => "go-ahead",
   p = guardFor(loadConfig()),
 ) {
   const { config } = p;
   if (captainLands(raw.trim(), branch, tierOf, p)) return null;
   const command = unquoted(raw);
   const main = config.defaultBranch;
-  const from = (dir) => {
+  const from = (dir: Dir) => {
     if (dir === UNKNOWN) return main;
-    const current = branch(dir);
+    const current = branch(dir ?? undefined);
     return current === "" ? null : (current ?? main);
   };
   const lands =
@@ -184,7 +192,7 @@ export function gate(
     : null;
 }
 
-export function check(raw, projectChecks = []) {
+export function check(raw: string, projectChecks: Check[] = []) {
   const command = unquoted(raw);
   const pushAt = command.search(PUSH);
   if (pushAt > 0 && PIPE.test(command.slice(0, pushAt)) && !/\bpipefail\b/.test(command)) {
@@ -198,21 +206,21 @@ export function check(raw, projectChecks = []) {
 }
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const samePath = (a, b) =>
+const samePath = (a: string, b: string) =>
   process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-export function allowedBy(tool, raw, cwd, p = guardFor(loadConfig())) {
+export function allowedBy(tool: string, raw: string, cwd: string, p = guardFor(loadConfig())) {
   if (tool !== "Bash" || !samePath(resolve(cwd), ROOT)) return null;
   return p.allow.find((a) => a.re.test(raw.trim()))?.reason ?? null;
 }
 
-async function projectCheck(path) {
+async function projectCheck(path: string): Promise<Check> {
   const { check: run } = await import(pathToFileURL(join(ROOT, path)).href);
   if (typeof run !== "function") throw new Error(`${path} exports no check()`);
   return run;
 }
 
-function currentBranch(cwd) {
+function currentBranch(cwd: string) {
   try {
     return execFileSync("git", ["branch", "--show-current"], {
       cwd,
@@ -224,14 +232,22 @@ function currentBranch(cwd) {
   }
 }
 
-export async function decide(tool, command, cwd, load = loadConfig) {
-  let config, guard, projectChecks;
+export async function decide(
+  tool: string,
+  command: string,
+  cwd: string,
+  load = loadConfig,
+): Promise<Decision> {
+  let config: Config, guard: Guard, projectChecks: Check[];
   try {
     config = load();
     guard = guardFor(config);
     projectChecks = await Promise.all(config.guard.checks.map(projectCheck));
   } catch (e) {
-    return ["ask", `shell-guard can't read its config, so every command asks: ${e.message}`];
+    return [
+      "ask",
+      `shell-guard can't read its config, so every command asks: ${(e as Error).message}`,
+    ];
   }
   const allowed = allowedBy(tool, command, cwd, guard);
   if (allowed) return ["allow", `shell-guard: ${allowed}`];
@@ -248,7 +264,7 @@ export async function decide(tool, command, cwd, load = loadConfig) {
 
 function main() {
   let input = "";
-  process.stdin.on("data", (d) => (input += d));
+  process.stdin.on("data", (d: Buffer) => (input += d));
   process.stdin.on("end", async () => {
     // rule: unparseable input must throw, so onFailure "block" stops the command
     const { tool_name, tool_input, cwd: given } = JSON.parse(input);

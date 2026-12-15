@@ -1,18 +1,47 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+
+export type Range = { from: number; repo?: string | null };
+export type PrRecord = {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  session: string | null;
+  tier: string | null;
+  created_at: number;
+  ready_at: number | null;
+  merged_at: number;
+  merge_sha: string | null;
+  deployed_at: number | null;
+  deploy_checked_at: number | null;
+  send_backs: number;
+  state: string;
+  updated_at: number;
+  started_at: number | null;
+  cost: number | null;
+  prompts: number | null;
+};
+export type MergedPr = PrRecord & { stages: ReturnType<typeof stagesOf>; lead: number | null };
+type CostRow = { key: string; repo: string | null; cost: number };
+type Session = { session: string; repo: string | null; cost: number };
+export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
+
 const DAY = 86_400_000;
 const COST = "claude_code.cost.usage";
 const SESSION_REPO =
   "COALESCE(repo, (SELECT prs.repo FROM prs WHERE prs.session = t.session LIMIT 1))";
 
-export function median(values) {
-  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+export function median(values: (number | null | undefined)[]) {
+  const sorted = values.filter((v): v is number => Number.isFinite(v)).sort((a, b) => a - b);
   if (!sorted.length) return null;
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-const gap = (from, to) => (from != null && to != null && to >= from ? to - from : null);
+const gap = (from: number | null | undefined, to: number | null | undefined) =>
+  from != null && to != null && to >= from ? to - from : null;
 
-export function stagesOf(pr) {
+export function stagesOf(pr: Partial<PrRecord>) {
   return {
     working: gap(pr.started_at, pr.created_at),
     review: gap(pr.created_at, pr.ready_at),
@@ -21,15 +50,16 @@ export function stagesOf(pr) {
   };
 }
 
-export function leadOf(pr) {
+export function leadOf(pr: Partial<PrRecord>) {
   return gap(pr.started_at ?? pr.created_at, pr.deployed_at ?? pr.merged_at);
 }
 
-const repoClause = (repo) => (repo ? "AND repo = :repo" : "");
-const params = (from, repo) => (repo ? { from, repo } : { from });
+const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
+const params = (from: number, repo: Range["repo"]): Record<string, SQLInputValue> =>
+  repo ? { from, repo } : { from };
 
-export function mergedPrs(db, { from, repo }) {
-  return db
+export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
+  const rows = db
     .prepare(
       `SELECT p.*,
         (SELECT MIN(ts) FROM events e WHERE e.session = p.session) AS started_at,
@@ -38,22 +68,22 @@ export function mergedPrs(db, { from, repo }) {
           (SELECT COUNT(*) FROM events e WHERE e.session = p.session AND e.name = 'user_prompt') END AS prompts
       FROM prs p WHERE merged_at >= :from ${repoClause(repo)} ORDER BY merged_at DESC`,
     )
-    .all(params(from, repo))
-    .map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));
+    .all(params(from, repo)) as unknown as PrRecord[];
+  return rows.map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));
 }
 
-function costGroups(db, { from, repo }, key) {
-  return db
+function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
+  const rows = db
     .prepare(
       `SELECT ${key} AS key, ${SESSION_REPO} AS repo, SUM(value) AS cost FROM points t
        WHERE metric = '${COST}' AND ts >= :from GROUP BY key, repo`,
     )
-    .all({ from })
-    .filter((row) => !repo || row.repo === repo);
+    .all({ from }) as unknown as CostRow[];
+  return rows.filter((row) => !repo || row.repo === repo);
 }
 
-function spend(db, range) {
-  const bySession = new Map();
+function spend(db: DatabaseSync, range: Range) {
+  const bySession = new Map<string, Session>();
   for (const { key, repo, cost } of costGroups(db, range, "session")) {
     const seen = bySession.get(key);
     bySession.set(key, { session: key, repo: seen?.repo ?? repo, cost: (seen?.cost ?? 0) + cost });
@@ -61,7 +91,11 @@ function spend(db, range) {
   return [...bySession.values()];
 }
 
-export function summary(db, { from, repo }, prs = mergedPrs(db, { from, repo })) {
+export function summary(
+  db: DatabaseSync,
+  { from, repo }: Range,
+  prs = mergedPrs(db, { from, repo }),
+) {
   const shipped = new Set(prs.map((p) => p.session).filter(Boolean));
   const sessions = spend(db, { from, repo });
   const total = sessions.reduce((sum, s) => sum + s.cost, 0);
@@ -87,26 +121,33 @@ export function summary(db, { from, repo }, prs = mergedPrs(db, { from, repo }))
   };
 }
 
-const countBy = (rows, key) =>
-  rows.reduce((acc, r) => ({ ...acc, [key(r)]: (acc[key(r)] ?? 0) + 1 }), {});
+const countBy = <T>(rows: T[], key: (row: T) => string) =>
+  rows.reduce<Record<string, number>>(
+    (acc, r) => ({ ...acc, [key(r)]: (acc[key(r)] ?? 0) + 1 }),
+    {},
+  );
 
-export function costBy(db, range, attribute) {
+export function costBy(db: DatabaseSync, range: Range, attribute: string) {
   return costGroups(db, range, `COALESCE(json_extract(attrs, '$."${attribute}"'), '')`).reduce(
     (acc, row) => acc.set(row.key, (acc.get(row.key) ?? 0) + row.cost),
-    new Map(),
+    new Map<string, number>(),
   );
 }
 
-export function repos(db) {
+export function repos(db: DatabaseSync) {
   return db
     .prepare(
       "SELECT repo FROM prs UNION SELECT DISTINCT repo FROM points WHERE repo IS NOT NULL ORDER BY repo",
     )
     .all()
-    .map((r) => r.repo);
+    .map((r) => r.repo as string);
 }
 
-export function weeklyCostPerPr(prs, now, weeks = 8) {
+export function weeklyCostPerPr(
+  prs: Pick<MergedPr, "merged_at" | "cost">[],
+  now: number,
+  weeks = 8,
+) {
   const start = now - weeks * 7 * DAY;
   return Array.from({ length: weeks }, (_, i) => {
     const from = start + i * 7 * DAY;
@@ -115,7 +156,7 @@ export function weeklyCostPerPr(prs, now, weeks = 8) {
   });
 }
 
-export function timeline(db, session) {
+export function timeline(db: DatabaseSync, session: string) {
   const spans = db
     .prepare(
       `SELECT name, start, end, attrs FROM spans WHERE session = ?
@@ -123,26 +164,26 @@ export function timeline(db, session) {
        ORDER BY start`,
     )
     .all(session)
-    .map((s) => ({ ...s, attrs: JSON.parse(s.attrs) }));
+    .map((s): Span => ({ ...(s as Omit<Span, "attrs">), attrs: JSON.parse(s.attrs as string) }));
   const tools = db
     .prepare(
       `SELECT tool, COUNT(*) AS runs,
          SUM(json_extract(attrs, '$.duration_ms')) AS ms
        FROM events WHERE session = ? AND name = 'tool_result' GROUP BY tool ORDER BY ms DESC LIMIT 1`,
     )
-    .get(session);
+    .get(session) as { tool: string; runs: number; ms: number } | undefined;
   const hooks = db
     .prepare(
       `SELECT COUNT(*) AS runs, SUM(json_extract(attrs, '$.duration_ms')) AS ms
        FROM events WHERE session = ? AND name = 'hook_execution_complete'`,
     )
-    .get(session);
+    .get(session) as { runs: number; ms: number | null };
   const asks = db
     .prepare(
       `SELECT COUNT(*) AS n FROM events WHERE session = ? AND name = 'tool_decision'
          AND json_extract(attrs, '$.source') LIKE 'user%'`,
     )
-    .get(session);
+    .get(session) as { n: number };
   return {
     working: spans.filter((s) => s.name === "claude_code.interaction"),
     waiting: spans.filter((s) => s.name === "claude_code.tool.blocked_on_user"),
@@ -153,6 +194,17 @@ export function timeline(db, session) {
   };
 }
 
-export function patterns(db) {
-  return db.prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag").all();
+export type Pattern = {
+  tag: string;
+  sessions: number;
+  scored: number;
+  projects: number;
+  repos: string;
+  last_scored: number;
+};
+
+export function patterns(db: DatabaseSync) {
+  return db
+    .prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag")
+    .all() as unknown as Pattern[];
 }

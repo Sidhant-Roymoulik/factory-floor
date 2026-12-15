@@ -6,25 +6,25 @@ description: "Read-only SQL against your factory-telemetry collector: where a se
 # Query factory telemetry
 
 ```sh
-NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "select metric, sum(value) as v from points group by metric"
+NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mts "select metric, sum(value) as v from points group by metric"
 ```
 
-- One argument per statement; each runs in its own request. `--limit N` (1–5000, default 200)
-  caps the rows. Output is a JSON array of `{ sql, rows, truncated }`.
-- `FACTORY_TELEMETRY_URL` is the collector's origin, set on the cloud environment (or your
-  shell locally). Unset means this project has no collector: say so and stop.
-- The token: in a cloud session the proxy adds it (a network secret saved for the collector's
-  host). Locally, set `FACTORY_TELEMETRY_TOKEN`. A `401` means neither is set.
-- `NODE_USE_ENV_PROXY=1` makes Node's fetch use the session's proxy. It does nothing where there
-  is none.
-- The collector accepts one `SELECT`, `WITH` or `EXPLAIN` per request on a read-only
-  connection. `ATTACH`, `DETACH` and `PRAGMA` are refused even inside a string literal (the
-  `pragma_…()` table functions are fine). A query blocks the collector while it runs: filter on
-  `session`, `ts`, `name` or `metric`, which are indexed.
+- One argument per statement; each runs in its own request. `--limit N` (1–5000, default 200) caps
+  the rows. Output is a JSON array of `{ sql, rows, truncated }`.
+- `FACTORY_TELEMETRY_URL` is the collector's origin, set on the cloud environment (or your shell
+  locally). Unset means this project has no collector: say so and stop.
+- The token: in a cloud session the proxy adds it (a network secret saved for the collector's host).
+  Locally, set `FACTORY_TELEMETRY_TOKEN`. A `401` means neither is set.
+- `NODE_USE_ENV_PROXY=1` makes Node's fetch use the session's proxy. It does nothing where there is
+  none.
+- The collector accepts one `SELECT`, `WITH` or `EXPLAIN` per request on a read-only connection.
+  `ATTACH`, `DETACH` and `PRAGMA` are refused even inside a string literal (the `pragma_…()` table
+  functions are fine). A query blocks the collector while it runs: filter on `session`, `ts`, `name`
+  or `metric`, which are indexed.
 
 ## Tables
 
-`telemetry/db.mjs` in factory-floor is the schema. `attrs` is JSON: read fields with
+`telemetry/db.ts` in factory-floor is the schema. `attrs` is JSON: read fields with
 `json_extract(attrs, '$."skill.name"')` (quote names that hold dots).
 
 | Table      | One row per                                                                  |
@@ -41,9 +41,9 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "se
 | `patterns` | view: each tag's distinct sessions, projects and the sessions scored         |
 | `meta`     | `pruned_at`: when retention last ran                                         |
 
-- `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the
-  part after `session_` in a PR body's last `https://claude.ai/code/session_…` line, and
-  `prs.session`. Local sessions have no `session`; use `local_session`.
+- `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the part
+  after `session_` in a PR body's last `https://claude.ai/code/session_…` line, and `prs.session`.
+  Local sessions have no `session`; use `local_session`.
 - `repo` is `owner/name` from the session's origin remote; a session outside a repo has none.
 - Times are milliseconds since the epoch.
 - Cost is Claude Code's estimate at API prices, not the bill.

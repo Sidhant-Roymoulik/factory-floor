@@ -8,11 +8,14 @@ owner's collector (README "Telemetry").
 ## Checks
 
 ```sh
+npm ci
+npm run typecheck
+npm run format:check
 npm test
-node sync.mjs --target . --check
+node sync.ts --target . --check
 ```
 
-The quick check is the same: there is no build or lint.
+The quick check is the same list without `npm ci`. There is no build step.
 
 ## PR body
 
@@ -21,5 +24,5 @@ The quick check is the same: there is no build or lint.
 
 ## Proof
 
-A change to `telemetry/dashboard.mjs` sends screenshots of the overall and project pages at 402
-and 1440 wide, light and dark, with seeded data. Anything else: "no screen changed".
+A change to `telemetry/dashboard.ts` sends screenshots of the overall and project pages at 402 and
+1440 wide, light and dark, with seeded data. Anything else: "no screen changed".

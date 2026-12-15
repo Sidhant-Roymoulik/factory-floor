@@ -3,11 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadConfig } from "./config.mjs";
+import { loadConfig } from "./config.mts";
+import type { Config } from "./config.mts";
 
-const FALLBACK = { project: "Factory", policyDoc: "the factory docs" };
+type Label = Pick<Config, "project" | "policyDoc">;
 
-export function blankKeys(env, keys) {
+const FALLBACK: Label = { project: "Factory", policyDoc: "the factory docs" };
+
+export function blankKeys(env: string, keys: string[]) {
   if (!keys.length) return env;
   const names = keys.join("|");
   return env.replace(
@@ -19,14 +22,14 @@ export function blankKeys(env, keys) {
 // quirk(Claude Code): older versions ignore a hook's `ask` in auto mode and `onFailure: "block"`
 export const MIN_CLAUDE_CODE = [2, 1, 295];
 
-export function claudeCodeVersion(env) {
+export function claudeCodeVersion(env: NodeJS.ProcessEnv) {
   const m =
     env.AI_AGENT?.match(/claude-code_(\d+)-(\d+)-(\d+)/) ??
     env.CLAUDE_CODE_EXECPATH?.match(/[\\/](\d+)\.(\d+)\.(\d+)[\\/]/);
   return m ? m.slice(1, 4).map(Number) : null;
 }
 
-export function versionWarning(version, { project, policyDoc }) {
+export function versionWarning(version: number[] | null, { project, policyDoc }: Label) {
   const min = MIN_CLAUDE_CODE.join(".");
   if (!version)
     return `${project}: couldn't tell which Claude Code version this is. The push and prod gate needs v${min} or later (${policyDoc}).`;
@@ -35,8 +38,8 @@ export function versionWarning(version, { project, policyDoc }) {
   return `${project}: Claude Code v${version.join(".")} is older than v${min}. Its hooks can't hold the push and prod gate: a push may run without a prompt. Run \`claude update\` (${policyDoc}).`;
 }
 
-export function nodeWarning(version, engines, { project, policyDoc }) {
-  const parts = (v) => v.match(/[0-9]+/g).map(Number);
+export function nodeWarning(version: string, engines: string, { project, policyDoc }: Label) {
+  const parts = (v: string) => v.match(/[0-9]+/g)!.map(Number);
   const [major, minor = 0] = parts(version);
   const [needMajor, needMinor = 0] = parts(engines);
   if (major > needMajor || (major === needMajor && minor >= needMinor)) return null;
@@ -44,12 +47,12 @@ export function nodeWarning(version, engines, { project, policyDoc }) {
 }
 
 function main() {
-  let config = null;
+  let config: Config | null = null;
   let configFailure = "";
   try {
     config = loadConfig();
   } catch (e) {
-    configFailure = `Factory setup can't read its config: ${e.message}`;
+    configFailure = `Factory setup can't read its config: ${(e as Error).message}`;
   }
   const label = config ?? FALLBACK;
   const warning = versionWarning(claudeCodeVersion(process.env), label);
@@ -68,8 +71,9 @@ function main() {
       }).trim(),
     );
   } catch {}
-  const step = (cmd) => execSync(cmd, { stdio: ["ignore", process.stderr, process.stderr] });
-  const gitPath = (flag) => {
+  const step = (cmd: string) =>
+    execSync(cmd, { stdio: ["ignore", process.stderr, process.stderr] });
+  const gitPath = (flag: string) => {
     try {
       return execFileSync("git", ["rev-parse", "--path-format=absolute", flag], {
         encoding: "utf8",
@@ -79,8 +83,8 @@ function main() {
       return "";
     }
   };
-  const done = [];
-  let oldNode = null;
+  const done: string[] = [];
+  let oldNode: string | null = null;
 
   const common = gitPath("--git-common-dir");
   const gitDir = gitPath("--git-dir");
@@ -105,7 +109,7 @@ function main() {
         done.push(did);
       }
     } catch (e) {
-      failure = `${label.project} setup failed: ${String(e.message).split("\n")[0]}`;
+      failure = `${label.project} setup failed: ${String((e as Error).message).split("\n")[0]}`;
     }
   }
   const report = done.length ? `${label.project} setup: ${done.join(", ")}.` : "";
