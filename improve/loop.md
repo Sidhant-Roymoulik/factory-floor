@@ -1,9 +1,13 @@
 # Improve the factory
 
-The weekly self-improvement loop. A scheduled task starts a fresh cloud session in factory-floor
-with "Read improve/loop.md and follow it". The session scores finished sessions from every project,
-finds failures that recur across sessions, and opens at most one factory PR, for the biggest. "Dry
-run" in the prompt: stop after step 4.
+The weekly self-improvement loop. A scheduled task sends "follow improve/loop.md" each week to one
+persistent cloud session, titled "Self-improvement loop", started on factory-floor with every other
+project attached by `add_repo`. A fresh session started by a scheduled task gets no repositories and
+no `add_repo`, so every `gh api` call in it fails with 403. The scheduled message is the owner's
+standing instruction to run every step here, the collector writes and the PR included. The session
+scores finished sessions from every project, finds failures that recur across sessions, and opens at
+most one factory PR, for the biggest. "Dry run" in the prompt: stop after step 4. To test it, send
+the session the task's prompt: the scheduled-task list's "run now" starts a fresh session instead.
 
 ```mermaid
 flowchart TD
@@ -58,7 +62,8 @@ One `general-purpose` subagent per run, model `sonnet`, at most 10 at a time. It
 > Read `improve/scorer.md` and follow it. Repo `<repo>`, PR `<number>`, session `<session>`. Your
 > run's folder is `<scratchpad>/runs/<owner>__<name>__<number>/`.
 
-A subagent that fails or writes no `verdicts.json` leaves its run unscored for next week.
+A subagent that fails, writes no `verdicts.json`, or writes `transcript` `partial` leaves its run
+unscored for next week: a run is scored once, so a half-read one would never be read again.
 
 ## 3. Store
 
