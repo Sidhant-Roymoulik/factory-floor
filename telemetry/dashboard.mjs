@@ -1,10 +1,10 @@
 import {
   costBy,
   mergedPrs,
+  patterns,
   repos,
   summary,
   timeline,
-  watchList,
   weeklyCostPerPr,
 } from "./metrics.mjs";
 
@@ -57,7 +57,6 @@ main{max-width:1280px;margin:0 auto;padding:24px;display:flex;flex-direction:col
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap}
 .pill{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid}
-.warn{background:var(--live-bg);color:var(--live);border-color:var(--live-border)}
 .auto{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-border)}
 .look{background:var(--tint);color:var(--link);border-color:var(--tint-border)}
 .go-ahead{background:var(--live-bg);color:var(--live);border-color:var(--live-border)}
@@ -152,18 +151,18 @@ function table(headers, rows) {
 <tbody>${rows.map((cells) => `<tr>${cells.map((c, i) => `<td data-label="${esc(headers[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-function watchSection(list) {
-  if (!list.length) return "";
-  return `<section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Worth a look</h2>${table(
-    ["Session", "Project", "Signal", "PR", "Cost"],
-    list.map((w) => [
-      esc(w.pr?.title ?? `session ${w.session.slice(0, 12)}…`),
-      esc(w.repo ?? "unattributed"),
-      `<span class="pill warn">${esc(w.signal)}</span>`,
-      w.pr ? `#${w.pr.number}` : "—",
-      `<span class="num">${usd(w.cost)}</span>`,
+function patternsSection(rows) {
+  if (!rows.length) return "";
+  return `<section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Repeated failures</h2>${table(
+    ["Failure", "Sessions", "Share of scored", "Projects", "Last scored"],
+    rows.map((p) => [
+      `<span style="text-align:right;max-width:60%">${esc(p.tag)}</span>`,
+      `<span class="num">${p.sessions}</span>`,
+      pct(p.scored ? p.sessions / p.scored : null),
+      esc(p.repos.split(",").map((r) => r.split("/")[1]).join(", ")),
+      new Date(p.last_scored).toISOString().slice(0, 10),
     ]),
-  )}</section>`;
+  )}<p class="note" style="margin:0 12px 12px">Distinct sessions with each failure, across all projects since scoring began, from the weekly scoring of finished sessions. improve/loop.md decides which get a factory PR.</p></section>`;
 }
 
 export function overview(db, { login, days, now = Date.now() }) {
@@ -212,7 +211,7 @@ ${meters(
       usd(r.unshipped),
     ]),
   )}</section>
-${watchSection(watchList(db, { from }))}</main>`;
+${patternsSection(patterns(db))}</main>`;
   return page("Factory telemetry", body);
 }
 
@@ -309,8 +308,7 @@ ${meters(
       p.send_backs ? String(p.send_backs) : "—",
     ]),
   )}</section>
-${selected?.session ? timelineSection(db, selected) : ""}
-${watchSection(watchList(db, { from, repo }))}</main>`;
+${selected?.session ? timelineSection(db, selected) : ""}</main>`;
   return page(`Factory telemetry: ${repo}`, body);
 }
 

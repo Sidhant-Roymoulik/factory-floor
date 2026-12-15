@@ -106,42 +106,6 @@ export function repos(db) {
     .map((r) => r.repo);
 }
 
-export const WATCH = { repeatedCommand: 5, compactions: 2, apiErrors: 3 };
-
-export function watchList(db, { from, repo }) {
-  const signals = db
-    .prepare(
-      `SELECT session, ${SESSION_REPO} AS repo, 'Same command ×' || COUNT(*) AS signal
-         FROM events t WHERE name = 'tool_result' AND ts >= :from AND tool = 'Bash'
-         GROUP BY session, tool_input HAVING COUNT(*) >= ${WATCH.repeatedCommand}
-       UNION ALL
-       SELECT session, ${SESSION_REPO}, COUNT(*) || ' compactions'
-         FROM events t WHERE name = 'compaction' AND ts >= :from
-         GROUP BY session HAVING COUNT(*) >= ${WATCH.compactions}
-       UNION ALL
-       SELECT session, ${SESSION_REPO}, COUNT(*) || ' API errors'
-         FROM events t WHERE name = 'api_error' AND ts >= :from
-         GROUP BY session HAVING COUNT(*) >= ${WATCH.apiErrors}`,
-    )
-    .all({ from });
-  const sessions = spend(db, { from, repo });
-  const costs = new Map(sessions.map((s) => [s.session, s.cost]));
-  const prBySession = new Map(
-    db
-      .prepare("SELECT session, number, title FROM prs WHERE session IS NOT NULL ORDER BY number")
-      .all()
-      .map((p) => [p.session, { number: p.number, title: p.title }]),
-  );
-  const noPr = sessions
-    .filter((s) => s.session && !prBySession.has(s.session))
-    .map((s) => ({ session: s.session, repo: s.repo, signal: "No PR opened" }));
-  return [...signals, ...noPr]
-    .filter((s) => s.session && (!repo || s.repo === repo))
-    .map((s) => ({ ...s, cost: costs.get(s.session) ?? 0, pr: prBySession.get(s.session) ?? null }))
-    .sort((a, b) => b.cost - a.cost)
-    .slice(0, 12);
-}
-
 export function weeklyCostPerPr(prs, now, weeks = 8) {
   const start = now - weeks * 7 * DAY;
   return Array.from({ length: weeks }, (_, i) => {
@@ -187,4 +151,8 @@ export function timeline(db, session) {
     hooks,
     permissionAsks: asks.n,
   };
+}
+
+export function patterns(db) {
+  return db.prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag").all();
 }

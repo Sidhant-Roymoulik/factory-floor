@@ -27,16 +27,19 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mjs "se
 `telemetry/db.mjs` in factory-floor is the schema. `attrs` is JSON: read fields with
 `json_extract(attrs, '$."skill.name"')` (quote names that hold dots).
 
-| Table    | One row per                                                                  |
-| -------- | ---------------------------------------------------------------------------- |
-| `events` | Claude Code event (`name`: `user_prompt`, `tool_result`, `api_request`, …)   |
-| `points` | metric data point, a delta (`metric`: `claude_code.cost.usage`, …): sum them |
-| `spans`  | trace span (`claude_code.interaction`, `.tool`, `.tool.blocked_on_user`, …)  |
-| `prs`    | pull request synced from GitHub: stage times, tier, send-backs, deploy       |
-| `weekly` | metric sums per repo and week, kept after rows age out                       |
-| `raw`    | received OTLP payload, redacted like the rows; expires first                 |
-| `sync`   | repo and when its PRs were last synced                                       |
-| `meta`   | `pruned_at`: when retention last ran                                         |
+| Table      | One row per                                                                  |
+| ---------- | ---------------------------------------------------------------------------- |
+| `events`   | Claude Code event (`name`: `user_prompt`, `tool_result`, `api_request`, …)   |
+| `points`   | metric data point, a delta (`metric`: `claude_code.cost.usage`, …): sum them |
+| `spans`    | trace span (`claude_code.interaction`, `.tool`, `.tool.blocked_on_user`, …)  |
+| `prs`      | pull request synced from GitHub: stage times, tier, send-backs, deploy       |
+| `weekly`   | metric sums per repo and week, kept after rows age out                       |
+| `raw`      | received OTLP payload, redacted like the rows; expires first                 |
+| `sync`     | repo and when its PRs were last synced                                       |
+| `scored`   | PR scored by factory-floor's improvement loop, clean or not                  |
+| `verdicts` | failure the loop found in a scored PR: `tag`, `rule`, `evidence`, `pointer`  |
+| `patterns` | view: each tag's distinct sessions, projects and the sessions scored         |
+| `meta`     | `pruned_at`: when retention last ran                                         |
 
 - `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the
   part after `session_` in a PR body's last `https://claude.ai/code/session_…` line, and

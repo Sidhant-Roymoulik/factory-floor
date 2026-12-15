@@ -41,6 +41,19 @@ CREATE TABLE IF NOT EXISTS prs (
 CREATE INDEX IF NOT EXISTS prs_session ON prs (session);
 CREATE TABLE IF NOT EXISTS sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scored (
+  repo TEXT NOT NULL, number INTEGER NOT NULL, session TEXT NOT NULL, scored_at INTEGER NOT NULL,
+  synced_at INTEGER, PRIMARY KEY (repo, number));
+CREATE TABLE IF NOT EXISTS verdicts (
+  repo TEXT NOT NULL, number INTEGER NOT NULL, tag TEXT NOT NULL, rule TEXT NOT NULL,
+  evidence TEXT NOT NULL, pointer TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS verdicts_run ON verdicts (repo, number);
+CREATE INDEX IF NOT EXISTS verdicts_tag ON verdicts (tag);
+CREATE VIEW IF NOT EXISTS patterns AS
+  SELECT v.tag, count(DISTINCT s.session) AS sessions,
+    (SELECT count(DISTINCT session) FROM scored) AS scored, count(DISTINCT s.repo) AS projects,
+    group_concat(DISTINCT s.repo) AS repos, max(s.scored_at) AS last_scored
+  FROM verdicts v JOIN scored s USING (repo, number) GROUP BY v.tag;
 `;
 
 export const RETENTION = { rawDays: 30, rowDays: 365 };
@@ -185,6 +198,10 @@ export function prune(db, now = Date.now(), retention = RETENTION) {
     db.prepare("DELETE FROM points WHERE ts < ?").run(rowsBefore);
     db.prepare("DELETE FROM spans WHERE start < ?").run(rowsBefore);
     db.prepare(
+      "DELETE FROM verdicts WHERE (repo, number) IN (SELECT repo, number FROM scored WHERE scored_at < ?)",
+    ).run(rowsBefore);
+    db.prepare("DELETE FROM scored WHERE scored_at < ?").run(rowsBefore);
+    db.prepare(
       "INSERT INTO meta (key, value) VALUES ('pruned_at', ?) ON CONFLICT DO UPDATE SET value = excluded.value",
     ).run(now);
   });
@@ -192,4 +209,51 @@ export function prune(db, now = Date.now(), retention = RETENTION) {
 
 export function prunedAt(db) {
   return db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get()?.value ?? 0;
+}
+
+const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+const TAG = /^(?=.{1,100}$)[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
+const matches = (value, re) => typeof value === "string" && re.test(value);
+const MAX_VERDICTS = 20;
+// One line of text: a field the loop quotes into a PR body must not break out of its line.
+const text = (value, max) =>
+  typeof value === "string" && value.trim() && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
+
+// What's wrong with one scored run, as POST /verdicts sends it; null when it is fine.
+export function runProblem(run) {
+  if (!matches(run.repo, REPO)) return "repo is owner/name";
+  if (!Number.isInteger(run.number) || run.number < 1) return "number is a PR number";
+  if (run.syncedAt != null && !Number.isInteger(run.syncedAt)) return "syncedAt is epoch ms";
+  if (!Array.isArray(run.verdicts) || run.verdicts.length > MAX_VERDICTS)
+    return `verdicts is a list of at most ${MAX_VERDICTS}`;
+  for (const v of run.verdicts) {
+    if (!v || typeof v !== "object") return "each verdict is an object";
+    if (!matches(v.tag, TAG)) return `tag "${String(v.tag).slice(0, 100)}" is lowercase slugs joined by colons`;
+    if (!text(v.rule, 200)) return "rule is up to 200 characters";
+    if (!text(v.evidence, 300)) return "evidence is up to 300 characters";
+    if (!text(v.pointer, 500)) return "pointer is up to 500 characters";
+  }
+  return null;
+}
+
+// Stores one run's verdicts, replacing any from an earlier scoring of the same PR. A run with
+// no verdicts is stored too: it is the denominator of every rate. The session comes from the
+// synced PR, never from the caller; false when no synced PR has one.
+export function recordVerdicts(db, run, now = Date.now()) {
+  const repo = run.repo.toLowerCase();
+  const session = db
+    .prepare("SELECT session FROM prs WHERE repo = ? AND number = ?")
+    .get(repo, run.number)?.session;
+  if (!session) return false;
+  return inTransaction(db, () => {
+    db.prepare(`INSERT INTO scored (repo, number, session, scored_at, synced_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET session = excluded.session, scored_at = excluded.scored_at,
+        synced_at = excluded.synced_at`).run(repo, run.number, session, now, run.syncedAt ?? null);
+    db.prepare("DELETE FROM verdicts WHERE repo = ? AND number = ?").run(repo, run.number);
+    const insert = db.prepare(
+      "INSERT INTO verdicts (repo, number, tag, rule, evidence, pointer) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    for (const v of run.verdicts) insert.run(repo, run.number, v.tag, v.rule, v.evidence, v.pointer);
+    return true;
+  });
 }

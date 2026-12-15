@@ -22,6 +22,7 @@ keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory 
 | `action.yml`    | The CI check a project pins: `sync.mjs --check` from that release.              |
 | `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
 | `telemetry/`    | Optional collector and dashboard for your own sessions; never synced.           |
+| `improve/`      | The weekly loop that turns failures seen in many sessions into factory PRs.     |
 
 ## Syncing a project
 
@@ -115,7 +116,9 @@ and later), one machine, SQLite on a volume.
 
 What it keeps, in every table including the raw payloads: tool inputs only as commands, file
 paths and skill or subagent names (file contents and subagent prompts are dropped); no prompt or
-response text; no user or org ids. A Bash command can still carry a secret typed into it, and it
+response text; no user or org ids. The one exception is `verdicts`: the improvement loop's
+one-line summary of each failure it found, in its own words, with a pointer to where it happened.
+A Bash command can still carry a secret typed into it, and it
 is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
 `telemetry/db.mjs`: raw payloads expire first, rows later, and weekly sums of every metric stay.
 
@@ -170,6 +173,16 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    `env` of `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
+
+## Improving the factory
+
+`improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
+that starts a fresh cloud session in factory-floor; it needs the telemetry collector. It tags each
+run's failures, counts each tag's distinct sessions across all projects (the collector's
+`patterns` view, and the dashboard's "Repeated failures"), and opens a factory PR, labeled
+`factory-improvement` and citing every case, only for a failure seen in many sessions. It then
+measures whether the fix lowered that failure's rate. `improve/loop.md` holds the steps and their
+thresholds.
 
 ## Running the factory on itself
 
