@@ -1,6 +1,8 @@
 import {
+  RECURRING,
   costBy,
   mergedPrs,
+  patterns,
   repos,
   summary,
   timeline,
@@ -166,6 +168,20 @@ function watchSection(list) {
   )}</section>`;
 }
 
+function patternsSection(rows) {
+  if (!rows.length) return "";
+  return `<section class="card" style="padding:20px 8px 8px"><h2 style="font-size:18px;margin:0 12px">Repeated failures</h2>${table(
+    ["Failure", "Sessions", "Share of scored", "Projects", "Last scored"],
+    rows.map((p) => [
+      `<span>${esc(p.tag)}${p.sessions >= RECURRING ? ' <span class="pill warn">recurring</span>' : ""}</span>`,
+      `<span class="num">${p.sessions}</span>`,
+      pct(p.scored ? p.sessions / p.scored : null),
+      esc(p.repos.split(",").map((r) => r.split("/")[1]).join(", ")),
+      new Date(p.last_scored).toISOString().slice(0, 10),
+    ]),
+  )}<p class="note" style="margin:0 12px 12px">From the weekly scoring of finished sessions, across all projects and time. A failure in ${RECURRING} or more sessions gets a factory PR.</p></section>`;
+}
+
 export function overview(db, { login, days, now = Date.now() }) {
   const from = now - days * DAY;
   const all = repos(db);
@@ -212,6 +228,7 @@ ${meters(
       usd(r.unshipped),
     ]),
   )}</section>
+${patternsSection(patterns(db))}
 ${watchSection(watchList(db, { from }))}</main>`;
   return page("Factory telemetry", body);
 }

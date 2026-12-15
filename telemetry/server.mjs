@@ -11,7 +11,16 @@ import {
   startLogin,
 } from "./auth.mjs";
 import { RANGES, overview, project, signInPage } from "./dashboard.mjs";
-import { SIGNAL_NAMES, ingest, openDb, openReadOnly, prune, prunedAt } from "./db.mjs";
+import {
+  SIGNAL_NAMES,
+  ingest,
+  openDb,
+  openReadOnly,
+  prune,
+  prunedAt,
+  recordVerdicts,
+  runProblem,
+} from "./db.mjs";
 import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.mjs";
 import { runQuery } from "./query.mjs";
 
@@ -143,6 +152,14 @@ export function createApp(config, { db, readDb, fetchImpl = fetch, now = () => D
       const { sql, limit } = await readJson(req);
       const result = runQuery(readDb, sql, limit);
       return sendJson(res, result.error ? 400 : 200, result);
+    },
+    "POST /verdicts": async (req, res) => {
+      if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
+      const run = await readJson(req);
+      const problem = runProblem(run);
+      if (problem) return send(res, 400, problem);
+      recordVerdicts(db, run, now());
+      return sendJson(res, 200, {});
     },
     "GET /auth/login": (req, res) => {
       const { location, cookie } = startLogin(config.clientId, config.origin);

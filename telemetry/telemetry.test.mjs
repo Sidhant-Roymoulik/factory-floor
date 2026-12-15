@@ -9,14 +9,24 @@ import { gzipSync } from "node:zlib";
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mjs";
 import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.mjs";
 import { duration, overview, project } from "./dashboard.mjs";
-import { ingest, openDb, openReadOnly, prune, prunedAt } from "./db.mjs";
+import {
+  ingest,
+  openDb,
+  openReadOnly,
+  prune,
+  prunedAt,
+  recordVerdicts,
+  runProblem,
+} from "./db.mjs";
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.mjs";
 import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.mjs";
 import {
+  RECURRING,
   WATCH,
   costBy,
   leadOf,
   median,
+  patterns,
   stagesOf,
   summary,
   timeline,
@@ -276,6 +286,81 @@ describe("storage", () => {
     prune(db, t0 + 400 * DAY);
     assert.equal(count(db, "events") + count(db, "points") + count(db, "spans"), 0);
     assert.ok(count(db, "weekly") > 0);
+    cleanup();
+  });
+});
+
+const verdict = (tag, extra = {}) => ({
+  tag,
+  rule: "factory.md: Think first",
+  evidence: "Began editing before reading the skill",
+  pointer: "event 1",
+  ...extra,
+});
+const run = (number, verdicts, extra = {}) => ({
+  repo: "Example/Demo",
+  number,
+  session: `s${number}`,
+  syncedAt: t0,
+  verdicts,
+  ...extra,
+});
+
+describe("verdicts", () => {
+  it("accepts a well-formed run and names each problem with a bad one", () => {
+    assert.equal(runProblem(run(1, [verdict("skipped-skill:review")])), null);
+    assert.equal(runProblem(run(1, [], { session: null, syncedAt: null })), null);
+    const long = (n) => "x".repeat(n);
+    const bad = [
+      [{ repo: "nope" }, /repo/],
+      [{ repo: "" }, /repo/],
+      [{ number: 0 }, /number/],
+      [{ number: 1.5 }, /number/],
+      [{ session: 5 }, /session/],
+      [{ syncedAt: "soon" }, /syncedAt/],
+      [{ verdicts: "none" }, /verdicts/],
+      [{ verdicts: Array.from({ length: 21 }, () => verdict("a")) }, /verdicts/],
+      [{ verdicts: [null] }, /object/],
+      [{ verdicts: [verdict("Has Caps")] }, /tag/],
+      [{ verdicts: [verdict("trailing:")] }, /tag/],
+      [{ verdicts: [verdict(long(101))] }, /tag/],
+      [{ verdicts: [verdict("a", { rule: "" })] }, /rule/],
+      [{ verdicts: [verdict("a", { rule: long(201) })] }, /rule/],
+      [{ verdicts: [verdict("a", { evidence: long(301) })] }, /evidence/],
+      [{ verdicts: [verdict("a", { pointer: 3 })] }, /pointer/],
+    ];
+    for (const [change, message] of bad) assert.match(runProblem(run(1, [], change)), message);
+  });
+
+  it("replaces a rescored run, counts distinct sessions per tag, and keeps clean runs", () => {
+    const { db, cleanup } = tempDb();
+    recordVerdicts(db, run(1, [verdict("skipped-skill:review"), verdict("rule:no-diagram")]), t0);
+    recordVerdicts(db, run(1, [verdict("skipped-skill:review")]), t0 + 1);
+    recordVerdicts(db, run(2, [verdict("skipped-skill:review")]), t0 + 2);
+    recordVerdicts(db, run(3, [verdict("skipped-skill:review")], { session: "s2" }), t0 + 3);
+    recordVerdicts(db, run(4, []), t0 + 4);
+    assert.equal(count(db, "verdicts"), 3);
+    assert.equal(count(db, "scored"), 4);
+    assert.deepEqual(
+      patterns(db).map((p) => ({ ...p })),
+      [
+        {
+          tag: "skipped-skill:review",
+          sessions: 2,
+          scored: 4,
+          projects: 1,
+          repos: REPO,
+          first_scored: t0 + 1,
+          last_scored: t0 + 3,
+        },
+      ],
+    );
+    prune(db, t0 + 365 * DAY + 3);
+    assert.equal(count(db, "scored"), 2);
+    assert.deepEqual(
+      db.prepare("SELECT number FROM verdicts ORDER BY number").all().map((r) => r.number),
+      [3],
+    );
     cleanup();
   });
 });
@@ -540,6 +625,14 @@ describe("dashboard", () => {
     assert.match(one, /general-purpose/);
     assert.match(one, /class="pill look"/);
     assert.match(one, /data-label="Lead time"/);
+    assert.doesNotMatch(all, /Repeated failures/);
+    for (let n = 1; n <= RECURRING; n++) recordVerdicts(db, run(n, [verdict("a:b")]), t0);
+    recordVerdicts(db, run(9, [verdict("c")]), t0);
+    const withPatterns = overview(db, { login: "octo", days: 30, now: t0 + DAY });
+    assert.match(withPatterns, /Repeated failures/);
+    assert.match(withPatterns, /a:b <span class="pill warn">recurring<\/span>/);
+    assert.match(withPatterns, /<td data-label="Failure"><span>c<\/span><\/td>/);
+    assert.match(withPatterns, /83%/);
     cleanup();
   });
 
@@ -631,6 +724,22 @@ describe("server", () => {
     assert.equal((await ask("select nope")).status, 400);
     assert.equal((await post("/query", "{", "ingest")).status, 400);
     assert.equal((await ask("select 1", null)).status, 401);
+  });
+
+  it("stores verdicts only with the token and a well-formed run", async () => {
+    const send = (payload, token = "ingest") => post("/verdicts", JSON.stringify(payload), token);
+    assert.equal((await send(run(1, [verdict("a")]), null)).status, 401);
+    assert.equal((await send(run(1, [verdict("a")]), "wrong")).status, 401);
+    const refused = await send(run(1, [verdict("Bad Tag")]));
+    assert.equal(refused.status, 400);
+    assert.match(await refused.text(), /tag/);
+    assert.equal((await post("/verdicts", "[1]", "ingest")).status, 400);
+    assert.equal((await send(run(1, [verdict("a")]))).status, 200);
+    const res = await post("/query", JSON.stringify({ sql: "select * from patterns" }), "ingest");
+    assert.deepEqual(
+      (await res.json()).rows.map((r) => [r.tag, r.sessions]),
+      [["a", 1]],
+    );
   });
 
   it("serves the telemetry-query skill's script", async () => {

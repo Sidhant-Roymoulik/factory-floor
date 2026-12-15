@@ -188,3 +188,11 @@ export function timeline(db, session) {
     permissionAsks: asks.n,
   };
 }
+
+// A tag seen in this many distinct sessions is a recurring failure: improve/SKILL.md opens a
+// factory PR for it.
+export const RECURRING = 5;
+
+export function patterns(db, limit = 10) {
+  return db.prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag LIMIT ?").all(limit);
+}

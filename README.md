@@ -22,6 +22,7 @@ keeps its own data in `.claude/factory.json`, and `sync.mjs` copies the factory 
 | `action.yml`    | The CI check a project pins: `sync.mjs --check` from that release.              |
 | `sync.test.mjs` | `npm test` (Node's test runner, no dependencies).                               |
 | `telemetry/`    | Optional collector and dashboard for your own sessions; never synced.           |
+| `improve/`      | The weekly loop that turns failures seen in many sessions into factory PRs.     |
 
 ## Syncing a project
 
@@ -115,7 +116,9 @@ and later), one machine, SQLite on a volume.
 
 What it keeps, in every table including the raw payloads: tool inputs only as commands, file
 paths and skill or subagent names (file contents and subagent prompts are dropped); no prompt or
-response text; no user or org ids. A Bash command can still carry a secret typed into it, and it
+response text; no user or org ids. The one exception is `verdicts`: the improvement loop's
+one-line summary of each failure it found, in its own words, with a pointer to where it happened.
+A Bash command can still carry a secret typed into it, and it
 is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
 `telemetry/db.mjs`: raw payloads expire first, rows later, and weekly sums of every metric stay.
 
@@ -170,6 +173,22 @@ is stored as typed. A resent batch is stored once. Retention is `RETENTION` in
    `env` of `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
+
+## Improving the factory
+
+`improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
+that starts a fresh cloud session in factory-floor. It needs the telemetry collector.
+
+1. **Score:** a subagent reads each new PR, its comments and its session's transcript, and tags
+   each failure from `improve/tags.md`, e.g. `skipped-skill:stage-release`. It stores one row per
+   run in the collector's `scored` table and one per failure in `verdicts`. Clean runs are kept
+   too, so rates have a denominator.
+2. **Find patterns:** the `patterns` view counts each tag's distinct sessions across all projects.
+   The dashboard's "Repeated failures" section shows it.
+3. **Propose:** a tag in 5 or more sessions gets one factory PR, labeled `factory-improvement`,
+   that cites every case. One session alone never makes a rule.
+4. **Measure:** once at least 10 runs come from projects that synced after the fix merged, the
+   loop comments the failure's rate before and after on the fix PR.
 
 ## Running the factory on itself
 
