@@ -66,7 +66,7 @@ h1,h2,.brand{font-family:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;lett
 h1{font-size:30px}h2{font-size:18px}
 .num{font-family:"JetBrains Mono",ui-monospace,monospace;letter-spacing:-.02em}
 a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}.more{font-size:13px;font-weight:600;color:var(--muted)}
-.shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;background:linear-gradient(to right,var(--surface) 231px,var(--rule) 231px 232px,transparent 232px)}
 .side{position:sticky;top:0;height:100vh;overflow-y:auto;min-width:0;box-sizing:border-box;background:var(--surface);border-right:1px solid var(--rule);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
 .side nav{display:flex;flex-direction:column;gap:2px}
 .side nav a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted);white-space:nowrap}
@@ -105,14 +105,15 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .flow>div{flex:1 1 130px;display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px;border:1px solid var(--rule-strong);background:var(--card);font-size:13px;text-align:center}
 .flow>div.warn{background:var(--live-bg);border-color:var(--live-border)}
 .lane{position:relative;height:28px;background:var(--surface);border:1px solid var(--inner);border-radius:6px}
-.lane span{position:absolute;top:6px;height:16px;border-radius:4px;min-width:2px}.lane i{position:absolute;top:0;bottom:0;border-left:2px dotted var(--rule-strong)}
-tr.detail td{white-space:normal;padding:4px 12px 16px;border-top:0}
+.lane span{position:absolute;top:6px;height:16px;border-radius:4px;min-width:4px}.lane i{position:absolute;top:0;bottom:0}.idle{border-left:2px dotted var(--rule-strong)}.sw.idle{width:4px;border-radius:0}
+tr.detail td{white-space:normal;padding:4px 12px 16px;border-top:0}tr.detail .card{border:0;background:none;padding:12px 0 0}tr.detail .kpi{border:1px solid var(--rule);background:var(--card);padding:10px 12px}
+.detailhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.detailhead .facts{flex:1 1 400px}
 .lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
 .stagecell{min-width:180px}
 .leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
-.shell{grid-template-columns:minmax(0,1fr)}
+.shell{grid-template-columns:minmax(0,1fr);background:none}
 .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--rule);gap:12px}
 .side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
 main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
@@ -124,7 +125,7 @@ table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 td>div{flex:1;max-width:60%}.stagecell{min-width:0}
-tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
+tr[aria-current]{background:var(--inner)}tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
 `;
 
 const FONTS =
@@ -594,10 +595,13 @@ function laneSpans(spans: Span[], axis: Axis, color: string) {
     .join("");
 }
 
+/** A mark for each fold between busy spans; a fold at either end has nothing to separate. */
 const gapMarks = (axis: Axis) =>
   axis.gaps
+    .filter(([a]) => axis.at(a) > 0 && axis.at(a) < 100)
     .map(
-      ([a, b]) => `<i title="Idle ${duration(b - a)}" style="left:${axis.at(a).toFixed(2)}%"></i>`,
+      ([a, b]) =>
+        `<i class="idle" title="Idle ${duration(b - a)}" style="left:${axis.at(a).toFixed(2)}%"></i>`,
     )
     .join("");
 
@@ -613,6 +617,7 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
     subagents: within(all.subagents),
   };
   const axis = idleAxis([...t.working, ...t.waiting, ...t.subagents], from, to);
+  const marks = gapMarks(axis);
   const subagentTypes = [
     ...new Set(t.subagents.map((s) => (s.attrs.subagent_type as string | undefined) ?? "subagent")),
   ];
@@ -640,10 +645,10 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
     ["Hooks", `${t.hooks.runs} runs · ${duration(t.hooks.ms)}`],
     ["Approvals asked", String(t.permissionAsks)],
   ];
-  return `<section id="timeline" class="card"><div class="head" style="align-items:center;flex-wrap:wrap"><div class="kpis facts" style="flex:1 1 400px">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
+  return `<section id="timeline" class="card"><div class="detailhead"><div class="kpis facts">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
 <span class="lbl">Sessions over time</span>
-<div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span>${axis.gaps.length ? `<span><span class="sw" style="border-left:2px dotted var(--rule-strong);border-radius:0;width:4px"></span>Idle over ${duration(IDLE)}, folded away</span>` : ""}</div>
-<div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${gapMarks(axis)}</div>`).join("")}</div></div></section>`;
+<div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span>${marks ? `<span><span class="sw idle"></span>Idle over ${duration(IDLE)}, folded away</span>` : ""}</div>
+<div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${marks}</div>`).join("")}</div></div></section>`;
 }
 
 function runsBody(db: DatabaseSync, ctx: Ctx) {
