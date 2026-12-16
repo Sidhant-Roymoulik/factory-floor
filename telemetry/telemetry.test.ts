@@ -956,7 +956,7 @@ describe("dashboard", () => {
     assert.match(pages["/"], /<span class="num"[^>]*>3<\/span><span[^>]*>waiting on you/);
     assert.match(
       pages["/"],
-      /href="\/runs\?days=30&amp;repo=example%2Fdemo&amp;pr=7#timeline">#7 Add a thing/,
+      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline">#7 Add a thing/,
     );
     assert.match(pages["/"], /href="https:\/\/github.com\/x">#22 Still working/);
     assert.match(pages["/inbox"], /Ready one/);
@@ -970,6 +970,13 @@ describe("dashboard", () => {
       pages["/runs"],
       /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
     );
+    assert.match(
+      pages["/runs"],
+      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline"[^>]*>#7 Add a thing/,
+    );
+    const picked = render(db, "/runs", { ...view(), prNumber: 7, prRepo: "example/demo" });
+    assert.match(picked, /href="\/runs\?days=30" aria-current="true"><span>All projects/);
+    assert.match(picked, /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/);
     assert.match(pages["/runs"], /general-purpose/);
     assert.match(
       pages["/runs"],

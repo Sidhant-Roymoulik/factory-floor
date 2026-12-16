@@ -27,10 +27,12 @@ export type View = {
   days: number;
   repo?: string | null;
   prNumber?: number | null;
+  prRepo?: string | null;
   now?: number;
 };
-type Ctx = Required<Omit<View, "prNumber">> & {
+type Ctx = Required<Omit<View, "prNumber" | "prRepo">> & {
   prNumber: number | null;
+  prRepo: string | null;
   from: number;
   inbox: ReturnType<typeof inbox>;
 };
@@ -182,6 +184,9 @@ function titleRow(ctx: Ctx, current: PagePath, heading: string, note: string) {
 }
 
 const repoName = (repo: string) => repo.split("/")[1];
+// Selects a run without changing the dashboard's project filter.
+const runParam = (p: { repo: string; number: number }) =>
+  `&amp;pr=${p.number}&amp;pr_repo=${encodeURIComponent(p.repo)}`;
 const scope = (ctx: Ctx) => (ctx.repo ? repoName(ctx.repo) : "All projects");
 
 export function render(db: DatabaseSync, path: PagePath, view: View) {
@@ -192,6 +197,7 @@ export function render(db: DatabaseSync, path: PagePath, view: View) {
     days: view.days,
     repo: view.repo ?? null,
     prNumber: view.prNumber ?? null,
+    prRepo: view.prRepo ?? null,
     now,
     from: now - view.days * DAY,
   };
@@ -309,7 +315,7 @@ ${failures.length ? failureRows(failures, 4) : `<p class="note">No sessions scor
       const k = kindOf(p);
       const href =
         p.state === "merged" && p.merged_at! >= ctx.from
-          ? link("/runs", { ...ctx, repo: p.repo }, `&amp;pr=${p.number}#timeline`)
+          ? link("/runs", ctx, runParam(p) + "#timeline")
           : esc(p.url);
       return runRow(p, href, k.tone, `${esc(k.label)}${p.cost != null ? ` · ${usd(p.cost)}` : ""}`);
     })
@@ -656,7 +662,11 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
   const selected =
     ctx.prNumber == null
       ? prs.find((p) => p.session)
-      : prs.find((p) => p.number === ctx.prNumber && (!ctx.repo || p.repo === ctx.repo));
+      : prs.find(
+          (p) =>
+            p.number === ctx.prNumber &&
+            (ctx.prRepo ? p.repo === ctx.prRepo : !ctx.repo || p.repo === ctx.repo),
+        );
   const detail = selected?.session ? timelineSection(db, selected) : "";
   const missing =
     !detail && ctx.prNumber != null
@@ -668,7 +678,7 @@ ${tableCard(
   table(
     ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
-      `<a href="${link("/runs", { ...ctx, repo: p.repo }, `&amp;pr=${p.number}`)}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
+      `<a href="${link("/runs", ctx, runParam(p))}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),
