@@ -580,6 +580,10 @@ describe("metrics", () => {
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
     assert.equal(one.stages.working, 10 * MIN + IDLE);
+    addPr(db, { number: 3 }); // no session: no working time, lead from the PR alone
+    const three = mergedPrs(db, { from: t0 - DAY }).find((p) => p.number === 3)!;
+    assert.equal(three.stages.working, null);
+    assert.equal(three.lead, 1000);
     cleanup();
   });
 

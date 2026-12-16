@@ -4,8 +4,7 @@
 
 A merge to `main` releases as README "Releasing" says, and a change under `telemetry/` deploys the
 owner's collector (README "Telemetry"). CI's `Test` workflow runs on every PR and every push to
-`main`; its `release` job tags `v<version>` when that tag is new. `Deploy telemetry` runs only on a
-push that touches `telemetry/` or its workflow.
+`main`. `Deploy telemetry` runs only on a push that touches `telemetry/` or its workflow.
 
 ## Checks
 

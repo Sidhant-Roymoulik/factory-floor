@@ -311,7 +311,7 @@ ${failures.length ? failureRows(failures, 4) : `<p class="note">No sessions scor
       return runRow(p, href, k.tone, `${esc(k.label)}${p.cost != null ? ` · ${usd(p.cost)}` : ""}`);
     })
     .join("")}</div></section>
-<section class="card half">${head("Blueprint", link("/blueprint", ctx), "Blueprint")}
+<section class="card half" style="align-self:start">${head("Blueprint", link("/blueprint", ctx), "Blueprint")}
 ${barRows(
   BLUEPRINT.map((b, i) => {
     const n = stages.counts.get(b.stage) ?? 0;
