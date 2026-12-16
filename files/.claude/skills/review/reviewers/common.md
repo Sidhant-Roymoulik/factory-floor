@@ -11,8 +11,8 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
 - **tests:** do the tests still guard behavior, and do they cover the change?
 - **simplification:** does it add code flows it doesn't need, or leave two where one would do?
 - **documentation:** do the docs read as the current state of the system, each fact in one place?
-- **visual:** in the screenshots at both widths, is there blank space, misalignment or wrapping that
-  looks off? It reads the screenshots, not the diff.
+- **visual:** in the screenshots at each of the project's widths, is there blank space, misalignment
+  or wrapping that looks off? It reads the screenshots, not the diff.
 
 Report every problem you find, including ones outside your concern. Name the reviewer an outside
 finding belongs to. Two reviewers reporting the same problem is fine. The person who reads the

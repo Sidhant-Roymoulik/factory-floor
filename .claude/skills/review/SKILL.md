@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Reviews a change's pushed draft PR before it is labeled ready-to-ship: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at both widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and the sections are shown in the chat with its marks. Use when the owed hook says a change owes a review (stage-release step 7)."
+description: "Reviews a change's pushed draft PR before it is labeled ready-to-ship: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and the sections are shown in the chat with its marks. Use when the owed hook says a change owes a review (stage-release step 7)."
 allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 ---
 
