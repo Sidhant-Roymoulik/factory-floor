@@ -36,7 +36,7 @@ import { readOnlyProblem, runQuery } from "./query.ts";
 import { configFromEnv, createApp } from "./server.ts";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { Otlp } from "./ingest.ts";
 import type { Run, Signal } from "./db.ts";
 import type { PrRecord } from "./metrics.ts";
@@ -621,28 +621,29 @@ describe("metrics", () => {
 
   it("folds each idle gap out of a run's time axis and keeps busy time to scale", () => {
     const m = 60_000;
-    const axis = idleAxis(
-      [
-        { start: 0, end: 10 * m },
-        { start: 5 * m, end: 12 * m },
-        { start: 20 * m, end: 30 * m },
-        { start: 3 * 60 * m, end: 3 * 60 * m + 10 * m },
-      ],
-      0,
-      5 * 60 * m,
-    );
+    const long = 2 * IDLE;
+    // Busy 10m, a short gap (under IDLE) of 5m, busy 10m, a long gap, busy 10m, then a long tail.
+    const spans = [
+      { start: long, end: long + 10 * m },
+      { start: long + 5 * m, end: long + 10 * m },
+      { start: long + 15 * m, end: long + 25 * m },
+      { start: 2 * long + 25 * m, end: 2 * long + 35 * m },
+    ];
+    const axis = idleAxis(spans, 0, 3 * long + 35 * m);
     assert.deepEqual(axis.gaps, [
-      [30 * m, 3 * 60 * m],
-      [3 * 60 * m + 10 * m, 5 * 60 * m],
+      [0, long],
+      [long + 25 * m, 2 * long + 25 * m],
+      [2 * long + 35 * m, 3 * long + 35 * m],
     ]);
-    // 40 minutes stay on the axis: the 8-minute gap is under IDLE, the two long ones fold away.
+    // 35 minutes stay on the axis: 10 + 5 + 10 + 10.
     assert.equal(axis.at(0), 0);
-    assert.equal(axis.at(30 * m), 75);
-    assert.equal(axis.at(60 * m), 75);
-    assert.equal(axis.at(3 * 60 * m + 5 * m), 87.5);
-    assert.equal(axis.at(5 * 60 * m), 100);
+    assert.equal(axis.at(long), 0);
+    assert.equal(axis.at(long + 25 * m), (25 / 35) * 100);
+    assert.equal(axis.at(long + 25 * m + IDLE), (25 / 35) * 100);
+    assert.equal(axis.at(2 * long + 30 * m), (30 / 35) * 100);
+    assert.equal(axis.at(3 * long + 35 * m), 100);
     assert.equal(axis.at(-m), 0);
-    assert.deepEqual(idleAxis([], 0, 5 * m).gaps, []);
+    assert.deepEqual(idleAxis([], 0, IDLE).gaps, []);
   });
 
   it("builds a session timeline from its spans and events", () => {
@@ -798,6 +799,34 @@ describe("dashboard", () => {
     repo,
     prNumber: 7,
     now: t0 + DAY,
+  });
+
+  it("folds a run's idle gap on the Runs page and drops spans outside its window", async () => {
+    const { db, cleanup } = await seeded();
+    const pr = db.prepare("SELECT created_at, deployed_at FROM prs WHERE number = 7").get() as {
+      created_at: number;
+      deployed_at: number;
+    };
+    const span = db
+      .prepare("SELECT * FROM spans WHERE name = 'claude_code.interaction' LIMIT 1")
+      .get() as Record<string, SQLInputValue>;
+    const cols = Object.keys(span);
+    const insert = db.prepare(
+      `INSERT INTO spans (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+    );
+    const later = pr.created_at + 3 * IDLE;
+    for (const [id, start, end] of [
+      ["later", later, later + 7 * 60_000],
+      ["outside", pr.deployed_at + DAY, pr.deployed_at + DAY + 13 * 60_000],
+    ] as const)
+      insert.run(...cols.map((c) => ({ ...span, span_id: id, start, end })[c] ?? null));
+    db.prepare("UPDATE prs SET deployed_at = ? WHERE number = 7").run(later + 8 * 60_000);
+    const html = render(db, "/runs", view());
+    assert.match(html, /<span title="7m" style="left:/);
+    assert.doesNotMatch(html, /<span title="13m"/);
+    assert.match(html, /<i class="idle" title="Idle \d+m" style="left:\d/);
+    assert.match(html, /Idle over 15m, folded away/);
+    cleanup();
   });
 
   it("splits open PRs into waiting on you and working, per project", async () => {
