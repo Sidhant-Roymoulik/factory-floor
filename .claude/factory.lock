@@ -11,7 +11,7 @@
     ".claude/hooks/shell-guard.mts": "3615ebe92d1558a6e691dc8493b5b6fe5c61f7fe2be6bedcf87cc745291f1453",
     ".claude/hooks/stop-check.mts": "85d9165aad009d5e973ea7c4a7bd2e56303806810d95ef00f33d64a74c40ab38",
     ".claude/rules/factory.md": "9c3e0d9ca1bb14b9c2d1703b3ec2117ccd0a29ed3a3e50023784d83d38672195",
-    ".claude/skills/release-captain/SKILL.md": "8234228b7b6a163fde2beb90ac4e6cf0ae95b0fe28a49f997a3106b5c7488fdc",
+    ".claude/skills/release-captain/SKILL.md": "94cb3eb4f35484e44c216c911254a855bc4ab7066cddcdf5fffcbd0a97720cd0",
     ".claude/skills/review/SKILL.md": "409fc73ee7c55c791bb7d35eba4a9d7494040ee59b060c686b3e90a3220a3751",
     ".claude/skills/review/reviewers/common.md": "17475ce4d64eb6145a655ff0bda00d23b12535dd09ca33cdd1fd6b755f1203a9",
     ".claude/skills/review/reviewers/conventions.md": "934d8d5bfbd8ff6532e60352df4e520fadf91db2f359638298ada0262978bf0b",
