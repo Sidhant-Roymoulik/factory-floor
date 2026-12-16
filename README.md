@@ -91,6 +91,9 @@ moves to a new tag when it syncs from it.
 - `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mts` lists the required
   keys and validates them. The shell guard asks before every command while the file is missing or
   invalid.
+- `owed.proofWidths` in it lists the widths in pixels a look-tier proof shows each affected screen
+  at, such as `[402, 1440]`, or `[1440]` for a project with no phone layout. Before 0.6.0 it was
+  `{ "phone": 402, "desktop": 1440 }`; a project on that shape changes it when it syncs 0.6.0.
 - `captain.environment` in it names the cloud environment the release captain runs in. A project
   whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
   owner instead of queueing it.

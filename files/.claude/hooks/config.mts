@@ -54,7 +54,7 @@ function compiles(pattern: string) {
   }
 }
 
-const ITEMS: [string, string, (item: any) => boolean][] = [
+const ITEMS: [string, string, (item: any, i: number, all: any[]) => boolean][] = [
   [
     "guard.deployCommands",
     "a program and a subcommand",
@@ -68,8 +68,8 @@ const ITEMS: [string, string, (item: any) => boolean][] = [
   ],
   [
     "owed.proofWidths",
-    "a width in pixels",
-    (w: unknown) => Number.isInteger(w) && (w as number) > 0,
+    "a width in pixels, listed once",
+    (w: unknown, i, all) => Number.isInteger(w) && (w as number) > 0 && all.indexOf(w) === i,
   ],
   ["guard.checks", "a module path", filled],
   ["setup.blankEnvKeys", "a variable name", (k: unknown) => filled(k) && /^\w+$/.test(k)],

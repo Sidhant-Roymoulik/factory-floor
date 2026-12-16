@@ -14,15 +14,15 @@ side by side.
 
 - **Blank space with no purpose.** A gap under a card or between sections that its siblings don't
   have, a row half empty while the next wraps, a card taller than its content, padding that differs
-  from the cards beside it, a big empty area at mobile width where desktop has a column.
+  from the cards beside it, a big empty area at a narrow width where a wide one has a column.
 - **Things not lining up.** Columns that drift from row to row, a value not under its label, buttons
   or chips in one row at different heights or baselines, icons off-center against their text, edges
   of stacked cards that don't share a left line, text that overlaps or is clipped.
 - **Wrapping.** One orphan word on a line of its own, a label or name split mid-phrase, a button's
-  text breaking inside the button, a number split from its unit, a row that stacks at the phone
-  width when it would fit on one line, a row that should stack but overflows or scrolls sideways.
-- **The two widths disagree.** Something present at one width and missing at the other, or an order
-  that changes for no reason.
+  text breaking inside the button, a number split from its unit, a row that stacks at a narrow width
+  when it would fit on one line, a row that should stack but overflows or scrolls sideways.
+- **The widths disagree,** when there is more than one. Something present at one width and missing
+  at another, or an order that changes for no reason.
 
 ## What is not a finding
 

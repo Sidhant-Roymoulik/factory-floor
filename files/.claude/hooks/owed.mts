@@ -86,7 +86,7 @@ export const tier = (owed: Owed[], config = loadConfig()) =>
   owed.some((o) => o.kind === "yes") ? "go-ahead" : looks(owed, config) ? "look" : "auto";
 
 export function describe(owed: Owed[], config = loadConfig()) {
-  const widths = config.owed.proofWidths.join(" and ");
+  const widths = new Intl.ListFormat("en").format(config.owed.proofWidths.map(String));
   const review = owed.filter((o) => o.kind === "review");
   const yes = owed.filter((o) => o.kind === "yes");
   if (!owed.length) return "nothing beyond the checks";

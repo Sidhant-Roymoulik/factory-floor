@@ -53,19 +53,18 @@ test("proof widths are the project's own list of positive whole pixels", () => {
     describe(visual, { ...config, owed: { ...config.owed, proofWidths: [402, 1440] } }),
     /at 402 and 1440 wide/,
   );
-  for (const proofWidths of [
-    [],
-    [0],
-    [-402],
-    [402.5],
-    ["402"],
-    { phone: 402, desktop: 1440 },
-    1440,
-  ]) {
-    assert.throws(
-      () => parse({ ...BASE, owed: { ...BASE.owed, proofWidths } }),
-      /owed\.proofWidths/,
-    );
+  assert.match(
+    describe(visual, { ...config, owed: { ...config.owed, proofWidths: [402, 768, 1440] } }),
+    /at 402, 768, and 1440 wide/,
+  );
+  const bad = (proofWidths: unknown, error: RegExp) =>
+    assert.throws(() => parse({ ...BASE, owed: { ...BASE.owed, proofWidths } }), error);
+  for (const shape of [{ phone: 402, desktop: 1440 }, 1440, null]) {
+    bad(shape, /lacks owed\.proofWidths \(array\)/);
+  }
+  bad([], /owed\.proofWidths \(empty\)/);
+  for (const widths of [[0], [-402], [402.5], ["402"], [1440, 1440]]) {
+    bad(widths, /owed\.proofWidths \(each needs a width in pixels, listed once\)/);
   }
 });
 
