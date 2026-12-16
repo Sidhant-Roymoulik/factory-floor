@@ -40,9 +40,9 @@ change.
 
 ## 1. Pick runs
 
-`NODE_USE_ENV_PROXY=1 node improve/pick.mts` prints `runs`, the 30 oldest unscored finished runs of
-the last 60 days (oldest first, so none ages out while it waits), and `backlog`, whose `say` line
-goes into the report as written.
+`NODE_USE_ENV_PROXY=1 node improve/pick.mts`, which needs what `Q` needs, prints `runs`, the oldest
+unscored finished runs inside its window (oldest first, so none ages out while it waits), and
+`backlog`, whose `say` line goes into the report as written.
 
 For each repo in `runs` other than factory-floor, call `add_repo` with `access` `read` once, so
 `gh api` can read its PRs. These are only the repos the collector already syncs (`TELEMETRY_REPOS`).
