@@ -3,6 +3,7 @@
   "project": "factory-floor",
   "repo": "Sidhant-Roymoulik/factory-floor",
   "defaultBranch": "main",
+  "captain": { "environment": "Default" },
   "policyDoc": "README.md",
   "owed": {
     "lookReviewers": ["visual"],

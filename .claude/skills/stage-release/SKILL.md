@@ -142,19 +142,19 @@ one the tier asks for.
    gh pr edit <N> --add-label ready-to-ship
    ```
 
-4. With a captain, wake it: the cloud session titled "Release captain" (`release-captain`) with
-   "PR #<N> is ready to ship: <url>". A captain already shipping picks the PR up when it reads the
-   queue again.
-   - **Cloud:** `send_message` with `session_name: "Release captain"` and no `session_id` lists it;
-     send to its `session_id` with `priority: "later"`. If none is listed, start it:
-     `list_environments`, take the `environment_id` of the one named by `captain.environment` in
-     `.claude/factory.json`, then `create_session` with that `environment_id`, title "Release
-     captain", `source_url` `https://github.com/<repo>` (`repo` in `factory.json`) and prompt
-     `/release-captain`. Never let it inherit this session's environment, which may lack the deploy
-     token. If no environment has that name, start nothing: tell the user the PR is queued and the
-     captain's environment is missing.
-   - **Local:** `SendMessage` to the "Release captain" row of `ListAgents`. If it isn't listed, tell
-     the user the PR is queued and no captain is running.
+4. With a captain, wake it: the cloud session titled "Release Captain (<project>)" (`project` in
+   `.claude/factory.json`; `release-captain`) with "PR #<N> is ready to ship: <url>". A captain
+   already shipping picks the PR up when it reads the queue again.
+   - **Cloud:** `send_message` with that title as `session_name` and no `session_id` lists it; send
+     to its `session_id` with `priority: "later"`. If none is listed, start it: `list_environments`,
+     take the `environment_id` of the one named by `captain.environment` in `.claude/factory.json`,
+     then `create_session` with that `environment_id`, that title, `source_url`
+     `https://github.com/<repo>` (`repo` in `factory.json`) and prompt `/release-captain`. Never let
+     it inherit this session's environment, which may lack the deploy token. If no environment has
+     that name, start nothing: tell the user the PR is queued and the captain's environment is
+     missing.
+   - **Local:** `SendMessage` to that title's row of `ListAgents`. If it isn't listed, tell the user
+     the PR is queued and no captain is running.
 
 Then stop. Report the PR link and that it is queued, or, with no captain, "PR #<N> is ready for you
 to merge". Never push to `main` or watch a deploy.

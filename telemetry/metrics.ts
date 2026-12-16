@@ -18,6 +18,7 @@ export type PrRecord = {
   state: string;
   updated_at: number;
   started_at: number | null;
+  active: number | null;
   cost: number | null;
   prompts: number | null;
 };
@@ -27,6 +28,8 @@ type Session = { session: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
 const DAY = 86_400_000;
+/** A gap between a session's events longer than this counts as idle, not working. */
+export const IDLE = 15 * 60_000;
 const COST = "claude_code.cost.usage";
 const SESSION_REPO =
   "COALESCE(repo, (SELECT prs.repo FROM prs WHERE prs.session = t.session LIMIT 1))";
@@ -43,7 +46,7 @@ const gap = (from: number | null | undefined, to: number | null | undefined) =>
 
 export function stagesOf(pr: Partial<PrRecord>) {
   return {
-    working: gap(pr.started_at, pr.created_at),
+    working: pr.active ?? null,
     review: gap(pr.created_at, pr.ready_at),
     queue: gap(pr.ready_at, pr.merged_at),
     deploy: gap(pr.merged_at, pr.deployed_at),
@@ -51,7 +54,8 @@ export function stagesOf(pr: Partial<PrRecord>) {
 }
 
 export function leadOf(pr: Partial<PrRecord>) {
-  return gap(pr.started_at ?? pr.created_at, pr.deployed_at ?? pr.merged_at);
+  const shipping = gap(pr.created_at, pr.deployed_at ?? pr.merged_at);
+  return shipping == null ? null : (pr.active ?? 0) + shipping;
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -61,12 +65,17 @@ const params = (from: number, repo: Range["repo"]): Record<string, SQLInputValue
 export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
     .prepare(
-      `SELECT p.*,
-        (SELECT MIN(ts) FROM events e WHERE e.session = p.session) AS started_at,
+      `WITH bounded AS (SELECT p.*, COALESCE((SELECT MAX(q.created_at) FROM prs q
+          WHERE q.session = p.session AND q.created_at < p.created_at), 0) AS previous_pr_at
+        FROM prs p WHERE merged_at >= :from ${repoClause(repo)})
+      SELECT p.*,
+        (SELECT MIN(ts) FROM events e WHERE e.session = p.session AND e.ts > p.previous_pr_at) AS started_at,
+        (SELECT SUM(MIN(ts - prev, ${IDLE})) FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS prev
+          FROM events e WHERE e.session = p.session AND e.ts > p.previous_pr_at AND e.ts <= p.created_at)) AS active,
         (SELECT SUM(value) FROM points pt WHERE pt.session = p.session AND pt.metric = '${COST}') AS cost,
         CASE WHEN p.session IS NULL THEN NULL ELSE
           (SELECT COUNT(*) FROM events e WHERE e.session = p.session AND e.name = 'user_prompt') END AS prompts
-      FROM prs p WHERE merged_at >= :from ${repoClause(repo)} ORDER BY merged_at DESC`,
+      FROM bounded p ORDER BY merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
   return rows.map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));

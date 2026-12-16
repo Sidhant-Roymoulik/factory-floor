@@ -1,6 +1,6 @@
 ---
 name: release-captain
-description: 'Ship the release queue from the one persistent cloud session titled "Release captain": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as renumbering a colliding migration), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
+description: 'Ship the release queue from the one persistent cloud session per project, titled "Release Captain (<project>)": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as renumbering a colliding migration), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
 allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 ---
 
@@ -17,9 +17,11 @@ starts only once prod is confirmed.
 
 ## How it runs
 
-The captain is one long-lived cloud session titled **Release captain**, on the environment
-`captain.environment` in `.claude/factory.json` names. `stage-release` step 8 messages it when a PR
-is labeled, and starts it there if none is running. Nothing runs on a schedule.
+The captain is one long-lived cloud session per project, titled **Release Captain (<project>)**
+(`project` in `.claude/factory.json`; the title is how another project's captain stays apart), on
+the environment `captain.environment` in `.claude/factory.json` names. `stage-release` step 8
+messages it when a PR is labeled, and starts it there if none is running. Nothing runs on a
+schedule.
 
 - **Each message wakes it.** It reads the whole queue and works down it, reading it again after each
   PR, so a PR whose message was lost ships with the next one. A message that arrives mid-run needs
@@ -27,7 +29,7 @@ is labeled, and starts it there if none is running. Nothing runs on a schedule.
 - **When the queue is empty** it reports and ends its turn, idle until the next message. It never
   archives itself.
 - **Only one captain.** On its first turn, `list_sessions` (`mine: true`): if another unarchived
-  session is titled "Release captain", the older one is the captain, so archive this one
+  session has this captain's title, the older one is the captain, so archive this one
   (`archive_session`) and end.
 - **GitHub is REST only** here: every call below is `gh api`, with `R` as `stage-release`, "In a
   cloud container", sets it.
