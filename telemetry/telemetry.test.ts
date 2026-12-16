@@ -918,6 +918,8 @@ describe("dashboard", () => {
     assert.match(pages["/improve"], /The loop has opened no PRs yet\./);
     for (const path of ["/", "/improve"])
       assert.match(pages[path], /No sessions scored yet\./, path);
+    assert.match(pages["/"], /<h2>Where lead time went<\/h2>/);
+    assert.doesNotMatch(pages["/metrics"], /By tier:/);
     cleanup();
   });
 
@@ -958,7 +960,10 @@ describe("dashboard", () => {
       pages["/"],
       /<a href="https:\/\/github.com\/x">#21 Sent back one<\/a><span class="pill warn">Sent back/,
     );
-    assert.match(pages["/"], /<h2>Where the \d+m went<\/h2>/);
+    assert.match(
+      pages["/"],
+      /<h2>Where the \d+m went<\/h2>(?:(?!<\/section>).)*<div class="legend"><span><span class="sw"[^>]*><\/span><span class="num"[^>]*>[^<]+<\/span>Working<\/span>/s,
+    );
     assert.match(
       pages["/"],
       /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline">#7 Add a thing/,
@@ -966,9 +971,17 @@ describe("dashboard", () => {
     assert.match(pages["/"], /href="https:\/\/github.com\/x">#22 Still working/);
     assert.match(pages["/inbox"], /Ready one/);
     assert.match(pages["/inbox"], /class="pill warn">Sent back/);
-    assert.match(pages["/inbox"], /Still working/);
+    assert.match(
+      pages["/inbox"],
+      /<div><a href="https:\/\/github.com\/x">#22 Still working<\/a><span class="note">demo<\/span><span class="num">opened /,
+    );
+    assert.doesNotMatch(pages["/inbox"], /Last 24 hours/);
+    assert.doesNotMatch(pages["/metrics"], /Most expensive/);
     assert.match(pages["/improve"], /Factory fix: explain the blocked push/);
-    assert.match(pages["/metrics"], /By tier: auto \d+ PRs? <span class="num">/);
+    assert.match(
+      pages["/metrics"],
+      /By tier: [\w -]+ \d+ PRs? <span class="num">[^<]+<\/span>(?: · [\w -]+ \d+ PRs? <span class="num">[^<]+<\/span>)*<\/p>/,
+    );
     assert.match(pages["/metrics"], /data-label="Lead time"/);
     assert.doesNotMatch(render(db, "/metrics", view("example/demo")), /<h2>Projects<\/h2>/);
     assert.match(pages["/runs"], /<td data-label="Tier" class="ph"><span class="pill info">/);
@@ -1015,6 +1028,9 @@ describe("dashboard", () => {
     );
     assert.match(byCost, /href="\/runs\?days=30&amp;sort=cost" aria-current="true">Cost/);
     assert.match(byCost, /href="\/runs\?days=30&amp;sort=cost&amp;pr=\d+/);
+    assert.match(byCost, /href="\/runs\?days=7&amp;sort=cost"/);
+    assert.match(byCost, /href="\/runs\?days=30&amp;repo=example%2Fdemo&amp;sort=cost"/);
+    assert.match(byCost, /href="\/runs\?days=30">Newest</);
     assert.match(pages["/improve"], /release-captain skill/);
     assert.match(pages["/improve"], /No sessions scored yet\./);
     assert.match(
@@ -1039,7 +1055,7 @@ describe("dashboard", () => {
     const improve = render(db, "/improve", view());
     assert.match(
       improve,
-      /<td data-label="Failure">review:tests<\/td><td data-label="Stage">Review<\/td>/,
+      /<td data-label="Failure">review:tests<\/td><td data-label="Stage" class="ph">Review<\/td>/,
     );
     assert.match(improve, /<td data-label="Share of scored">83%<\/td>/);
     assert.match(improve, /<div class="warn"><strong>Review<\/strong><span class="num">5<\/span>/);
@@ -1218,7 +1234,18 @@ describe("server", () => {
       );
     }
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
-    for (const path of ["/nope", "/p/example", "/toString"]) {
+    for (const sort of ["cost", "bogus"]) {
+      const sorted = await (
+        await fetch(`${base}/runs?sort=${sort}`, { headers: { cookie: cookie() } })
+      ).text();
+      const current = sort === "cost" ? "&amp;sort=cost" : "";
+      assert.match(
+        sorted,
+        new RegExp(`href="/runs\\?days=\\d+${current}" aria-current="true">`),
+        sort,
+      );
+    }
+    for (const path of ["/nope", "/p/example", "/toString", "/blueprint"]) {
       const missing = await fetch(`${base}${path}`, { headers: { cookie: cookie() } });
       assert.equal(missing.status, 404, path);
     }
