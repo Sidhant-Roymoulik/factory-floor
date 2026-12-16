@@ -35,7 +35,7 @@ project lacks is left out.
 
 Its section is `## <name>`. Give each one those, the checkout path, the range
 `git diff $(git merge-base origin/<default branch> HEAD) HEAD`, and the path that picked it. Give
-the `visual` reviewer the PNG paths of the affected screens at the phone and desktop widths
+the `visual` reviewer the PNG paths of the affected screens at each of the project's widths
 (`owed.proofWidths` in `.claude/factory.json`), from the project's proof, or say that no screen
 changed.
 

@@ -66,5 +66,6 @@ environment, tell the user the command to run.
 
 ## Proof
 
-A change to `telemetry/dashboard.ts` sends screenshots of every page in `PAGES` at 402 and 1440
-wide, with seeded data; the dashboard is dark only. Anything else: "no screen changed".
+A change to `telemetry/dashboard.ts` sends screenshots of every page in `PAGES` at the widths in
+`owed.proofWidths`, with seeded data; the dashboard is dark only. Anything else: "no screen
+changed".

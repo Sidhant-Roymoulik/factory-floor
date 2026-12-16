@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseConfig } from "./files/.claude/hooks/config.mts";
-import { owedFor, parseRules } from "./files/.claude/hooks/owed.mts";
+import { describe, owedFor, parseRules } from "./files/.claude/hooks/owed.mts";
 import { decide, gate, guardFor } from "./files/.claude/hooks/shell-guard.mts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -16,7 +16,7 @@ const BASE = {
   repo: "owner/demo",
   defaultBranch: "main",
   policyDoc: "README.md",
-  owed: { lookReviewers: [], proofWidths: { phone: 402, desktop: 1440 } },
+  owed: { lookReviewers: [], proofWidths: [402, 1440] },
   guard: { deployCommands: ["fly deploy"], allowCommands: [], checks: [] },
   stop: { code: "\\.ts$", factoryOnly: "^\\.claude/", commands: [] },
   docs: { root: "^README", code: "\\.ts$" },
@@ -42,6 +42,30 @@ test("captain is optional, and names its cloud environment when given", () => {
   assert.equal(parse({ ...BASE, captain: { environment: "Rally" } }).captain!.environment, "Rally");
   for (const captain of [{}, { environment: "" }, { environment: 5 }, "Rally", 5, null]) {
     assert.throws(() => parse({ ...BASE, captain }), /captain\.environment/);
+  }
+});
+
+test("proof widths are the project's own list of positive whole pixels", () => {
+  const config = parse({ ...BASE, owed: { lookReviewers: ["visual"], proofWidths: [1440] } });
+  const visual = [{ kind: "review" as const, name: "visual", path: "app.tsx" }];
+  assert.match(describe(visual, config), /screens at 1440 wide,/);
+  assert.match(
+    describe(visual, { ...config, owed: { ...config.owed, proofWidths: [402, 1440] } }),
+    /at 402 and 1440 wide/,
+  );
+  for (const proofWidths of [
+    [],
+    [0],
+    [-402],
+    [402.5],
+    ["402"],
+    { phone: 402, desktop: 1440 },
+    1440,
+  ]) {
+    assert.throws(
+      () => parse({ ...BASE, owed: { ...BASE.owed, proofWidths } }),
+      /owed\.proofWidths/,
+    );
   }
 });
 

@@ -1,6 +1,6 @@
 # visual
 
-Look at the screenshots of every screen the change affects, at the phone and desktop widths
+Look at the screenshots of every screen the change affects, at each of the project's widths
 (`owed.proofWidths` in `.claude/factory.json`), and report what looks off. You judge the rendered
 page, not the code: the task gives you PNG paths (`<screen>-<width>.png`), and you Read each one.
 Don't open the diff to excuse what you see; a layout that is correct in the code and odd on the

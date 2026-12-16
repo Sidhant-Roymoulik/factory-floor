@@ -11,7 +11,7 @@ export type Config = {
   defaultBranch: string;
   policyDoc: string;
   captain?: { environment: string };
-  owed: { lookReviewers: string[]; proofWidths: { phone: number; desktop: number } };
+  owed: { lookReviewers: string[]; proofWidths: number[] };
   guard: { deployCommands: string[]; allowCommands: AllowCommand[]; checks: string[] };
   stop: { code: string; factoryOnly: string; commands: StopCommand[] };
   docs: { root: string; code: string };
@@ -27,8 +27,7 @@ const REQUIRED = [
   ["defaultBranch", "string"],
   ["policyDoc", "string"],
   ["owed.lookReviewers", "array"],
-  ["owed.proofWidths.phone", "number"],
-  ["owed.proofWidths.desktop", "number"],
+  ["owed.proofWidths", "array"],
   ["guard.deployCommands", "array"],
   ["guard.allowCommands", "array"],
   ["guard.checks", "array"],
@@ -67,6 +66,11 @@ const ITEMS: [string, string, (item: any) => boolean][] = [
     (a: Partial<AllowCommand> | null) =>
       filled(a?.pattern) && compiles(a.pattern) && filled(a.reason),
   ],
+  [
+    "owed.proofWidths",
+    "a width in pixels",
+    (w: unknown) => Number.isInteger(w) && (w as number) > 0,
+  ],
   ["guard.checks", "a module path", filled],
   ["setup.blankEnvKeys", "a variable name", (k: unknown) => filled(k) && /^\w+$/.test(k)],
 ];
@@ -81,6 +85,7 @@ export function parseConfig(text: string): Config {
     ([path, want]) => `${path} (each needs ${want})`,
   );
   if (!config.guard.deployCommands.length) bad.unshift("guard.deployCommands (empty)");
+  if (!config.owed.proofWidths.length) bad.unshift("owed.proofWidths (empty)");
   if ("captain" in config && !filled(config.captain?.environment)) {
     bad.unshift("captain.environment (a cloud environment's name, or leave out captain)");
   }

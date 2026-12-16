@@ -7,7 +7,7 @@
   "policyDoc": "README.md",
   "owed": {
     "lookReviewers": ["visual"],
-    "proofWidths": { "phone": 402, "desktop": 1440 }
+    "proofWidths": [1440]
   },
   "guard": {
     "deployCommands": ["fly deploy", "flyctl deploy"],
