@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mts";
 import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.ts";
-import { PAGES, duration, kindOf, render } from "./dashboard.ts";
+import { PAGES, duration, idleAxis, kindOf, render } from "./dashboard.ts";
 import type { PagePath } from "./dashboard.ts";
 import { ingest, openDb, openReadOnly, prune, prunedAt, recordVerdicts, runProblem } from "./db.ts";
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.ts";
@@ -619,6 +619,32 @@ describe("metrics", () => {
     assert.equal(weeks[7].count, 2);
   });
 
+  it("folds each idle gap out of a run's time axis and keeps busy time to scale", () => {
+    const m = 60_000;
+    const axis = idleAxis(
+      [
+        { start: 0, end: 10 * m },
+        { start: 5 * m, end: 12 * m },
+        { start: 20 * m, end: 30 * m },
+        { start: 3 * 60 * m, end: 3 * 60 * m + 10 * m },
+      ],
+      0,
+      5 * 60 * m,
+    );
+    assert.deepEqual(axis.gaps, [
+      [30 * m, 3 * 60 * m],
+      [3 * 60 * m + 10 * m, 5 * 60 * m],
+    ]);
+    // 40 minutes stay on the axis: the 8-minute gap is under IDLE, the two long ones fold away.
+    assert.equal(axis.at(0), 0);
+    assert.equal(axis.at(30 * m), 75);
+    assert.equal(axis.at(60 * m), 75);
+    assert.equal(axis.at(3 * 60 * m + 5 * m), 87.5);
+    assert.equal(axis.at(5 * 60 * m), 100);
+    assert.equal(axis.at(-m), 0);
+    assert.deepEqual(idleAxis([], 0, 5 * m).gaps, []);
+  });
+
   it("builds a session timeline from its spans and events", () => {
     const { db, cleanup } = tempDb();
     loadFixtures(db);
@@ -916,6 +942,11 @@ describe("dashboard", () => {
       /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
     );
     assert.match(pages["/runs"], /general-purpose/);
+    assert.match(
+      pages["/runs"],
+      /<tr aria-current="true">(?:(?!<\/tr>).)*<\/tr><tr class="detail"><td colspan="9"><section id="timeline"/s,
+    );
+    assert.equal(pages["/runs"].match(/id="timeline"/g)!.length, 1);
     assert.match(pages["/blueprint"], /release-captain skill/);
     assert.match(pages["/improve"], /No sessions scored yet\./);
     assert.match(
