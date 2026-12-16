@@ -40,9 +40,9 @@ change.
 
 ## 1. Pick runs
 
-`NODE_USE_ENV_PROXY=1 node improve/pick.mts`, which needs what `Q` needs, prints `runs`, the oldest
-unscored finished runs inside its window (oldest first, so none ages out while it waits), and
-`backlog`, whose `say` line goes into the report as written.
+`NODE_USE_ENV_PROXY=1 node improve/pick.mts`, which needs what `Q` needs, prints `runs`, every
+unscored finished run inside its window, and a `say` line for the report, as written: runs that left
+the window unscored this week, so ones whose scoring failed week after week.
 
 For each repo in `runs` other than factory-floor, call `add_repo` with `access` `read` once, so
 `gh api` can read its PRs. These are only the repos the collector already syncs (`TELEMETRY_REPOS`).
@@ -199,7 +199,7 @@ same rule written in two projects. That belongs in the factory, once.
 
 ## 8. Report
 
-The final reply: runs scored and how many were clean, runs skipped and why, step 1's backlog line,
-the patterns table, fixes measured, the PR opened or why none, and the lift PR opened or why none,
-with the project removal PRs opened and the projects still waiting to sync. Add this session's cost:
+The final reply: runs scored and how many were clean, runs skipped and why, step 1's `say` line, the
+patterns table, fixes measured, the PR opened or why none, and the lift PR opened or why none, with
+the project removal PRs opened and the projects still waiting to sync. Add this session's cost:
 `select round(sum(value), 2) as usd from points where metric = 'claude_code.cost.usage' and session = '<this session's id>'`.

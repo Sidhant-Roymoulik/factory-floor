@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { openDb } from "../telemetry/db.ts";
-import { PER_WEEK, WINDOW_DAYS, statements, summarize } from "./pick.mts";
+import { WINDOW_DAYS, statements, summarize } from "./pick.mts";
 
 const DAY = 86_400_000;
 const now = 200 * DAY;
@@ -29,9 +29,9 @@ function run(rows: [number, string | null, string, number, boolean?][]) {
 }
 
 describe("improve/pick.mts", () => {
-  it("picks the oldest unscored finished runs inside the window, and counts the rest", () => {
+  it("picks every unscored finished run inside the window, oldest first", () => {
     const inWindow = Array.from(
-      { length: PER_WEEK + 2 },
+      { length: 40 },
       (_, i) =>
         [100 + i, `s${i}`, "merged", cutoff + (i + 1) * 1000] as [number, string, string, number],
     );
@@ -47,13 +47,10 @@ describe("improve/pick.mts", () => {
     ]);
     assert.deepEqual(
       out.runs.map((r) => r.number),
-      [1, ...inWindow.slice(0, PER_WEEK - 1).map(([n]) => n)],
+      [1, ...inWindow.map(([n]) => n)],
     );
-    assert.deepEqual(out.backlog, {
-      waiting: 3,
-      aged_out: 2,
-      say: `3 unscored runs wait for next week, 2 aged out unscored this week: ${PER_WEEK} a week is too few.`,
-    });
+    assert.equal(out.aged_out, 2);
+    assert.equal(out.say, `2 runs aged out of the ${WINDOW_DAYS}-day window unscored this week.`);
   });
 
   it("spans each run from its session's previous PR to its next", () => {
@@ -70,39 +67,6 @@ describe("improve/pick.mts", () => {
         [4, null, null],
       ],
     );
-  });
-
-  it("tells the backlog in every case", () => {
-    const cases: [number, number, number, string][] = [
-      [0, 0, 0, "0 unscored runs wait for next week, 0 aged out unscored this week."],
-      [5, 5, 0, "0 unscored runs wait for next week, 0 aged out unscored this week."],
-      [PER_WEEK, PER_WEEK, 0, "0 unscored runs wait for next week, 0 aged out unscored this week."],
-      [
-        PER_WEEK,
-        32,
-        0,
-        "2 unscored runs wait for next week, 0 aged out unscored this week: 30 a week is too few.",
-      ],
-      [
-        1,
-        1,
-        4,
-        "0 unscored runs wait for next week, 4 aged out unscored this week: 30 a week is too few.",
-      ],
-      [
-        PER_WEEK,
-        33,
-        1,
-        "3 unscored runs wait for next week, 1 aged out unscored this week: 30 a week is too few.",
-      ],
-      [3, 2, 0, "0 unscored runs wait for next week, 0 aged out unscored this week."],
-    ];
-    for (const [picked, unscored, aged_out, say] of cases) {
-      const out = summarize([
-        { sql: "", rows: Array(picked).fill({}) },
-        { sql: "", rows: [{ unscored, aged_out }] },
-      ]);
-      assert.equal(out.backlog.say, say, `${picked} ${unscored} ${aged_out}`);
-    }
+    assert.equal(out.say, "No run aged out unscored this week.");
   });
 });
