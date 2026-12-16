@@ -13,16 +13,16 @@ its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it
 
 ## Layout
 
-| Path                           | What it is                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                  |
-| `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                               |
-| `sync.ts`                      | Copies `files/` into a project and merges the hooks.                                             |
-| `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                |
-| `*.test.ts`                    | `npm test`: Node's test runner.                                                                  |
-| `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100). |
-| `telemetry/`                   | Optional collector and dashboard for your own sessions; never synced.                            |
-| `improve/`                     | The weekly loop that turns failures seen in many sessions into factory PRs.                      |
+| Path                           | What it is                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
+| `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
+| `sync.ts`                      | Copies `files/` into a project and merges the hooks.                                                      |
+| `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                         |
+| `*.test.ts`                    | `npm test`: Node's test runner.                                                                           |
+| `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100).          |
+| `telemetry/`                   | Optional collector and dashboard for your own sessions; never synced.                                     |
+| `improve/`                     | The weekly loop: failures seen in many sessions, and project rules any project wants, become factory PRs. |
 
 ## Syncing a project
 
