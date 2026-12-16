@@ -208,3 +208,66 @@ export function patterns(db: DatabaseSync) {
     .prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag")
     .all() as unknown as Pattern[];
 }
+
+export function openPrs(db: DatabaseSync, repo?: string | null) {
+  return db
+    .prepare(
+      `SELECT * FROM prs WHERE state = 'open' ${repoClause(repo)} ORDER BY COALESCE(ready_at, created_at), repo, number`,
+    )
+    .all(repo ? { repo } : {}) as unknown as PrRecord[];
+}
+
+export function inbox(db: DatabaseSync, repo?: string | null) {
+  const open = openPrs(db, repo);
+  const waiting = open.filter((p) => p.ready_at != null || p.send_backs > 0);
+  return { waiting, working: open.filter((p) => !waiting.includes(p)) };
+}
+
+export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
+  return db
+    .prepare(
+      `SELECT * FROM prs WHERE true ${repoClause(repo)} ORDER BY updated_at DESC LIMIT :limit`,
+    )
+    .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
+}
+
+export const LOOP_TITLE = "Factory fix:";
+
+export function loopPrs(db: DatabaseSync) {
+  return db
+    .prepare("SELECT * FROM prs WHERE title LIKE :prefix ORDER BY created_at DESC")
+    .all({ prefix: `${LOOP_TITLE}%` }) as unknown as PrRecord[];
+}
+
+export function scoring(db: DatabaseSync) {
+  return db
+    .prepare(
+      `SELECT COUNT(DISTINCT s.session) AS scored,
+         COUNT(DISTINCT CASE WHEN NOT EXISTS (SELECT 1 FROM verdicts v
+           WHERE v.repo = s.repo AND v.number = s.number) THEN s.session END) AS clean
+       FROM scored s`,
+    )
+    .get() as { scored: number; clean: number };
+}
+
+export const BLUEPRINT = [
+  { stage: "Session", does: "builds the change", enforcedBy: "shell guard, permission classifier" },
+  { stage: "Stop check", does: "types, lint, tests", enforcedBy: "stop-check hook" },
+  { stage: "Stage release", does: "draft PR, owed tier", enforcedBy: "owed hook" },
+  { stage: "Review", does: "a reviewer per concern, then a verifier", enforcedBy: "review skill" },
+  { stage: "Your gate", does: "look or go-ahead", enforcedBy: "owed tier" },
+  { stage: "Captain", does: "lands and deploys", enforcedBy: "release-captain skill" },
+] as const;
+export type Stage = (typeof BLUEPRINT)[number]["stage"];
+
+export function stageOfTag(tag: string): Stage {
+  const [kind, name] = tag.split(":");
+  if (kind === "review") return "Review";
+  if (kind === "send-back") return "Captain";
+  if (kind === "skipped-skill" || kind === "skipped-step") {
+    if (name === "review") return "Review";
+    if (name === "release-captain") return "Captain";
+    return "Stage release";
+  }
+  return "Session";
+}

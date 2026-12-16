@@ -24,5 +24,5 @@ The quick check is the same list without `npm ci`. There is no build step.
 
 ## Proof
 
-A change to `telemetry/dashboard.ts` sends screenshots of the overall and project pages at 402 and
-1440 wide, light and dark, with seeded data. Anything else: "no screen changed".
+A change to `telemetry/dashboard.ts` sends screenshots of every page in `PAGES` at 402 and 1440
+wide, with seeded data; the dashboard is dark only. Anything else: "no screen changed".

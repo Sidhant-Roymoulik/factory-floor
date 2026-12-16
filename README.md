@@ -116,10 +116,13 @@ moves to a new tag when it syncs from it.
 
 `telemetry/` is a small app you deploy for yourself: it receives Claude Code's OpenTelemetry
 (metrics, events, traces), syncs your repos' pull requests from GitHub, and serves a dashboard
-behind GitHub sign-in: cost per merged PR, lead time by stage, send-backs, tiers, and a timeline per
-PR, overall and per project. Off until you set it up; nothing in this repo names your collector. No
-runtime dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.18 and later), one
-machine, SQLite on a volume.
+behind GitHub sign-in, dark only. Its pages: Overview; Waiting on you (open PRs labeled
+ready-to-ship or sent back); Self-improvement (the loop's PRs and repeated failures); Metrics (cost
+per merged PR, lead time by stage, send-backs, tiers); Runs (each merged PR, with a timeline); and
+Blueprint (the stages a change passes and where sessions failed). Every page takes `?days=` and
+`?repo=`. It only reads: actions link to the PR on GitHub. Off until you set it up; nothing in this
+repo names your collector. No runtime dependencies: Node 24 with `node:sqlite` (its tests also run
+on Node 22.18 and later), one machine, SQLite on a volume.
 
 What it keeps, in every table including the raw payloads: tool inputs only as commands, file paths
 and skill or subagent names (file contents and subagent prompts are dropped); no prompt or response
@@ -186,7 +189,7 @@ sums of every metric stay.
 `improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
 that messages one persistent cloud session in factory-floor; it needs the telemetry collector. It
 tags each run's failures, counts each tag's distinct sessions across all projects (the collector's
-`patterns` view, and the dashboard's "Repeated failures"), and opens a factory PR, labeled
+`patterns` view, and the dashboard's Self-improvement page), and opens a factory PR, labeled
 `factory-improvement` and citing every case, only for a failure seen in many sessions. It then
 measures whether the fix lowered that failure's rate. `improve/loop.md` holds the steps and their
 thresholds.

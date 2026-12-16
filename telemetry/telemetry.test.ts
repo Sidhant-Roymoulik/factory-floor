@@ -8,15 +8,21 @@ import { gzipSync } from "node:zlib";
 
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mts";
 import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.ts";
-import { duration, overview, project } from "./dashboard.ts";
+import { PAGES, duration, render } from "./dashboard.ts";
+import type { PagePath } from "./dashboard.ts";
 import { ingest, openDb, openReadOnly, prune, prunedAt, recordVerdicts, runProblem } from "./db.ts";
 import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.ts";
 import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.ts";
 import {
+  BLUEPRINT,
   costBy,
+  inbox,
   leadOf,
+  loopPrs,
   median,
   patterns,
+  scoring,
+  stageOfTag,
   stagesOf,
   summary,
   timeline,
@@ -683,37 +689,131 @@ describe("auth", () => {
 });
 
 describe("dashboard", () => {
-  it("renders the overall and project pages from synced data", async () => {
-    const { db, cleanup } = tempDb();
-    loadFixtures(db);
-    await syncRepo(db, fakeGitHub(), REPO, t0 + DAY);
-    const all = overview(db, { login: "octo", days: 30, now: t0 + DAY });
-    assert.match(all, /All projects, last 30 days/);
-    assert.match(all, /href="\/p\/example\/demo\?days=30"/);
-    const one = project(db, { login: "octo", days: 30, repo: REPO, prNumber: 7, now: t0 + DAY });
-    assert.match(one, /#7 Add a thing: sessions over time/);
-    assert.match(one, /general-purpose/);
-    assert.match(one, /class="pill look"/);
-    assert.match(one, /data-label="Lead time"/);
-    assert.doesNotMatch(all, /Repeated failures/);
-    assert.doesNotMatch(all, /Worth a look/);
-    assert.doesNotMatch(one, /Worth a look/);
+  function addOpenPr(
+    db: DatabaseSync,
+    {
+      number,
+      title = `PR ${number}`,
+      readyAt = null,
+      sendBacks = 0,
+      repo = REPO,
+    }: {
+      number: number;
+      title?: string;
+      readyAt?: number | null;
+      sendBacks?: number;
+      repo?: string;
+    },
+  ) {
+    db.prepare(
+      `INSERT INTO prs (repo, number, title, url, created_at, ready_at, send_backs, state, updated_at)
+       VALUES (?, ?, ?, 'https://github.com/x', ?, ?, ?, 'open', ?)`,
+    ).run(repo, number, title, t0, readyAt, sendBacks, t0);
+  }
+
+  async function seeded() {
+    const tmp = tempDb();
+    loadFixtures(tmp.db);
+    await syncRepo(tmp.db, fakeGitHub(), REPO, t0 + DAY);
+    addOpenPr(tmp.db, { number: 20, title: "Ready one", readyAt: t0 });
+    addOpenPr(tmp.db, { number: 21, title: "Sent back one", sendBacks: 2 });
+    addOpenPr(tmp.db, { number: 22, title: "Still working" });
+    addOpenPr(tmp.db, { number: 23, title: "Other project", readyAt: t0, repo: "example/other" });
+    addOpenPr(tmp.db, { number: 24, title: "Factory fix: explain the blocked push" });
+    return tmp;
+  }
+  const view = (repo: string | null = null) => ({
+    login: "octo",
+    days: 30,
+    repo,
+    prNumber: 7,
+    now: t0 + DAY,
+  });
+
+  it("splits open PRs into waiting on you and working, per project", async () => {
+    const { db, cleanup } = await seeded();
+    const all = inbox(db);
+    assert.deepEqual(
+      all.waiting.map((p) => p.number),
+      [20, 21, 23],
+    );
+    assert.deepEqual(
+      all.working.map((p) => p.number),
+      [22, 24],
+    );
+    assert.deepEqual(
+      inbox(db, "example/other").waiting.map((p) => p.number),
+      [23],
+    );
+    assert.deepEqual(
+      loopPrs(db).map((p) => p.number),
+      [24],
+    );
+    cleanup();
+  });
+
+  it("maps every failure tag family to a blueprint stage", () => {
+    const stages = new Set(BLUEPRINT.map((b) => b.stage));
+    const cases: [string, string][] = [
+      ["skipped-skill:stage-release", "Stage release"],
+      ["skipped-skill:review", "Review"],
+      ["skipped-step:release-captain:3", "Captain"],
+      ["skipped-step:stage-release:7", "Stage release"],
+      ["user-correction:scope", "Session"],
+      ["review:tests", "Review"],
+      ["send-back:conflict", "Captain"],
+      ["blocked:guard:push-pipe", "Session"],
+      ["loop:command", "Session"],
+      ["rule:no-final-line", "Session"],
+      ["other:anything", "Session"],
+    ];
+    for (const [tag, stage] of cases) {
+      assert.equal(stageOfTag(tag), stage, tag);
+      assert.ok(stages.has(stageOfTag(tag)));
+    }
+  });
+
+  it("renders every page from synced data, filtered by project", async () => {
+    const { db, cleanup } = await seeded();
+    const pages = Object.fromEntries(
+      Object.keys(PAGES).map((path) => [path, render(db, path as PagePath, view())]),
+    );
+    for (const [path, html] of Object.entries(pages)) {
+      assert.match(html, /<aside class="side">/, path);
+      assert.match(html, new RegExp(`href="${path}\\?days=30" aria-current="page"`), path);
+      assert.match(html, /<span>Waiting on you<\/span><span class="badge">3<\/span>/, path);
+      assert.match(html, new RegExp(`href="${path}\\?days=30&amp;repo=example%2Fdemo"`), path);
+    }
+    assert.match(pages["/"], /<span class="num"[^>]*>3<\/span><span[^>]*>waiting on you/);
+    assert.match(pages["/"], /#7 Add a thing/);
+    assert.match(pages["/inbox"], /Ready one/);
+    assert.match(pages["/inbox"], /class="pill warn">Sent back/);
+    assert.match(pages["/inbox"], /Still working/);
+    assert.match(pages["/improve"], /Factory fix: explain the blocked push/);
+    assert.match(pages["/metrics"], /Lead time by tier/);
+    assert.match(pages["/metrics"], /data-label="Lead time"/);
+    assert.match(pages["/runs"], /#7 Add a thing/);
+    assert.match(pages["/runs"], /general-purpose/);
+    assert.match(pages["/blueprint"], /release-captain skill/);
+    assert.doesNotMatch(pages["/improve"], /Repeated failures<\/h2><div class="scroll">/);
+
+    const other = render(db, "/inbox", view("example/other"));
+    assert.match(other, /Other project/);
+    assert.doesNotMatch(other, /Ready one/);
+    assert.match(other, /<span>Waiting on you<\/span><span class="badge">1<\/span>/);
+
     for (let n = 101; n <= 106; n++) {
       addPr(db, { number: n, session: `v${n}` });
-      recordVerdicts(db, run(n, n < 106 ? [verdict("a:b")] : [verdict("c")]), t0);
+      recordVerdicts(db, run(n, n < 106 ? [verdict("review:tests")] : []), t0);
     }
-    const withPatterns = overview(db, { login: "octo", days: 30, now: t0 + DAY });
-    assert.match(withPatterns, /Repeated failures/);
+    assert.deepEqual({ ...scoring(db) }, { scored: 6, clean: 1 });
+    const improve = render(db, "/improve", view());
     assert.match(
-      withPatterns,
-      /<td data-label="Failure"><span style="text-align:right;max-width:60%">a:b<\/span><\/td>/,
+      improve,
+      /<td data-label="Failure">review:tests<\/td><td data-label="Stage">Review<\/td>/,
     );
-    assert.match(withPatterns, /<td data-label="Sessions"><span class="num">5<\/span><\/td>/);
-    assert.match(withPatterns, /<td data-label="Share of scored">83%<\/td>/);
-    assert.match(
-      withPatterns,
-      /<td data-label="Failure"><span style="text-align:right;max-width:60%">c<\/span><\/td>/,
-    );
+    assert.match(improve, /<td data-label="Share of scored">83%<\/td>/);
+    assert.match(render(db, "/blueprint", view()), /<div class="warn"><strong>Review<\/strong>/);
     cleanup();
   });
 
@@ -848,21 +948,28 @@ describe("server", () => {
   });
 
   it("shows sign-in on every page until a cookie for the allowed login", async () => {
-    for (const path of ["/", "/p/example/demo"]) {
+    for (const path of Object.keys(PAGES)) {
       for (const headers of [{}, { cookie: cookie("mallory") }]) {
         const html = await (await fetch(`${base}${path}`, { headers })).text();
         assert.match(html, /Sign in with GitHub/);
         assert.doesNotMatch(html, /example\/demo|Merged PRs/);
       }
     }
-    const res = await fetch(`${base}/p/example/demo?days=7`, { headers: { cookie: cookie() } });
+    const res = await fetch(`${base}/metrics?days=7&repo=example/demo`, {
+      headers: { cookie: cookie() },
+    });
     const html = await res.text();
-    assert.match(html, /demo, last 7 days/);
-    const mixed = await fetch(`${base}/p/Example/Demo?days=7`, { headers: { cookie: cookie() } });
+    assert.match(html, /Metrics, last 7 days/);
+    assert.match(html, /<p class="note" style="font-size:14px">demo\./);
+    const mixed = await fetch(`${base}/metrics?days=7&repo=Example/Demo`, {
+      headers: { cookie: cookie() },
+    });
     assert.equal(await mixed.text(), html);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
-    const missing = await fetch(`${base}/nope`, { headers: { cookie: cookie() } });
-    assert.equal(missing.status, 404);
+    for (const path of ["/nope", "/p/example/demo", "/toString"]) {
+      const missing = await fetch(`${base}${path}`, { headers: { cookie: cookie() } });
+      assert.equal(missing.status, 404, path);
+    }
   });
 
   it("signs in through GitHub and out again", async () => {
