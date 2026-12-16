@@ -10,6 +10,7 @@ import {
   recentPrs,
   repos,
   scoring,
+  stageFailures,
   stageOfTag,
   summary,
   timeline,
@@ -27,7 +28,11 @@ export type View = {
   prNumber?: number | null;
   now?: number;
 };
-type Ctx = Required<Omit<View, "prNumber">> & { prNumber: number | null; from: number };
+type Ctx = Required<Omit<View, "prNumber">> & {
+  prNumber: number | null;
+  from: number;
+  inbox: ReturnType<typeof inbox>;
+};
 
 const DAY = 86_400_000;
 export const RANGES = [7, 30, 90];
@@ -73,9 +78,9 @@ main{flex:999 1 560px;min-width:0;max-width:1180px;box-sizing:border-box;padding
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 .kpi{padding:16px;gap:6px}.kpi .num{font-size:28px;font-weight:700;line-height:1.1}
 .note{font-size:12px;color:var(--muted);margin:0}
-.title{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between}
+.title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 24px;align-items:end}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
-.row2{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}.wide{flex:999 1 560px}.narrow{flex:1 1 360px}.half{flex:1 1 420px}
+.row2{display:flex;flex-wrap:wrap;gap:24px;align-items:stretch}.wide{flex:999 1 560px}.narrow{flex:1 1 360px}.half{flex:1 1 420px}
 .badge{font:600 11px "JetBrains Mono",monospace;padding:2px 7px;border-radius:999px;background:var(--live);color:#140b05}
 .chip{font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;background:var(--card);border:1px solid var(--rule-strong);color:var(--muted);white-space:nowrap}
 .chip[aria-current]{background:var(--inner);color:var(--ink)}
@@ -85,9 +90,10 @@ main{flex:999 1 560px;min-width:0;max-width:1180px;box-sizing:border-box;padding
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}.sw{width:10px;height:10px;border-radius:3px}
 .meter{height:8px;background:var(--inner);border-radius:4px}.meter div{height:8px;background:var(--bar);border-radius:4px}.meter.warn div{background:var(--live)}
-.barrow{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
+.barrow{display:grid;grid-template-columns:minmax(0,240px) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap}
+th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap}tr[aria-current] td{background:var(--inner)}
+.facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.facts .kpi{padding:10px 12px}
 .pill{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid;white-space:nowrap}
 .info{background:var(--inner);color:var(--muted);border-color:var(--rule-strong)}
 .ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-border)}
@@ -105,12 +111,12 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
 .side{border-right:0;border-bottom:1px solid var(--rule);gap:12px}
-.side nav{flex-direction:row;overflow-x:auto}.who{margin-top:0}
-main{padding:20px 16px}
+.side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
+main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:10px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
 .leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
-.cols span:nth-child(odd){visibility:hidden}
+.cols span:nth-child(odd){visibility:hidden}.cols{gap:4px}.cols .val{font-size:9px}
 table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
@@ -142,21 +148,21 @@ function link(path: string, ctx: Pick<Ctx, "days" | "repo">, extra = "") {
 }
 
 function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
-  const waiting = inbox(db, ctx.repo).waiting.length;
+  const waiting = ctx.inbox.waiting.length;
   const pages = Object.entries(PAGES)
     .map(
       ([path, { name }]) =>
         `<a href="${link(path, ctx)}"${path === current ? ' aria-current="page"' : ""}><span>${esc(name)}</span>${path === "/inbox" && waiting ? `<span class="badge">${waiting}</span>` : ""}</a>`,
     )
     .join("");
-  const project = (repo: string | null, label: string) =>
+  const projectLink = (repo: string | null, label: string) =>
     `<a href="${link(current, { ...ctx, repo })}"${repo === ctx.repo ? ' aria-current="true"' : ""}><span>${esc(label)}</span></a>`;
   return `<aside class="side"><span class="brand" style="font-weight:700;font-size:18px;padding:0 12px">Factory telemetry</span>
 <nav aria-label="Pages">${pages}</nav>
-<nav aria-label="Projects"><span class="lbl" style="padding:0 12px 6px">Projects</span>${project(null, "All projects")}${repos(
+<nav aria-label="Projects"><span class="lbl" style="padding:0 12px 6px">Projects</span>${projectLink(null, "All projects")}${repos(
     db,
   )
-    .map((r) => project(r, r.split("/")[1]))
+    .map((r) => projectLink(r, r.split("/")[1]))
     .join("")}</nav>
 <div class="who"><span>${esc(ctx.login)}</span><form method="post" action="/auth/logout" style="margin:0"><button class="chip" style="font-size:12px;padding:4px 10px;cursor:pointer">Sign out</button></form></div></aside>`;
 }
@@ -175,6 +181,7 @@ const scope = (ctx: Ctx) => (ctx.repo ? ctx.repo.split("/")[1] : "All projects")
 export function render(db: DatabaseSync, path: PagePath, view: View) {
   const now = view.now ?? Date.now();
   const ctx: Ctx = {
+    inbox: inbox(db, view.repo ?? null),
     login: view.login,
     days: view.days,
     repo: view.repo ?? null,
@@ -213,7 +220,7 @@ function barRows(rows: { label: string; value: number; shown: string; warn?: boo
   return rows
     .map(
       (r) =>
-        `<div class="barrow"><span>${esc(r.label)}</span><div class="meter${r.warn ? " warn" : ""}"><div style="width:${max ? ((r.value / max) * 100).toFixed(1) : 0}%"></div></div><span class="num">${esc(r.shown)}</span></div>`,
+        `<div class="barrow"><span>${esc(r.label).replaceAll(":", ":<wbr>")}</span><div class="meter${r.warn ? " warn" : ""}"><div style="width:${max ? ((r.value / max) * 100).toFixed(1) : 0}%"></div></div><span class="num">${esc(r.shown)}</span></div>`,
     )
     .join("");
 }
@@ -236,7 +243,7 @@ const tierPill = (tier: string | null) =>
   `<span class="pill info">${esc(tier ?? "no tier")}</span>`;
 
 type Kind = { label: string; tone: "info" | "warn" | "ok" };
-function kindOf(pr: PrRecord): Kind {
+export function kindOf(pr: PrRecord): Kind {
   if (pr.state === "merged") return { label: pr.deployed_at ? "Deployed" : "Merged", tone: "ok" };
   if (pr.send_backs > 0 && pr.ready_at == null) return { label: "Sent back", tone: "warn" };
   if (pr.ready_at != null) return { label: pr.tier ?? "Ready", tone: "info" };
@@ -244,6 +251,14 @@ function kindOf(pr: PrRecord): Kind {
 }
 const kindPill = (k: Kind) => `<span class="pill ${k.tone}">${esc(k.label)}</span>`;
 const project = (repo: string) => esc(repo.split("/")[1]);
+
+function runRow(p: PrRecord, href: string, tone: string, note: string) {
+  return `<div><span class="dot ${tone}"></span><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><a href="${href}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)} · ${note}</span></div></div>`;
+}
+
+function tableCard(title: string, inner: string, note = "", headExtra = "") {
+  return `<section class="card" style="padding:20px 8px 8px"><div style="margin:0 12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>${inner}${note ? `<p class="note" style="margin:0 12px 12px">${note}</p>` : ""}</section>`;
+}
 
 function failureRows(rows: Pattern[], limit: number) {
   return barRows(
@@ -258,7 +273,7 @@ function failureRows(rows: Pattern[], limit: number) {
 
 function overviewBody(db: DatabaseSync, ctx: Ctx) {
   const s = summary(db, ctx);
-  const { waiting } = inbox(db, ctx.repo);
+  const { waiting } = ctx.inbox;
   const kinds = Object.entries(
     waiting.reduce<Record<string, Kind & { n: number }>>((acc, p) => {
       const k = kindOf(p);
@@ -273,8 +288,7 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
 <a class="btn primary" href="${link("/inbox", ctx)}">Open inbox</a></section>`
     : `<section class="card" style="flex-direction:row;align-items:center"><span class="note" style="font-size:14px">Nothing is waiting on you.</span></section>`;
   const failures = patterns(db);
-  const stageCounts = countStages(failures);
-  const worst = Math.max(...stageCounts.values(), 0);
+  const stages = stageFailures(db);
   const recent = recentPrs(db, ctx.repo);
   return `${titleRow(ctx, "/", "Overview", `${scope(ctx)}, last ${ctx.days} days. Each section opens its own page.`)}
 ${attention}${kpis(headline(s))}
@@ -287,14 +301,18 @@ ${failures.length ? failureRows(failures, 4) : `<p class="note">No sessions scor
 <div class="runs" style="margin-top:8px">${recent
     .map((p) => {
       const k = kindOf(p);
-      return `<div><span class="dot ${k.tone}"></span><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><a href="${link("/runs", { ...ctx, repo: p.repo }, `&amp;pr=${p.number}`)}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)} · ${esc(k.label)}${p.cost != null ? ` · ${usd(p.cost)}` : ""}</span></div></div>`;
+      const href =
+        p.state === "merged" && p.merged_at! >= ctx.from
+          ? link("/runs", { ...ctx, repo: p.repo }, `&amp;pr=${p.number}#timeline`)
+          : esc(p.url);
+      return runRow(p, href, k.tone, `${esc(k.label)}${p.cost != null ? ` · ${usd(p.cost)}` : ""}`);
     })
     .join("")}</div></section>
 <section class="card half">${head("Blueprint", link("/blueprint", ctx), "Blueprint")}
 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">${BLUEPRINT.map(
-    (b) =>
-      `<span class="pill ${worst && stageCounts.get(b.stage) === worst ? "warn" : "info"}">${esc(b.stage)}${stageCounts.get(b.stage) ? ` · ${stageCounts.get(b.stage)}` : ""}</span>`,
-  ).join(" → ")}</div>
+    (b, i) =>
+      `<span style="white-space:nowrap">${i ? "→ " : ""}<span class="pill ${stages.isWorst(b.stage) ? "warn" : "info"}">${esc(b.stage)}${stages.counts.get(b.stage) ? ` · ${stages.counts.get(b.stage)}` : ""}</span></span>`,
+  ).join("")}</div>
 <p class="note">Failure sessions per stage, from scored sessions.</p></section></div>`;
 }
 
@@ -303,25 +321,25 @@ function prLink(p: PrRecord) {
 }
 
 function inboxBody(db: DatabaseSync, ctx: Ctx) {
-  const { waiting, working } = inbox(db, ctx.repo);
+  const { waiting, working } = ctx.inbox;
   const day = summary(db, { from: ctx.now - DAY, repo: ctx.repo });
   const rows = waiting.map((p) => [
     kindPill(kindOf(p)),
     prLink(p),
     project(p.repo),
-    `<span class="num">${duration(ctx.now - (p.ready_at ?? p.updated_at))}</span>`,
+    p.ready_at != null ? `<span class="num">${duration(ctx.now - p.ready_at)}</span>` : "—",
     p.send_backs ? String(p.send_backs) : "—",
     `<a class="btn primary" href="${esc(p.url)}">Open PR</a>`,
   ]);
   return `${titleRow(ctx, "/inbox", "Waiting on you", "Open PRs labeled ready to ship, and PRs sent back. Each clears when it merges or closes on GitHub.")}
 <section class="card" style="padding:20px 8px 8px">${
     rows.length
-      ? table(["Kind", "PR", "Project", "Waiting", "Sent back", "Action"], rows)
+      ? table(["Kind", "PR", "Project", "Ready for", "Sent back", "Action"], rows)
       : `<p class="note" style="margin:0 12px 12px;font-size:14px">Nothing is waiting on you.</p>`
   }</section>
 <div class="row2"><section class="card wide"><h2>Working now</h2>${
     working.length
-      ? `<div class="runs">${working.map((p) => `<div><span class="dot"></span><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)} · opened ${duration(ctx.now - p.created_at)} ago</span></div></div>`).join("")}</div>`
+      ? `<div class="runs">${working.map((p) => runRow(p, esc(p.url), "", `opened ${duration(ctx.now - p.created_at)} ago`)).join("")}</div>`
       : `<p class="note">No open PRs in progress.</p>`
   }</section>
 <section class="card narrow"><h2>Last 24 hours</h2>${kpis([
@@ -354,30 +372,34 @@ function improveBody(db: DatabaseSync, ctx: Ctx) {
   const scored = scoring(db);
   const failures = patterns(db);
   const loop = loopPrs(db);
-  return `${titleRow(ctx, "/improve", "Self-improvement", "The weekly loop scores finished sessions, groups repeated failures, and proposes factory fixes as PRs. Nothing changes until you merge one.")}
+  return `${titleRow(ctx, "/improve", "Self-improvement", "The weekly loop scores finished sessions across all projects, groups repeated failures, and proposes factory fixes as PRs.")}
 ${kpis([
   ["Sessions scored", String(scored.scored), "all projects, since scoring began"],
   ["Clean sessions", String(scored.clean), "scored with no failure"],
   ["Failure kinds", String(failures.length), "distinct tags"],
   ["Loop PRs", String(loop.length), `titled "${LOOP_TITLE}"`],
 ])}
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Loop PRs</h2>${
-    loop.length
-      ? table(
-          ["PR", "Status", "Opened"],
-          loop.map((p) => [
-            prLink(p),
-            kindPill(p.state === "merged" ? { label: "Merged", tone: "ok" } : kindOf(p)),
-            new Date(p.created_at).toISOString().slice(0, 10),
-          ]),
-        )
-      : `<p class="note" style="margin:0 12px 12px">The loop has opened no PRs yet.</p>`
-  }</section>
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Repeated failures</h2>${
-    failures.length
-      ? `${patternsTable(failures)}<p class="note" style="margin:0 12px 12px">Distinct sessions with each failure, across all projects. improve/loop.md decides which get a factory PR.</p>`
-      : `<p class="note" style="margin:0 12px 12px">No sessions scored yet.</p>`
-  }</section>`;
+${tableCard(
+  "Loop PRs",
+  loop.length
+    ? table(
+        ["PR", "Status", "Opened"],
+        loop.map((p) => [
+          prLink(p),
+          kindPill(kindOf(p)),
+          new Date(p.created_at).toISOString().slice(0, 10),
+        ]),
+      )
+    : "",
+  loop.length ? "" : "The loop has opened no PRs yet.",
+)}
+${tableCard(
+  "Repeated failures",
+  failures.length ? patternsTable(failures) : "",
+  failures.length
+    ? "Distinct sessions with each failure, across all projects. improve/loop.md decides which get a factory PR."
+    : "No sessions scored yet.",
+)}`;
 }
 
 const legend = () =>
@@ -400,9 +422,14 @@ function meters(title: string, entries: [string, number][], note: string) {
   )}<p class="note">${esc(note)}</p></section>`;
 }
 
-function table(headers: string[], rows: string[][]) {
+function table(
+  headers: string[],
+  rows: string[][],
+  { phoneHides = [] as string[], current = -1 } = {},
+) {
+  const ph = (i: number) => (phoneHides.includes(headers[i]) ? ' class="ph"' : "");
   return `<div class="scroll"><table><thead><tr>${headers.map((h) => `<th class="lbl">${esc(h)}</th>`).join("")}</tr></thead>
-<tbody>${rows.map((cells) => `<tr>${cells.map((c, i) => `<td data-label="${esc(headers[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+<tbody>${rows.map((cells, r) => `<tr${r === current ? ' aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 function metricsBody(db: DatabaseSync, ctx: Ctx) {
@@ -410,7 +437,11 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
   const all = repos(db).filter((r) => !ctx.repo || r === ctx.repo);
   const perRepo = all.map((repo) => ({
     repo,
-    s: summary(db, { from: ctx.from, repo }),
+    s: summary(
+      db,
+      { from: ctx.from, repo },
+      s.prs.filter((p) => p.repo === repo),
+    ),
   }));
   const leadRows: [string, Summary][] = [
     [scope(ctx), s],
@@ -453,7 +484,9 @@ ${meters(
   ]),
   "Estimates at API prices, not your bill.",
 )}</div>
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Lead time by tier</h2>${table(
+${tableCard(
+  "Lead time by tier",
+  table(
     ["Tier", "Merged", "Lead time", "Send-backs"],
     byTier(s.prs).map((t) => [
       tierPill(t.tier),
@@ -461,12 +494,13 @@ ${meters(
       duration(t.lead),
       String(t.sendBacks),
     ]),
-  )}</section>
+  ),
+)}
 <div class="row2"><section class="card wide"><h2>Cost per merged PR, by week</h2>
 <div class="cols" style="align-items:end;height:170px;border-bottom:1px solid var(--rule)">${weekly
     .map(
       (w) =>
-        `<div title="${w.count} PRs" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%"><span style="font-size:11px;color:var(--muted)">${usd(w.value)}</span><div style="width:100%;max-width:40px;height:${Math.round(((w.value ?? 0) / max) * 130)}px;background:var(--bar);border-radius:4px 4px 0 0"></div></div>`,
+        `<div title="${w.count} PRs" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%"><span class="val" style="font-size:11px;color:var(--muted)">${usd(w.value)}</span><div style="width:100%;max-width:40px;height:${Math.round(((w.value ?? 0) / max) * 130)}px;background:var(--bar);border-radius:4px 4px 0 0"></div></div>`,
     )
     .join("")}</div>
 <div class="cols" style="font-size:11px;color:var(--muted);text-align:center">${weekly
@@ -479,7 +513,9 @@ ${meters(
     : [...sources],
   "Named subagents need OTEL_LOG_TOOL_DETAILS=1; custom ones show as custom.",
 )}</div>
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Most expensive PRs</h2>${table(
+${tableCard(
+  "Most expensive PRs",
+  table(
     ["PR", "Project", "Tier", "Cost"],
     expensive.map((p) => [
       prLink(p),
@@ -487,8 +523,12 @@ ${meters(
       tierPill(p.tier),
       `<span class="num">${usd(p.cost)}</span>`,
     ]),
-  )}<p class="note" style="margin:0 12px 12px">A session that opened several PRs counts its whole cost on each.</p></section>
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Projects</h2>${table(
+  ),
+  "A session that opened several PRs counts its whole cost on each.",
+)}
+${tableCard(
+  "Projects",
+  table(
     [
       "Project",
       "Merged PRs",
@@ -509,7 +549,8 @@ ${meters(
       num(r.promptsPerPr),
       usd(r.unshipped),
     ]),
-  )}</section>`;
+  ),
+)}`;
 }
 
 function laneSpans(spans: Span[], from: number, to: number, color: string) {
@@ -558,7 +599,7 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
     ["Interventions", `${pr.prompts} prompts · ${t.permissionAsks} permission answers`],
   ];
   return `<section id="timeline" class="card"><div class="head"><h2>#${pr.number} ${esc(pr.title)}</h2><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
-<div class="kpis">${facts.map(([l, v]) => `<div class="card kpi" style="padding:10px 12px"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><span class="lbl">Stages</span>${stackBar(pr.stages)}${legend()}
+<div class="kpis facts">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><span class="lbl">Stages</span>${stackBar(pr.stages)}${legend()}
 <span class="lbl">Sessions over time</span>
 <div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span></div>
 <div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}</div>`).join("")}</div></div></section>`;
@@ -567,10 +608,18 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
 function runsBody(db: DatabaseSync, ctx: Ctx) {
   const prs = mergedPrs(db, ctx);
   const selected =
-    prs.find((p) => p.number === ctx.prNumber && (!ctx.repo || p.repo === ctx.repo)) ??
-    prs.find((p) => p.session);
+    ctx.prNumber == null
+      ? prs.find((p) => p.session)
+      : prs.find((p) => p.number === ctx.prNumber && (!ctx.repo || p.repo === ctx.repo));
+  const detail = selected?.session
+    ? timelineSection(db, selected)
+    : ctx.prNumber != null
+      ? `<section id="timeline" class="card"><p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p></section>`
+      : "";
   return `${titleRow(ctx, "/runs", "Runs", "Each merged PR with the session that made it. Select one to see where its time and money went.")}
-<section class="card" style="padding:20px 8px 8px"><div style="margin:0 12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><h2>Merged PRs</h2>${legend()}</div>${table(
+${tableCard(
+  "Merged PRs",
+  table(
     ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
       `<a href="${link("/runs", { ...ctx, repo: p.repo }, `&amp;pr=${p.number}`)}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
@@ -583,38 +632,40 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
       num(p.prompts),
       p.send_backs ? String(p.send_backs) : "—",
     ]),
-  )}</section>
-${selected?.session ? timelineSection(db, selected) : ""}`;
-}
-
-function countStages(rows: Pattern[]) {
-  const counts = new Map<Stage, number>();
-  for (const p of rows)
-    counts.set(stageOfTag(p.tag), (counts.get(stageOfTag(p.tag)) ?? 0) + p.sessions);
-  return counts;
+    {
+      phoneHides: ["Status", "Tier", "Stages", "Prompts", "Sent back"],
+      current: selected ? prs.indexOf(selected) : -1,
+    },
+  ),
+  "",
+  legend(),
+)}
+${detail}`;
 }
 
 function blueprintBody(db: DatabaseSync, ctx: Ctx) {
   const failures = patterns(db);
-  const counts = countStages(failures);
-  const worst = Math.max(...counts.values(), 0);
+  const stages = stageFailures(db);
   const sentBack = mergedPrs(db, ctx).reduce((sum, p) => sum + p.send_backs, 0);
-  return `${titleRow(ctx, "/blueprint", "Blueprint", "The stages every change passes through, and where scored sessions failed.")}
+  return `${titleRow(ctx, "/blueprint", "Blueprint", "The stages every change passes through, and where scored sessions failed, across all projects.")}
 <section class="card"><span class="lbl">Feature PR · ${esc(scope(ctx))} · ${ctx.days} days</span>
 <div class="flow">${BLUEPRINT.map(
     (b) =>
-      `<div class="${worst && counts.get(b.stage) === worst ? "warn" : ""}"><strong>${esc(b.stage)}</strong><span class="note">${esc(b.does)}</span></div>`,
+      `<div class="${stages.isWorst(b.stage) ? "warn" : ""}"><strong>${esc(b.stage)}</strong><span class="note">${esc(b.does)}</span></div>`,
   ).join("")}</div>
 <p class="note">Captain sent merged PRs back to the session <span class="num">${sentBack}</span> times in range.</p></section>
-<section class="card" style="padding:20px 8px 8px"><h2 style="margin:0 12px">Stages</h2>${table(
+${tableCard(
+  "Stages",
+  table(
     ["Stage", "What runs", "Enforced by", "Failure sessions"],
     BLUEPRINT.map((b) => [
       `<strong>${esc(b.stage)}</strong>`,
       esc(b.does),
       esc(b.enforcedBy),
-      `<span class="num">${counts.get(b.stage) ?? 0}</span>`,
+      `<span class="num">${stages.counts.get(b.stage) ?? 0}</span>`,
     ]),
-  )}</section>
+  ),
+)}
 <section class="card"><h2>Where sessions stalled</h2>${
     failures.length
       ? failureRows(failures, failures.length)

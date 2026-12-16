@@ -209,6 +209,8 @@ export function createApp(
     if (!login) return send(res, 200, signInPage(), { "content-type": "text/html; charset=utf-8" });
     pruneIfDue();
     startSyncIfStale();
+    const oldProject = url.pathname.match(/^\/p\/([\w.-]+\/[\w.-]+)$/)?.[1];
+    if (oldProject) return redirect(res, `/?repo=${encodeURIComponent(oldProject)}`);
     if (!Object.hasOwn(PAGES, url.pathname)) return send(res, 404, "not found");
     const asked = Number(url.searchParams.get("days"));
     const html = render(db, url.pathname as PagePath, {

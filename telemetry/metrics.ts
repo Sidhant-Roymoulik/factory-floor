@@ -209,16 +209,12 @@ export function patterns(db: DatabaseSync) {
     .all() as unknown as Pattern[];
 }
 
-export function openPrs(db: DatabaseSync, repo?: string | null) {
-  return db
+export function inbox(db: DatabaseSync, repo?: string | null) {
+  const open = db
     .prepare(
       `SELECT * FROM prs WHERE state = 'open' ${repoClause(repo)} ORDER BY COALESCE(ready_at, created_at), repo, number`,
     )
     .all(repo ? { repo } : {}) as unknown as PrRecord[];
-}
-
-export function inbox(db: DatabaseSync, repo?: string | null) {
-  const open = openPrs(db, repo);
   const waiting = open.filter((p) => p.ready_at != null || p.send_backs > 0);
   return { waiting, working: open.filter((p) => !waiting.includes(p)) };
 }
@@ -270,4 +266,18 @@ export function stageOfTag(tag: string): Stage {
     return "Stage release";
   }
   return "Session";
+}
+
+export function stageFailures(db: DatabaseSync) {
+  const rows = db
+    .prepare("SELECT DISTINCT v.tag, s.session FROM verdicts v JOIN scored s USING (repo, number)")
+    .all() as { tag: string; session: string }[];
+  const sessions = new Map<Stage, Set<string>>();
+  for (const { tag, session } of rows) {
+    const stage = stageOfTag(tag);
+    sessions.set(stage, (sessions.get(stage) ?? new Set()).add(session));
+  }
+  const counts = new Map([...sessions].map(([stage, set]) => [stage, set.size]));
+  const worst = Math.max(...counts.values(), 0);
+  return { counts, isWorst: (stage: Stage) => worst > 0 && counts.get(stage) === worst };
 }
