@@ -218,6 +218,7 @@ export function createApp(
       days: RANGES.includes(asked) ? asked : 30,
       repo: url.searchParams.get("repo")?.toLowerCase() || null,
       prNumber: Number(url.searchParams.get("pr")) || null,
+      prRepo: url.searchParams.get("pr_repo")?.toLowerCase() || null,
       now: now(),
     });
     return send(res, 200, html, { "content-type": "text/html; charset=utf-8" });
