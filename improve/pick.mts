@@ -22,9 +22,11 @@ ${unscored} and p.created_at < ${cutoff} and p.created_at >= ${cutoff - 7 * DAY}
   ];
 }
 
-type Result = { sql: string; rows: Record<string, unknown>[] };
+type Result = { sql: string; rows: Record<string, unknown>[]; truncated?: boolean };
 
 export function summarize([picked, counts]: Result[]) {
+  if (picked.truncated)
+    throw new Error("More unscored runs than the collector returns in one query");
   const { aged_out } = counts.rows[0] as { aged_out: number };
   return {
     runs: picked.rows,

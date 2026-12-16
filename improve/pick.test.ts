@@ -69,4 +69,15 @@ describe("improve/pick.mts", () => {
     );
     assert.equal(out.say, "No run aged out unscored this week.");
   });
+
+  it("refuses a truncated pick rather than drop runs", () => {
+    assert.throws(
+      () =>
+        summarize([
+          { sql: "", rows: [], truncated: true },
+          { sql: "", rows: [{ aged_out: 0 }] },
+        ]),
+      /More unscored runs/,
+    );
+  });
 });
