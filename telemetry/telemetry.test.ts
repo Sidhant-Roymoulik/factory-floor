@@ -723,7 +723,7 @@ describe("dashboard", () => {
     loadFixtures(tmp.db);
     await syncRepo(tmp.db, fakeGitHub(), REPO, t0 + DAY);
     addOpenPr(tmp.db, { number: 20, title: "Ready one", readyAt: t0 });
-    addOpenPr(tmp.db, { number: 21, title: "Sent back one", sendBacks: 2, createdAt: t0 - DAY });
+    addOpenPr(tmp.db, { number: 21, title: "Sent back one", sendBacks: 2, createdAt: t0 + 1000 });
     addOpenPr(tmp.db, { number: 22, title: "Still working", updatedAt: t0 + DAY });
     addOpenPr(tmp.db, { number: 23, title: "Other project", readyAt: t0, repo: "example/other" });
     addOpenPr(tmp.db, { number: 24, title: "Factory fix: explain the blocked push" });
@@ -742,7 +742,7 @@ describe("dashboard", () => {
     const all = inbox(db);
     assert.deepEqual(
       all.waiting.map((p) => p.number),
-      [21, 20, 23],
+      [20, 23, 21],
     );
     assert.deepEqual(
       all.working.map((p) => p.number),

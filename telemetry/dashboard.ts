@@ -112,11 +112,11 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 @media (max-width:640px){
 .side{border-right:0;border-bottom:1px solid var(--rule);gap:12px}
 .side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
-main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:10px}.ph{display:none}
+main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
 .leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
-.cols span:nth-child(odd){visibility:hidden}.cols{gap:4px}.cols .val{font-size:9px}
+.cols{gap:2px}.cols span{font-size:9px}
 table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
@@ -162,7 +162,7 @@ function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
 <nav aria-label="Projects"><span class="lbl" style="padding:0 12px 6px">Projects</span>${projectLink(null, "All projects")}${repos(
     db,
   )
-    .map((r) => projectLink(r, r.split("/")[1]))
+    .map((r) => projectLink(r, repoName(r)))
     .join("")}</nav>
 <div class="who"><span>${esc(ctx.login)}</span><form method="post" action="/auth/logout" style="margin:0"><button class="chip" style="font-size:12px;padding:4px 10px;cursor:pointer">Sign out</button></form></div></aside>`;
 }
@@ -176,7 +176,8 @@ function titleRow(ctx: Ctx, current: PagePath, heading: string, note: string) {
 <nav aria-label="Time range" style="display:flex;gap:8px">${ranges}</nav></div>`;
 }
 
-const scope = (ctx: Ctx) => (ctx.repo ? ctx.repo.split("/")[1] : "All projects");
+const repoName = (repo: string) => repo.split("/")[1];
+const scope = (ctx: Ctx) => (ctx.repo ? repoName(ctx.repo) : "All projects");
 
 export function render(db: DatabaseSync, path: PagePath, view: View) {
   const now = view.now ?? Date.now();
@@ -250,14 +251,14 @@ export function kindOf(pr: PrRecord): Kind {
   return { label: pr.state === "open" ? "Working" : "Closed", tone: "info" };
 }
 const kindPill = (k: Kind) => `<span class="pill ${k.tone}">${esc(k.label)}</span>`;
-const project = (repo: string) => esc(repo.split("/")[1]);
+const project = (repo: string) => esc(repoName(repo));
 
 function runRow(p: PrRecord, href: string, tone: string, note: string) {
   return `<div><span class="dot ${tone}"></span><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><a href="${href}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)} · ${note}</span></div></div>`;
 }
 
 function tableCard(title: string, inner: string, note = "", headExtra = "") {
-  return `<section class="card" style="padding:20px 8px 8px"><div style="margin:0 12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>${inner}${note ? `<p class="note" style="margin:0 12px 12px">${note}</p>` : ""}</section>`;
+  return `<section class="card" style="padding:20px 8px 8px">${title ? `<div style="margin:0 12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>` : ""}${inner}${note ? `<p class="note" style="margin:0 12px 12px">${note}</p>` : ""}</section>`;
 }
 
 function failureRows(rows: Pattern[], limit: number) {
@@ -332,11 +333,11 @@ function inboxBody(db: DatabaseSync, ctx: Ctx) {
     `<a class="btn primary" href="${esc(p.url)}">Open PR</a>`,
   ]);
   return `${titleRow(ctx, "/inbox", "Waiting on you", "Open PRs labeled ready to ship, and PRs sent back. Each clears when it merges or closes on GitHub.")}
-<section class="card" style="padding:20px 8px 8px">${
-    rows.length
-      ? table(["Kind", "PR", "Project", "Ready for", "Sent back", "Action"], rows)
-      : `<p class="note" style="margin:0 12px 12px;font-size:14px">Nothing is waiting on you.</p>`
-  }</section>
+${tableCard(
+  "",
+  rows.length ? table(["Kind", "PR", "Project", "Ready for", "Sent back", "Action"], rows) : "",
+  rows.length ? "" : "Nothing is waiting on you.",
+)}
 <div class="row2"><section class="card wide"><h2>Working now</h2>${
     working.length
       ? `<div class="runs">${working.map((p) => runRow(p, esc(p.url), "", `opened ${duration(ctx.now - p.created_at)} ago`)).join("")}</div>`
@@ -357,12 +358,7 @@ function patternsTable(rows: Pattern[]) {
       esc(stageOfTag(p.tag)),
       `<span class="num">${p.sessions}</span>`,
       pct(p.scored ? p.sessions / p.scored : null),
-      esc(
-        p.repos
-          .split(",")
-          .map((r) => r.split("/")[1])
-          .join(", "),
-      ),
+      esc(p.repos.split(",").map(repoName).join(", ")),
       new Date(p.last_scored).toISOString().slice(0, 10),
     ]),
   );
@@ -447,7 +443,9 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
     [scope(ctx), s],
     ...(ctx.repo
       ? []
-      : perRepo.map(({ repo, s: r }): [string, Summary] => [repo.split("/")[1], r])),
+      : perRepo
+          .filter(({ s: r }) => r.merged)
+          .map(({ repo, s: r }): [string, Summary] => [repoName(repo), r])),
   ];
   const weekly = weeklyCostPerPr(
     mergedPrs(db, { from: ctx.now - 56 * DAY, repo: ctx.repo }),
@@ -596,7 +594,7 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
         : "—",
     ],
     ["Hooks", `${t.hooks.runs} runs · ${duration(t.hooks.ms)}`],
-    ["Interventions", `${pr.prompts} prompts · ${t.permissionAsks} permission answers`],
+    ["Prompts · approvals", `${pr.prompts} · ${t.permissionAsks}`],
   ];
   return `<section id="timeline" class="card"><div class="head"><h2>#${pr.number} ${esc(pr.title)}</h2><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
 <div class="kpis facts">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><span class="lbl">Stages</span>${stackBar(pr.stages)}${legend()}
