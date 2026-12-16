@@ -102,7 +102,7 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:0}.facts .kpi{padding-block:4px}
 .pill{font-size:13px;font-weight:600;white-space:nowrap}
 .info{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--live)}
-.rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}.rows.two{grid-template-columns:minmax(0,1fr) repeat(2,auto)}
+.rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}.rows.two{grid-template-columns:minmax(0,1fr) repeat(2,auto)}.rows.four{grid-template-columns:minmax(0,1fr) repeat(4,auto)}
 .flow{display:flex;flex-wrap:wrap;gap:12px 0}
 .flow>div{flex:1 1 130px;position:relative;display:flex;flex-direction:column;gap:3px;padding-right:28px;font-size:13px}.flow>div:not(:last-child)::after{content:"→";position:absolute;right:10px;top:0;color:var(--s4)}
 .flow strong{font-weight:600}.flow .num{font-size:22px;font-weight:700;color:var(--muted)}.flow .hit .num{color:var(--ink)}.flow .warn,.flow .warn .num{color:var(--live)}
@@ -300,10 +300,12 @@ function topTags(failures: Pattern[]) {
 function overviewBody(db: DatabaseSync, ctx: Ctx) {
   const s = summary(db, ctx);
   const { waiting } = ctx.inbox;
+  const projectCell = (repo: string) =>
+    ctx.repo ? "" : `<span class="note">${project(repo)}</span>`;
   const waitingRows = waiting
     .map((p) => {
       const k = kindOf(p);
-      return `<div><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a>${kindPill(k)}<span class="num">${p.ready_at != null ? duration(ctx.now - p.ready_at) : "—"}</span><a class="more" href="${esc(p.url)}">Open PR →</a></div>`;
+      return `<div><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(k)}<span class="num">${p.ready_at != null ? duration(ctx.now - p.ready_at) : "—"}</span><a class="more" href="${esc(p.url)}">Open PR →</a></div>`;
     })
     .join("");
   const recent = recentPrs(db, ctx.repo)
@@ -312,19 +314,19 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
         p.state === "merged" && p.merged_at >= ctx.from
           ? link("/runs", ctx, selectRunParams(p) + "#timeline")
           : esc(p.url);
-      return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${kindPill(kindOf(p))}<span class="num">${duration(leadOf(p))}</span></div>`;
+      return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(kindOf(p))}<span class="num">${duration(leadOf(p))}</span></div>`;
     })
     .join("");
   const waitingHead = `<div class="head"><h2>Waiting on you${waiting.length ? ` <span class="num" style="color:var(--live)">${waiting.length}</span>` : ""}</h2><a class="more" href="${link("/inbox", ctx)}">All →</a></div>`;
   return `${titleRow(ctx, "/", "Overview", `${scope(ctx)}, last ${ctx.days} days.`)}
-<section class="card" style="gap:4px">${waitingHead}${waiting.length ? `<div class="rows">${waitingRows}</div>` : `<p class="note" style="font-size:14px">Nothing is waiting on you.</p>`}</section>
+<section class="card" style="gap:4px">${waitingHead}${waiting.length ? `<div class="rows${ctx.repo ? "" : " four"}">${waitingRows}</div>` : `<p class="note" style="font-size:14px">Nothing is waiting on you.</p>`}</section>
 ${kpis(headline(s))}
 <section class="card">${head(s.lead == null ? "Where lead time went" : `Where the ${duration(s.lead)} went`, link("/metrics", ctx), "Metrics")}
 ${stackBar(s.stages, 28)}${stageTimes(s.stages)}</section>
 <section class="card">${head("Where sessions fail", link("/improve", ctx), "Self-improvement")}
 ${stageFlow(db, false)}${topTags(patterns(db))}</section>
 <section class="card" style="gap:4px">${head("Recent runs", link("/runs", ctx), "Runs")}
-<div class="rows two">${recent}</div></section>`;
+<div class="rows${ctx.repo ? " two" : ""}">${recent}</div></section>`;
 }
 
 function prLink(p: PrRecord) {
