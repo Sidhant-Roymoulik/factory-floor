@@ -102,7 +102,7 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:0}.facts .kpi{padding-block:4px}
 .pill{font-size:13px;font-weight:600;white-space:nowrap}
 .info{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--live)}
-.rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}
+.rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}.rows.two{grid-template-columns:minmax(0,1fr) repeat(2,auto)}
 .flow{display:flex;flex-wrap:wrap;gap:12px 0}
 .flow>div{flex:1 1 130px;position:relative;display:flex;flex-direction:column;gap:3px;padding-right:28px;font-size:13px}.flow>div:not(:last-child)::after{content:"→";position:absolute;right:10px;top:0;color:var(--s4)}
 .flow strong{font-weight:600}.flow .num{font-size:22px;font-weight:700;color:var(--muted)}.flow .hit .num{color:var(--ink)}.flow .warn,.flow .warn .num{color:var(--live)}
@@ -127,7 +127,7 @@ table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 0}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 td>div{flex:1;max-width:60%}.stagecell{min-width:0}
-tr[aria-current]{background:var(--inner);margin-inline:-8px;padding-inline:8px}tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
+tr[aria-current]{background:var(--inner);box-shadow:-8px 0 var(--inner),8px 0 var(--inner)}tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
 `;
 
 const FONTS =
@@ -324,7 +324,7 @@ ${stackBar(s.stages, 28)}${stageTimes(s.stages)}</section>
 <section class="card">${head("Where sessions fail", link("/improve", ctx), "Self-improvement")}
 ${stageFlow(db, false)}${topTags(patterns(db))}</section>
 <section class="card" style="gap:4px">${head("Recent runs", link("/runs", ctx), "Runs")}
-<div class="rows" style="grid-template-columns:minmax(0,1fr) repeat(2,auto)">${recent}</div></section>`;
+<div class="rows two">${recent}</div></section>`;
 }
 
 function prLink(p: PrRecord) {
@@ -349,7 +349,7 @@ ${tableCard(
 )}
 <section class="card"><h2>Working now</h2>${
     working.length
-      ? `<div class="rows" style="grid-template-columns:minmax(0,1fr) repeat(2,auto)">${working.map((p) => `<div><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)}</span><span class="num">opened ${duration(ctx.now - p.created_at)} ago</span></div>`).join("")}</div>`
+      ? `<div class="rows two">${working.map((p) => `<div><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)}</span><span class="num">opened ${duration(ctx.now - p.created_at)} ago</span></div>`).join("")}</div>`
       : `<p class="note">No open PRs in progress.</p>`
   }</section>`;
 }
