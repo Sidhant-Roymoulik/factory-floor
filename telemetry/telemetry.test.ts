@@ -977,6 +977,20 @@ describe("dashboard", () => {
     const picked = render(db, "/runs", { ...view(), prNumber: 7, prRepo: "example/demo" });
     assert.match(picked, /href="\/runs\?days=30" aria-current="true"><span>All projects/);
     assert.match(picked, /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/);
+    const filtered = render(db, "/", view("example/demo"));
+    assert.match(
+      filtered,
+      /href="\/runs\?days=30&amp;repo=example%2Fdemo&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline"/,
+    );
+    addPr(db, { number: 7, session: "s-other", repo: "example/other" });
+    const current = (v: object) =>
+      render(db, "/runs", { ...view(), ...v }).match(
+        /<tr aria-current="true"><td data-label="PR"><a [^>]*>(#7 [^<]*)/,
+      )?.[1];
+    assert.equal(current({ prRepo: "example/other" }), "#7 PR 7");
+    assert.equal(current({ prRepo: "example/demo" }), "#7 Add a thing");
+    assert.equal(current({ repo: "example/other" }), "#7 PR 7");
+    assert.equal(current({ repo: "example/other", prRepo: "example/demo" }), undefined);
     assert.match(pages["/runs"], /general-purpose/);
     assert.match(
       pages["/runs"],
@@ -1167,6 +1181,24 @@ describe("server", () => {
       headers: { cookie: cookie() },
     });
     assert.equal(await mixed.text(), html);
+    for (const repo of ["example/demo", "example/other"])
+      tmp.db
+        .prepare(
+          `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
+           VALUES (?, 7, ?, 'u', 's7', ?, ?, 'merged', ?)`,
+        )
+        .run(repo, `Run in ${repo}`, Date.now() - 1000, Date.now(), Date.now());
+    for (const repo of ["Example/Demo", "Example/Other"]) {
+      const run = await fetch(`${base}/runs?pr=7&pr_repo=${repo}`, {
+        headers: { cookie: cookie() },
+      });
+      assert.match(
+        await run.text(),
+        new RegExp(
+          `<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Run in ${repo.toLowerCase()}<`,
+        ),
+      );
+    }
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
     for (const path of ["/nope", "/p/example", "/toString"]) {
       const missing = await fetch(`${base}${path}`, { headers: { cookie: cookie() } });
