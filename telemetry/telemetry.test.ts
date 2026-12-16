@@ -974,6 +974,8 @@ describe("dashboard", () => {
       /#20 Ready one<\/a><span class="note">demo<\/span><span class="pill info">/,
     );
     assert.match(pages["/"], /<div class="rows four">/);
+    assert.match(pages["/"], /#7 Add a thing<\/a><span class="note">demo<\/span><span class="pill/);
+    assert.doesNotMatch(pages["/"], /rows two/);
     const demo = render(db, "/", view("example/demo"));
     assert.match(demo, /#20 Ready one<\/a><span class="pill info">/);
     assert.match(demo, /<div class="rows two">/);
