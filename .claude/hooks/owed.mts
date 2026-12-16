@@ -86,7 +86,7 @@ export const tier = (owed: Owed[], config = loadConfig()) =>
   owed.some((o) => o.kind === "yes") ? "go-ahead" : looks(owed, config) ? "look" : "auto";
 
 export function describe(owed: Owed[], config = loadConfig()) {
-  const { phone, desktop } = config.owed.proofWidths;
+  const widths = config.owed.proofWidths.join(" and ");
   const review = owed.filter((o) => o.kind === "review");
   const yes = owed.filter((o) => o.kind === "yes");
   if (!owed.length) return "nothing beyond the checks";
@@ -95,7 +95,7 @@ export function describe(owed: Owed[], config = loadConfig()) {
     parts.push(`a review by ${review.map((o) => `${o.name} (${o.path})`).join(", ")}`);
   if (looks(review, config))
     parts.push(
-      `a proof sheet with the affected screens at ${phone} and ${desktop} wide, or 'no screen changed', and the user's yes on it`,
+      `a proof sheet with the affected screens at ${widths} wide, or 'no screen changed', and the user's yes on it`,
     );
   if (yes.length)
     parts.push(`the user's go-ahead for ${yes.map((o) => `${o.name} (${o.path})`).join(", ")}`);

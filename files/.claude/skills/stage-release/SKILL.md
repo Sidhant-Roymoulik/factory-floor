@@ -110,7 +110,7 @@ one the tier asks for.
   before the next pass.
 - **Proof**, when the project's `## Proof` says one is owed: run on the pushed commit, every check
   passing and at least one failing without the change (a refactor: none may). When a look reviewer
-  is listed it shows every affected screen at the phone and desktop widths (`owed.proofWidths` in
+  is listed it shows every affected screen at each of the project's widths (`owed.proofWidths` in
   `.claude/factory.json`), or says "no screen changed". Send it.
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each
   go-ahead listed. An auto tier asks for none.
