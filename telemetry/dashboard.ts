@@ -96,14 +96,12 @@ main{min-width:0;max-width:1240px;box-sizing:border-box;padding:28px 40px 48px;d
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}.sw{width:10px;height:10px;border-radius:3px}
 .meter{height:8px;background:var(--inner);border-radius:4px}.meter div{height:8px;background:var(--bar);border-radius:4px}.meter.warn div{background:var(--live)}
-.barrow{display:grid;grid-template-columns:minmax(0,240px) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
+.barrow{display:grid;grid-template-columns:minmax(0,min(240px,30%)) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap}th:first-child,td:first-child{padding-left:0}th:last-child,td:last-child{padding-right:0}tr[aria-current] td{background:var(--inner)}
 .facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:0}.facts .kpi{padding-block:4px}
 .pill{font-size:13px;font-weight:600;white-space:nowrap}
 .info{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--live)}
-.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--bar)}.dot.ok{background:var(--ok)}.dot.warn{background:var(--live)}
-.runs a{font-weight:600;font-size:14px}.runs>div{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--inner)}
 .rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}
 .flow{display:flex;flex-wrap:wrap;gap:12px 0}
 .flow>div{flex:1 1 130px;position:relative;display:flex;flex-direction:column;gap:3px;padding-right:28px;font-size:13px}.flow>div:not(:last-child)::after{content:"→";position:absolute;right:10px;top:0;color:var(--s4)}
@@ -119,17 +117,17 @@ tr.detail td{white-space:normal;padding:4px 0 16px;border-top:0}tr.detail .card{
 @media (max-width:640px){
 .shell{grid-template-columns:minmax(0,1fr);background:none}
 .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--rule);gap:12px}
-.side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
+.side nav{flex-direction:row;flex-wrap:wrap;gap:0 18px}.side nav .lbl{flex-basis:100%}.who{margin-top:0}
 main{padding:20px 16px}.kpi+.kpi{border-left:0;padding-left:0}.kpi{padding-block:12px}.rows{display:block}.rows>div{display:flex;flex-wrap:wrap;gap:4px 16px}.rows>div>a:first-child{flex-basis:100%}.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.flow>div::after{content:none!important}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
 .leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
 .cols{gap:2px}.cols span{font-size:9px}
 table,tbody,tr,td{display:block}thead{display:none}
-tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
+tr{border-top:1px solid var(--inner);padding:8px 0}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 td>div{flex:1;max-width:60%}.stagecell{min-width:0}
-tr[aria-current]{background:var(--inner)}tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
+tr[aria-current]{background:var(--inner);margin-inline:-8px;padding-inline:8px}tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
 `;
 
 const FONTS =
@@ -150,9 +148,10 @@ export const PAGES = {
 } as const;
 export type PagePath = keyof typeof PAGES;
 
-function link(path: string, ctx: Pick<Ctx, "days" | "repo">, extra = "") {
+function link(path: string, ctx: Pick<Ctx, "days" | "repo"> & { sort?: Ctx["sort"] }, extra = "") {
   const repo = ctx.repo ? `&amp;repo=${encodeURIComponent(ctx.repo)}` : "";
-  return `${path}?days=${ctx.days}${repo}${extra}`;
+  const sort = path === "/runs" && ctx.sort ? `&amp;sort=${ctx.sort}` : "";
+  return `${path}?days=${ctx.days}${repo}${sort}${extra}`;
 }
 
 function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
@@ -265,10 +264,6 @@ export function kindOf(pr: PrRecord): Kind {
 const kindPill = (k: Kind) => `<span class="pill ${k.tone}">${esc(k.label)}</span>`;
 const project = (repo: string) => esc(repoName(repo));
 
-function runRow(p: PrRecord, href: string, tone: string, note: string) {
-  return `<div><span class="dot ${tone}"></span><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><a href="${href}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)} · ${note}</span></div></div>`;
-}
-
 function tableCard(title: string, inner: string, note = "", headExtra = "") {
   return `<section class="card">${title ? `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>` : ""}${inner}${note ? `<p class="note">${note}</p>` : ""}</section>`;
 }
@@ -324,7 +319,7 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/", "Overview", `${scope(ctx)}, last ${ctx.days} days.`)}
 <section class="card" style="gap:4px">${waitingHead}${waiting.length ? `<div class="rows">${waitingRows}</div>` : `<p class="note" style="font-size:14px">Nothing is waiting on you.</p>`}</section>
 ${kpis(headline(s))}
-<section class="card">${head(`Where the ${duration(s.lead)} went`, link("/metrics", ctx), "Metrics")}
+<section class="card">${head(s.lead == null ? "Where lead time went" : `Where the ${duration(s.lead)} went`, link("/metrics", ctx), "Metrics")}
 ${stackBar(s.stages, 28)}${stageTimes(s.stages)}</section>
 <section class="card">${head("Where sessions fail", link("/improve", ctx), "Self-improvement")}
 ${stageFlow(db, false)}${topTags(patterns(db))}</section>
@@ -354,7 +349,7 @@ ${tableCard(
 )}
 <section class="card"><h2>Working now</h2>${
     working.length
-      ? `<div class="runs">${working.map((p) => runRow(p, esc(p.url), "", `opened ${duration(ctx.now - p.created_at)} ago`)).join("")}</div>`
+      ? `<div class="rows" style="grid-template-columns:minmax(0,1fr) repeat(2,auto)">${working.map((p) => `<div><a href="${esc(p.url)}">#${p.number} ${esc(p.title)}</a><span class="note">${project(p.repo)}</span><span class="num">opened ${duration(ctx.now - p.created_at)} ago</span></div>`).join("")}</div>`
       : `<p class="note">No open PRs in progress.</p>`
   }</section>`;
 }
@@ -370,6 +365,7 @@ function patternsTable(rows: Pattern[]) {
       esc(p.repos.split(",").map(repoName).join(", ")),
       new Date(p.last_scored).toISOString().slice(0, 10),
     ]),
+    { phoneHides: ["Stage", "Projects", "Last scored"] },
   );
 }
 
@@ -443,10 +439,20 @@ function table(
 <tbody>${rows.map((cells, r) => `<tr${r === current ? ' aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>${below(r)}`).join("")}</tbody></table></div>`;
 }
 
+function tierLine(prs: Summary["prs"]) {
+  const tiers = byTier(prs).filter((t) => t.prs.length);
+  if (!tiers.length) return "";
+  return `<p class="note" style="font-size:13px">By tier: ${tiers
+    .map(
+      (t) =>
+        `${esc(t.tier)} ${plural(t.prs.length, "PR")} <span class="num">${duration(t.lead)}</span>`,
+    )
+    .join(" · ")}</p>`;
+}
+
 function metricsBody(db: DatabaseSync, ctx: Ctx) {
   const s = summary(db, ctx);
-  const all = repos(db).filter((r) => !ctx.repo || r === ctx.repo);
-  const perRepo = all.map((repo) => ({
+  const perRepo = (ctx.repo ? [] : repos(db)).map((repo) => ({
     repo,
     s: summary(
       db,
@@ -488,12 +494,7 @@ ${leadRows
   .join(
     "",
   )}<p class="note">Working is active time: a gap over ${IDLE / 60_000} minutes between a session's events is idle and left out. Captain queue is the wait from the ready-to-ship label to the merge. Hover a segment for its time.</p>
-<p class="note" style="font-size:13px">By tier: ${byTier(s.prs)
-    .map(
-      (t) =>
-        `${esc(t.tier)} ${plural(t.prs.length, "PR")} <span class="num">${duration(t.lead)}</span>`,
-    )
-    .join(" · ")}</p></section>
+${tierLine(s.prs)}</section>
 ${meters(
   "Cost by skill",
   [...costBy(db, ctx, "skill.name")].map(([k, v]): [string, number] => [
@@ -638,11 +639,10 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
   const merged = mergedPrs(db, ctx);
   const prs =
     ctx.sort === "cost" ? [...merged].sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0)) : merged;
-  const sortParam = ctx.sort ? `&amp;sort=${ctx.sort}` : "";
   const sorts = (["newest", "cost"] as const)
     .map((key) => {
       const on = (ctx.sort ?? "newest") === key;
-      return `<a href="${link("/runs", ctx, key === "cost" ? "&amp;sort=cost" : "")}"${on ? ' aria-current="true"' : ""}>${key === "cost" ? "Cost" : "Newest"}</a>`;
+      return `<a href="${link("/runs", { ...ctx, sort: key === "cost" ? key : null })}"${on ? ' aria-current="true"' : ""}>${key === "cost" ? "Cost" : "Newest"}</a>`;
     })
     .join("");
   const selected =
@@ -660,7 +660,7 @@ ${tableCard(
   table(
     ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
-      `<a href="${link("/runs", ctx, sortParam + selectRunParams(p))}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
+      `<a href="${link("/runs", ctx, selectRunParams(p))}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),
