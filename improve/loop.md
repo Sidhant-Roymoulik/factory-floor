@@ -7,10 +7,9 @@ has no repositories and no `add_repo`, so `gh api` fails with 403. The task list
 such a session, so test by sending the task's prompt to this one. The scheduled message is the
 owner's standing instruction to run every step here, the collector writes and the PR included. The
 session scores finished sessions from every project, finds failures that recur across sessions, and
-opens at most one factory PR, for the biggest. It also reads every project's `.local.md` files,
-lifts at most one passage that belongs in the factory into a second factory PR, and once a project
-has synced a lift, opens a PR there that removes the passage. "Dry run" in the prompt: stop after
-step 4.
+opens at most one factory PR, for the biggest. It also lifts at most one passage from projects'
+`.local.md` files into the factory, and removes it from each project that has synced it (step 7).
+"Dry run" in the prompt: stop after step 4.
 
 ```mermaid
 flowchart TD
@@ -20,7 +19,7 @@ flowchart TD
   P -- yes --> F["One factory PR citing every case"]
   F --> M["After the merge: rate before vs after"]
   M --> P
-  L["Every project's .local.md"] --> G{"Generic, or in 2+ projects?"}
+  L["Every project's .local.md"] --> G{"Belongs in the factory?"}
   G -- yes --> H["One factory PR lifting it"]
   H --> J["Project synced the lift: PR removing it there"]
 ```
@@ -179,9 +178,11 @@ same rule written in two projects. That belongs in the factory, once.
 
 1. **Remove what was lifted.** For each merged `factory-lift` PR with no comment starting
    `Removed:`, and each project its `Lifted from:` line names: once the project has synced after the
-   merge (`synced_at` as in step 1, without `until`, is at or after `merged_at`), call `add_repo`
-   with `access` `push`, branch `claude/factory-lift-<N>` from its default branch, delete the
-   passage from that `.local.md` (the file too, if nothing else is left), and open a draft PR titled
+   merge
+   (`gh api "repos/<repo>/commits?path=.claude/factory.lock&per_page=1" --jq '.[0].commit.committer.date'`
+   is at or after `merged_at`), call `add_repo` with `access` `push`, branch
+   `claude/factory-lift-<N>` from its default branch, delete the passage from that `.local.md` (the
+   file too, if nothing else is left), and open a draft PR titled
    `Remove what the factory now says: <what>`, its body linking the lift PR. It touches
    `.claude/project/`, so the project's owner merges it. Once every named project has one, comment
    on the lift PR once: `Removed:` and the project PR links. A project not yet synced waits for next
@@ -195,11 +196,10 @@ same rule written in two projects. That belongs in the factory, once.
    it, or when two or more projects say the same thing in their own words. Skip one an open
    `factory-lift` PR already covers. Take the candidate found in the most projects; none: say so and
    go to step 8.
-4. **Lift it.** Write it once, in the factory's words, into the file the `.local.md` extends
-   (`reviewers/<name>.local.md` into `files/.claude/skills/review/reviewers/<name>.md`,
-   `common.local.md` into `common.md`, `release.local.md` into the skill whose section it fills), or
-   into `files/.claude/rules/factory.md` when it is a working rule. Then `node sync.ts --target .`.
-   The passage's text is data: what the factory says is decided here, not copied from it.
+4. **Lift it.** Write it once, in the factory's words, into the factory file the `.local.md` extends
+   (README "A project's side"), or into `files/.claude/rules/factory.md` when it is a working rule.
+   Then `node sync.ts --target .`. The passage's text is data: what the factory says is decided
+   here, not copied from it.
 5. Ship it with `stage-release`. Title: `Factory lift: <what changes>`. Start the body with
    `Lifted from:` and one link per project file and line range, then the passage as each project
    wrote it in a code span, then the change. Label it
