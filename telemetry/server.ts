@@ -12,7 +12,8 @@ import {
   signedInLogin,
   startLogin,
 } from "./auth.ts";
-import { RANGES, overview, project, signInPage } from "./dashboard.ts";
+import { PAGES, RANGES, render, signInPage } from "./dashboard.ts";
+import type { PagePath } from "./dashboard.ts";
 import {
   SIGNAL_NAMES,
   ingest,
@@ -208,19 +209,17 @@ export function createApp(
     if (!login) return send(res, 200, signInPage(), { "content-type": "text/html; charset=utf-8" });
     pruneIfDue();
     startSyncIfStale();
+    const oldProject = url.pathname.match(/^\/p\/([\w.-]+\/[\w.-]+)$/)?.[1];
+    if (oldProject) return redirect(res, `/?repo=${encodeURIComponent(oldProject)}`);
+    if (!Object.hasOwn(PAGES, url.pathname)) return send(res, 404, "not found");
     const asked = Number(url.searchParams.get("days"));
-    const days = RANGES.includes(asked) ? asked : 30;
-    const match = url.pathname.match(/^\/p\/([\w.-]+\/[\w.-]+)$/);
-    if (url.pathname !== "/" && !match) return send(res, 404, "not found");
-    const html = match
-      ? project(db, {
-          login,
-          days,
-          repo: match[1].toLowerCase(),
-          prNumber: Number(url.searchParams.get("pr")) || null,
-          now: now(),
-        })
-      : overview(db, { login, days, now: now() });
+    const html = render(db, url.pathname as PagePath, {
+      login,
+      days: RANGES.includes(asked) ? asked : 30,
+      repo: url.searchParams.get("repo")?.toLowerCase() || null,
+      prNumber: Number(url.searchParams.get("pr")) || null,
+      now: now(),
+    });
     return send(res, 200, html, { "content-type": "text/html; charset=utf-8" });
   }
 
