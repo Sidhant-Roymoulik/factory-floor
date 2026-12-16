@@ -67,12 +67,12 @@ h1{font-size:30px}h2{font-size:18px}
 .num{font-family:"JetBrains Mono",ui-monospace,monospace;letter-spacing:-.02em}
 a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}.more{font-size:13px;font-weight:600;color:var(--muted)}
 .shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
-.side{min-width:0;box-sizing:border-box;background:var(--surface);border-right:1px solid var(--rule);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;min-width:0;box-sizing:border-box;background:var(--surface);border-right:1px solid var(--rule);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
 .side nav{display:flex;flex-direction:column;gap:2px}
 .side nav a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted);white-space:nowrap}
 .side nav a:hover{text-decoration:none;background:var(--inner)}.side nav a[aria-current]{background:var(--inner);color:var(--ink);font-weight:600}
 .who{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;font-size:13px;color:var(--muted)}
-main{min-width:0;max-width:1180px;box-sizing:border-box;padding:28px;display:flex;flex-direction:column;gap:24px}
+main{min-width:0;box-sizing:border-box;padding:28px;display:flex;flex-direction:column;gap:24px}
 .lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
 .card.attn{border-color:var(--live-border)}
@@ -105,14 +105,15 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .flow>div{flex:1 1 130px;display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px;border:1px solid var(--rule-strong);background:var(--card);font-size:13px;text-align:center}
 .flow>div.warn{background:var(--live-bg);border-color:var(--live-border)}
 .lane{position:relative;height:28px;background:var(--surface);border:1px solid var(--inner);border-radius:6px}
-.lane span{position:absolute;top:6px;height:16px;border-radius:4px;min-width:2px}
+.lane span{position:absolute;top:6px;height:16px;border-radius:4px;min-width:2px}.lane i{position:absolute;top:0;bottom:0;border-left:2px dotted var(--rule-strong)}
+tr.detail td{white-space:normal;padding:4px 12px 16px;border-top:0}
 .lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
 .stagecell{min-width:180px}
 .leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
 .shell{grid-template-columns:minmax(0,1fr)}
-.side{border-right:0;border-bottom:1px solid var(--rule);gap:12px}
+.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--rule);gap:12px}
 .side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
 main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
@@ -122,7 +123,8 @@ main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4p
 table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-td>div{flex:1;max-width:60%}.stagecell{min-width:0}}
+td>div{flex:1;max-width:60%}.stagecell{min-width:0}
+tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
 `;
 
 const FONTS =
@@ -430,11 +432,15 @@ function meters(title: string, entries: [string, number][], note: string) {
 function table(
   headers: string[],
   rows: string[][],
-  { phoneHides = [] as string[], current = -1 } = {},
+  { phoneHides = [] as string[], current = -1, detail = "" } = {},
 ) {
   const ph = (i: number) => (phoneHides.includes(headers[i]) ? ' class="ph"' : "");
+  const below = (r: number) =>
+    r === current && detail
+      ? `<tr class="detail"><td colspan="${headers.length}">${detail}</td></tr>`
+      : "";
   return `<div class="scroll"><table><thead><tr>${headers.map((h) => `<th class="lbl">${esc(h)}</th>`).join("")}</tr></thead>
-<tbody>${rows.map((cells, r) => `<tr${r === current ? ' aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+<tbody>${rows.map((cells, r) => `<tr${r === current ? ' aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>${below(r)}`).join("")}</tbody></table></div>`;
 }
 
 function metricsBody(db: DatabaseSync, ctx: Ctx) {
@@ -560,34 +566,66 @@ ${tableCard(
 )}`;
 }
 
-function laneSpans(spans: Span[], from: number, to: number, color: string) {
-  const width = to - from || 1;
+/** A run's time axis with every gap of more than IDLE in which no lane is busy folded away. */
+export function idleAxis(spans: { start: number; end: number }[], from: number, to: number) {
+  const gaps: [number, number][] = [];
+  let cursor = from;
+  for (const s of [...spans].sort((a, b) => a.start - b.start)) {
+    if (s.start - cursor > IDLE) gaps.push([cursor, s.start]);
+    cursor = Math.max(cursor, s.end);
+  }
+  if (to - cursor > IDLE) gaps.push([cursor, to]);
+  const shown = (t: number) =>
+    t - from - gaps.reduce((cut, [a, b]) => cut + Math.max(0, Math.min(t, b) - a), 0);
+  const total = shown(to) || 1;
+  return {
+    gaps,
+    at: (t: number) => (shown(Math.min(Math.max(t, from), to)) / total) * 100,
+  };
+}
+type Axis = ReturnType<typeof idleAxis>;
+
+function laneSpans(spans: Span[], axis: Axis, color: string) {
   return spans
-    .map(
-      (s) =>
-        `<span title="${duration(s.end - s.start)}" style="left:${(((s.start - from) / width) * 100).toFixed(2)}%;width:${(((s.end - s.start) / width) * 100).toFixed(2)}%;background:${color}"></span>`,
-    )
+    .map((s) => {
+      const left = axis.at(s.start);
+      return `<span title="${duration(s.end - s.start)}" style="left:${left.toFixed(2)}%;width:${(axis.at(s.end) - left).toFixed(2)}%;background:${color}"></span>`;
+    })
     .join("");
 }
 
+const gapMarks = (axis: Axis) =>
+  axis.gaps
+    .map(
+      ([a, b]) => `<i title="Idle ${duration(b - a)}" style="left:${axis.at(a).toFixed(2)}%"></i>`,
+    )
+    .join("");
+
 function timelineSection(db: DatabaseSync, pr: MergedPr) {
-  const t = timeline(db, pr.session!);
   const from = pr.started_at ?? pr.created_at;
   const to = pr.deployed_at ?? pr.merged_at ?? from;
+  const all = timeline(db, pr.session!);
+  const within = (spans: Span[]) => spans.filter((s) => s.end >= from && s.start <= to);
+  const t = {
+    ...all,
+    working: within(all.working),
+    waiting: within(all.waiting),
+    subagents: within(all.subagents),
+  };
+  const axis = idleAxis([...t.working, ...t.waiting, ...t.subagents], from, to);
   const subagentTypes = [
     ...new Set(t.subagents.map((s) => (s.attrs.subagent_type as string | undefined) ?? "subagent")),
   ];
   const lanes: [string, string][] = [
     [
       "Worker session",
-      laneSpans(t.working, from, to, "var(--s1)") + laneSpans(t.waiting, from, to, "var(--live)"),
+      laneSpans(t.working, axis, "var(--s1)") + laneSpans(t.waiting, axis, "var(--live)"),
     ],
     ...subagentTypes.map((type): [string, string] => [
       type,
       laneSpans(
         t.subagents.filter((s) => (s.attrs.subagent_type ?? "subagent") === type),
-        from,
-        to,
+        axis,
         "var(--s3)",
       ),
     ]),
@@ -608,8 +646,8 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
   return `<section id="timeline" class="card"><div class="head"><h2>#${pr.number} ${esc(pr.title)}</h2><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
 <div class="kpis facts">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><span class="lbl">Stages</span>${stackBar(pr.stages)}${legend()}
 <span class="lbl">Sessions over time</span>
-<div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span></div>
-<div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}</div>`).join("")}</div></div></section>`;
+<div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span>${axis.gaps.length ? `<span><span class="sw" style="border-left:2px dotted var(--rule-strong);border-radius:0;width:4px"></span>Idle over ${duration(IDLE)}, folded away</span>` : ""}</div>
+<div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${gapMarks(axis)}</div>`).join("")}</div></div></section>`;
 }
 
 function runsBody(db: DatabaseSync, ctx: Ctx) {
@@ -618,9 +656,9 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
     ctx.prNumber == null
       ? prs.find((p) => p.session)
       : prs.find((p) => p.number === ctx.prNumber && (!ctx.repo || p.repo === ctx.repo));
-  const detail = selected?.session
-    ? timelineSection(db, selected)
-    : ctx.prNumber != null
+  const detail = selected?.session ? timelineSection(db, selected) : "";
+  const missing =
+    !detail && ctx.prNumber != null
       ? `<section id="timeline" class="card"><p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p></section>`
       : "";
   return `${titleRow(ctx, "/runs", "Runs", "Each merged PR with the session that made it. Select one to see where its time and money went.")}
@@ -642,12 +680,13 @@ ${tableCard(
     {
       phoneHides: ["Status", "Tier", "Stages", "Prompts", "Sent back"],
       current: selected ? prs.indexOf(selected) : -1,
+      detail,
     },
   ),
   "",
   legend(),
 )}
-${detail}`;
+${missing}`;
 }
 
 function blueprintBody(db: DatabaseSync, ctx: Ctx) {
