@@ -916,7 +916,7 @@ describe("dashboard", () => {
     assert.match(pages["/"], /Nothing is waiting on you\./);
     assert.match(pages["/inbox"], /Nothing is waiting on you\./);
     assert.match(pages["/improve"], /The loop has opened no PRs yet\./);
-    for (const path of ["/", "/improve", "/blueprint"])
+    for (const path of ["/", "/improve"])
       assert.match(pages[path], /No sessions scored yet\./, path);
     cleanup();
   });
@@ -953,7 +953,12 @@ describe("dashboard", () => {
       assert.match(html, /<span>Waiting on you<\/span><span class="badge">3<\/span>/, path);
       assert.match(html, new RegExp(`href="${path}\\?days=30&amp;repo=example%2Fdemo"`), path);
     }
-    assert.match(pages["/"], /<span class="num"[^>]*>3<\/span><span[^>]*>waiting on you/);
+    assert.match(pages["/"], /<h2>Waiting on you <span class="num"[^>]*>3<\/span><\/h2>/);
+    assert.match(
+      pages["/"],
+      /<a href="https:\/\/github.com\/x">#21 Sent back one<\/a><span class="pill warn">Sent back/,
+    );
+    assert.match(pages["/"], /<h2>Where the \d+m went<\/h2>/);
     assert.match(
       pages["/"],
       /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline">#7 Add a thing/,
@@ -963,9 +968,10 @@ describe("dashboard", () => {
     assert.match(pages["/inbox"], /class="pill warn">Sent back/);
     assert.match(pages["/inbox"], /Still working/);
     assert.match(pages["/improve"], /Factory fix: explain the blocked push/);
-    assert.match(pages["/metrics"], /Lead time by tier/);
+    assert.match(pages["/metrics"], /By tier: auto \d+ PRs? <span class="num">/);
     assert.match(pages["/metrics"], /data-label="Lead time"/);
-    assert.match(pages["/metrics"], /<td data-label="Tier"><span class="pill info">auto<\/span>/);
+    assert.doesNotMatch(render(db, "/metrics", view("example/demo")), /<h2>Projects<\/h2>/);
+    assert.match(pages["/runs"], /<td data-label="Tier" class="ph"><span class="pill info">/);
     assert.match(
       pages["/runs"],
       /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
@@ -997,7 +1003,19 @@ describe("dashboard", () => {
       /<tr aria-current="true">(?:(?!<\/tr>).)*<\/tr><tr class="detail"><td colspan="9"><section id="timeline"/s,
     );
     assert.equal(pages["/runs"].match(/id="timeline"/g)!.length, 1);
-    assert.match(pages["/blueprint"], /release-captain skill/);
+    addCost(db, { session: "s-other", repo: "example/other", value: 999 });
+    const byCost = render(db, "/runs", { ...view(), sort: "cost" });
+    const costs = [...byCost.matchAll(/<td data-label="Cost"><span class="num">\$([\d.]+)/g)].map(
+      (m) => Number(m[1]),
+    );
+    assert.ok(costs.length > 1);
+    assert.deepEqual(
+      costs,
+      [...costs].sort((a, b) => b - a),
+    );
+    assert.match(byCost, /href="\/runs\?days=30&amp;sort=cost" aria-current="true">Cost/);
+    assert.match(byCost, /href="\/runs\?days=30&amp;sort=cost&amp;pr=\d+/);
+    assert.match(pages["/improve"], /release-captain skill/);
     assert.match(pages["/improve"], /No sessions scored yet\./);
     assert.match(
       render(db, "/runs", { ...view(), prNumber: 22 }),
@@ -1024,12 +1042,12 @@ describe("dashboard", () => {
       /<td data-label="Failure">review:tests<\/td><td data-label="Stage">Review<\/td>/,
     );
     assert.match(improve, /<td data-label="Share of scored">83%<\/td>/);
-    const blueprint = render(db, "/blueprint", view());
-    assert.match(blueprint, /<div class="warn"><strong>Review<\/strong>/);
+    assert.match(improve, /<div class="warn"><strong>Review<\/strong><span class="num">5<\/span>/);
     assert.match(
-      blueprint,
-      /<strong>Review<\/strong><\/td>.*?<td data-label="Failure sessions"><span class="num">5<\/span>/,
+      render(db, "/", view()),
+      /<div class="warn"><strong>Review<\/strong><span class="num">5<\/span><\/div>/,
     );
+    assert.match(render(db, "/", view()), /Top tags: <span class="warn">review:\w+ 5<\/span>/);
     cleanup();
   });
 

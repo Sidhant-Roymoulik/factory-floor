@@ -219,6 +219,7 @@ export function createApp(
       repo: url.searchParams.get("repo")?.toLowerCase() || null,
       prNumber: Number(url.searchParams.get("pr")) || null,
       prRepo: url.searchParams.get("pr_repo")?.toLowerCase() || null,
+      sort: url.searchParams.get("sort") === "cost" ? "cost" : null,
       now: now(),
     });
     return send(res, 200, html, { "content-type": "text/html; charset=utf-8" });
