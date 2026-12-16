@@ -124,7 +124,7 @@ table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 12px}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
 td::before{content:attr(data-label);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 td>div{flex:1;max-width:60%}.stagecell{min-width:0}
-tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
+tr[aria-current] td.ph{display:flex}tr.detail td{display:block;padding:4px 0 8px}tr.detail td::before{content:none}tr.detail td>div{max-width:none}}
 `;
 
 const FONTS =
@@ -631,9 +631,6 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
     ]),
   ];
   const facts: [string, string][] = [
-    ["Cost", usd(pr.cost)],
-    ["Lead time", duration(pr.lead)],
-    ["Sent back", String(pr.send_backs)],
     [
       "Slowest tool",
       t.slowestTool
@@ -641,10 +638,9 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
         : "—",
     ],
     ["Hooks", `${t.hooks.runs} runs · ${duration(t.hooks.ms)}`],
-    ["Prompts · approvals", `${pr.prompts} · ${t.permissionAsks}`],
+    ["Approvals asked", String(t.permissionAsks)],
   ];
-  return `<section id="timeline" class="card"><div class="head"><h2>#${pr.number} ${esc(pr.title)}</h2><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
-<div class="kpis facts">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><span class="lbl">Stages</span>${stackBar(pr.stages)}${legend()}
+  return `<section id="timeline" class="card"><div class="head" style="align-items:center;flex-wrap:wrap"><div class="kpis facts" style="flex:1 1 400px">${facts.map(([l, v]) => `<div class="card kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><a class="btn" href="${esc(pr.url)}">Open PR</a></div>
 <span class="lbl">Sessions over time</span>
 <div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span>${axis.gaps.length ? `<span><span class="sw" style="border-left:2px dotted var(--rule-strong);border-radius:0;width:4px"></span>Idle over ${duration(IDLE)}, folded away</span>` : ""}</div>
 <div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${gapMarks(axis)}</div>`).join("")}</div></div></section>`;
