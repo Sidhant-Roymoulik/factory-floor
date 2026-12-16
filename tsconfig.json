@@ -2,6 +2,8 @@
   "include": [
     "*.ts",
     "telemetry/*.ts",
+    "improve/*.ts",
+    "improve/*.mts",
     "files/.claude/hooks/*.mts",
     "files/.claude/skills/*/*.mts"
   ],

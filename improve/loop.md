@@ -40,20 +40,11 @@ change.
 
 ## 1. Pick runs
 
-```sql
-select p.repo, p.number, p.session, p.url, p.created_at,
-  (select max(q.created_at) from prs q where q.session = p.session
-    and q.created_at < p.created_at) as span_from,
-  (select min(q.created_at) from prs q where q.session = p.session
-    and q.created_at > p.created_at) as span_to
-from prs p
-left join scored s using (repo, number)
-where s.number is null and p.session is not null and p.state in ('merged', 'closed')
-  and p.created_at >= <now minus 60 days>
-order by p.created_at desc limit 30
-```
+`NODE_USE_ENV_PROXY=1 node improve/pick.mts` prints `runs`, the 30 oldest unscored finished runs of
+the last 60 days (oldest first, so none ages out while it waits), and `backlog`, whose `say` line
+goes into the report as written.
 
-For each repo in the result other than factory-floor, call `add_repo` with `access` `read` once, so
+For each repo in `runs` other than factory-floor, call `add_repo` with `access` `read` once, so
 `gh api` can read its PRs. These are only the repos the collector already syncs (`TELEMETRY_REPOS`).
 Refused: skip that repo's runs and say so in the report.
 
@@ -208,7 +199,7 @@ same rule written in two projects. That belongs in the factory, once.
 
 ## 8. Report
 
-The final reply: runs scored and how many were clean, runs skipped and why, the patterns table,
-fixes measured, the PR opened or why none, and the lift PR opened or why none, with the project
-removal PRs opened and the projects still waiting to sync. Add this session's cost:
+The final reply: runs scored and how many were clean, runs skipped and why, step 1's backlog line,
+the patterns table, fixes measured, the PR opened or why none, and the lift PR opened or why none,
+with the project removal PRs opened and the projects still waiting to sync. Add this session's cost:
 `select round(sum(value), 2) as usd from points where metric = 'claude_code.cost.usage' and session = '<this session's id>'`.
