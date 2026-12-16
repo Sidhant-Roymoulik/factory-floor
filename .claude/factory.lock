@@ -11,7 +11,7 @@
     ".claude/hooks/shell-guard.mts": "3615ebe92d1558a6e691dc8493b5b6fe5c61f7fe2be6bedcf87cc745291f1453",
     ".claude/hooks/stop-check.mts": "85d9165aad009d5e973ea7c4a7bd2e56303806810d95ef00f33d64a74c40ab38",
     ".claude/rules/factory.md": "9c3e0d9ca1bb14b9c2d1703b3ec2117ccd0a29ed3a3e50023784d83d38672195",
-    ".claude/skills/release-captain/SKILL.md": "5e31706a0a32a253078ff5c194e9985b3745423c9e049d1cddc12703356d823b",
+    ".claude/skills/release-captain/SKILL.md": "2dc6eba02bcac61ecaa4b012e8ee8181f9ee424b2f75dde6f07588d6c376652e",
     ".claude/skills/review/SKILL.md": "409fc73ee7c55c791bb7d35eba4a9d7494040ee59b060c686b3e90a3220a3751",
     ".claude/skills/review/reviewers/common.md": "17475ce4d64eb6145a655ff0bda00d23b12535dd09ca33cdd1fd6b755f1203a9",
     ".claude/skills/review/reviewers/conventions.md": "934d8d5bfbd8ff6532e60352df4e520fadf91db2f359638298ada0262978bf0b",
@@ -22,7 +22,7 @@
     ".claude/skills/review/reviewers/simplification.md": "b3de8704ca2d7189f4ae097e393282f1b59b7e0708f79a264b7e171d86326d6d",
     ".claude/skills/review/reviewers/tests.md": "679a377f19b989b8291e2a7deabbcf312c8ba550f5042fec74349a6def0434a2",
     ".claude/skills/review/reviewers/visual.md": "2553d3abd1e37dbe0ab72bd4d01a4b6dddbe40b102881beba37a0b9187a41bd9",
-    ".claude/skills/stage-release/SKILL.md": "e9619f681152bd0aeda7dfbc94c06697a3d956ccb7c6d260a55cd37f122e60a0",
+    ".claude/skills/stage-release/SKILL.md": "83cee05f456f323c3a782bd7a7c41f6a5a8f41622d8d96a2cc343dee2c96212c",
     ".claude/skills/telemetry-query/SKILL.md": "e16d7ba78d05d7c04cf297c0b1d9b812d76a6dd0c3c3b9a246cd769628018a49",
     ".claude/skills/telemetry-query/telemetry-query.mts": "90077ae440f8c3355031a5a02c12d4fd4435c217a0334ac2e9c730c591156998"
   }

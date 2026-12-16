@@ -197,10 +197,11 @@ thresholds.
 ## Running the factory on itself
 
 factory-floor is also a factory project: `sync.ts` copies `files/.claude` into this repo's own
-`.claude/`, next to its data (`.claude/factory.json`, with no captain, and `.claude/project/`).
-Sessions here get the same hooks, reviewers and `stage-release` as any project; every code path owes
-the general reviewers that `.claude/project/owed.json` names for its kind of path, and the owner
-merges.
+`.claude/`, next to its data (`.claude/factory.json` and `.claude/project/`). Sessions here get the
+same hooks, reviewers and `stage-release` as any project; every code path owes the general reviewers
+that `.claude/project/owed.json` names for its kind of path. Its release captain ("Release Captain
+(factory-floor)", on the `Default` environment) lands each PR, checking its review, the user's yes
+for its tier, and its version bump (`.claude/project/skills/release.local.md`).
 
 Edit the factory under `files/`, never the copy under `.claude/`, then run `node sync.ts --target .`
 in the same change. CI runs `node sync.ts --target . --check`, so a copy left behind fails the PR.

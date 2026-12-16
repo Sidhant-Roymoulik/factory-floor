@@ -16,11 +16,13 @@ import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.
 import {
   BLUEPRINT,
   costBy,
+  IDLE,
   inbox,
   leadOf,
   LOOP_TITLE,
   loopPrs,
   median,
+  mergedPrs,
   patterns,
   recentPrs,
   scoring,
@@ -82,11 +84,16 @@ const costSum = (db: DatabaseSync, table: string) =>
 
 function addEvent(
   db: DatabaseSync,
-  { name, session = "s1", repo = REPO }: { name: string; session?: string; repo?: string },
+  {
+    name,
+    session = "s1",
+    repo = REPO,
+    ts = t0,
+  }: { name: string; session?: string; repo?: string; ts?: number },
 ) {
   db.prepare(
     "INSERT INTO events (ts, name, session, repo, tool, tool_input, attrs) VALUES (?, ?, ?, ?, ?, ?, '{}')",
-  ).run(t0, name, session, repo, null, null);
+  ).run(ts, name, session, repo, null, null);
 }
 
 function addCost(
@@ -544,10 +551,36 @@ describe("GitHub", () => {
 
 describe("metrics", () => {
   it("gives null stages and lead where a time is missing or out of order", () => {
-    const pr = { started_at: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
+    const pr = { active: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
     assert.deepEqual(stagesOf(pr), { working: null, review: null, queue: 15, deploy: null });
-    assert.equal(leadOf({ started_at: 1, created_at: 5, merged_at: 9, deployed_at: 11 }), 10);
-    assert.equal(leadOf({ started_at: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
+    assert.equal(leadOf({ active: 3, created_at: 5, merged_at: 9, deployed_at: 11 }), 9);
+    assert.equal(leadOf({ active: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
+    assert.equal(leadOf({ active: 3, created_at: 5 }), null);
+  });
+
+  it("counts working as active time since the session's previous PR, idle gaps left out", () => {
+    const { db, cleanup } = tempDb();
+    const MIN = 60_000;
+    const at = (minutes: number) => t0 - 1000 - minutes * MIN;
+    // PR 1 opens 400 minutes before PR 2, which opens at t0 - 1000 (addPr's created_at).
+    for (const m of [460, 450, 420]) addEvent(db, { name: "user_prompt", ts: at(m) });
+    db.prepare(
+      `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
+       VALUES (?, 1, 'PR 1', 'u', 's1', ?, ?, 'merged', ?)`,
+    ).run(REPO, at(400), at(390), at(390));
+    // After PR 1: 10 active minutes, a 6-hour idle gap, then 9 more minutes.
+    for (const m of [399, 389, 29, 25, 20]) addEvent(db, { name: "user_prompt", ts: at(m) });
+    addEvent(db, { name: "user_prompt", ts: t0 + MIN }); // after PR 2 opened: not its work
+    addPr(db, { number: 2, session: "s1" });
+    const prs = mergedPrs(db, { from: t0 - DAY });
+    const two = prs.find((p) => p.number === 2)!;
+    assert.equal(two.started_at, at(399));
+    assert.equal(two.stages.working, 10 * MIN + IDLE + 9 * MIN);
+    assert.equal(two.lead, two.stages.working! + 1000);
+    const one = prs.find((p) => p.number === 1)!;
+    assert.equal(one.started_at, at(460));
+    assert.equal(one.stages.working, 10 * MIN + IDLE);
+    cleanup();
   });
 
   it("sums cost by attribute per repo, taking an untagged session's repo from its PR", () => {

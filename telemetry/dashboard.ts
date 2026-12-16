@@ -1,6 +1,7 @@
 import {
   BLUEPRINT,
   costBy,
+  IDLE,
   inbox,
   LOOP_TITLE,
   loopPrs,
@@ -65,13 +66,13 @@ h1,h2,.brand{font-family:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;lett
 h1{font-size:30px}h2{font-size:18px}
 .num{font-family:"JetBrains Mono",ui-monospace,monospace;letter-spacing:-.02em}
 a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}.more{font-size:13px;font-weight:600;color:var(--muted)}
-.shell{display:flex;flex-wrap:wrap;min-height:100vh}
-.side{flex:1 1 232px;min-width:0;box-sizing:border-box;background:var(--surface);border-right:1px solid var(--rule);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
+.shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.side{min-width:0;box-sizing:border-box;background:var(--surface);border-right:1px solid var(--rule);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
 .side nav{display:flex;flex-direction:column;gap:2px}
 .side nav a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted);white-space:nowrap}
 .side nav a:hover{text-decoration:none;background:var(--inner)}.side nav a[aria-current]{background:var(--inner);color:var(--ink);font-weight:600}
 .who{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;font-size:13px;color:var(--muted)}
-main{flex:999 1 560px;min-width:0;max-width:1180px;box-sizing:border-box;padding:28px;display:flex;flex-direction:column;gap:24px}
+main{min-width:0;max-width:1180px;box-sizing:border-box;padding:28px;display:flex;flex-direction:column;gap:24px}
 .lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;min-width:0}
 .card.attn{border-color:var(--live-border)}
@@ -110,6 +111,7 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 .leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
+.shell{grid-template-columns:minmax(0,1fr)}
 .side{border-right:0;border-bottom:1px solid var(--rule);gap:12px}
 .side nav{flex-direction:row;flex-wrap:wrap}.who{margin-top:0}
 main{padding:20px 16px}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
@@ -211,7 +213,7 @@ function kpis(tiles: [string, string, string][]) {
 
 const headline = (s: Summary): [string, string, string][] => [
   ["Cost per merged PR", usd(s.costPerPr), "median, estimated"],
-  ["Lead time", duration(s.lead), "median, session start → deployed"],
+  ["Lead time", duration(s.lead), "median, active work + PR → deployed"],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -295,7 +297,7 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
 ${attention}${kpis(headline(s))}
 <div class="row2"><section class="card half">${head("Lead time by tier", link("/metrics", ctx), "Metrics")}
 ${barRows(byTier(s.prs).map((t) => ({ label: `${t.tier} · ${t.prs.length} PRs`, value: t.lead ?? 0, shown: duration(t.lead) })))}
-<p class="note">Median, session start to deployed.</p></section>
+<p class="note">Median: active work, then PR opened to deployed.</p></section>
 <section class="card half">${head("Top failure patterns", link("/improve", ctx), "Self-improvement")}
 ${failures.length ? failureRows(failures, 4) : `<p class="note">No sessions scored yet.</p>`}</section></div>
 <div class="row2"><section class="card half" style="gap:4px">${head("Recent runs", link("/runs", ctx), "Runs")}
@@ -310,10 +312,17 @@ ${failures.length ? failureRows(failures, 4) : `<p class="note">No sessions scor
     })
     .join("")}</div></section>
 <section class="card half">${head("Blueprint", link("/blueprint", ctx), "Blueprint")}
-<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">${BLUEPRINT.map(
-    (b, i) =>
-      `<span style="white-space:nowrap">${i ? "→ " : ""}<span class="pill ${stages.isWorst(b.stage) ? "warn" : "info"}">${esc(b.stage)}${stages.counts.get(b.stage) ? ` · ${stages.counts.get(b.stage)}` : ""}</span></span>`,
-  ).join("")}</div>
+${barRows(
+  BLUEPRINT.map((b, i) => {
+    const n = stages.counts.get(b.stage) ?? 0;
+    return {
+      label: `${i + 1}. ${b.stage}`,
+      value: n,
+      shown: n ? String(n) : "—",
+      warn: stages.isWorst(b.stage),
+    };
+  }),
+)}
 <p class="note">Failure sessions per stage, from scored sessions.</p></section></div>`;
 }
 
@@ -473,7 +482,7 @@ ${leadRows
   )
   .join(
     "",
-  )}<p class="note">Captain queue is the wait from the ready-to-ship label to the merge. Hover a segment for its time.</p></section>
+  )}<p class="note">Working is active time: a gap over ${IDLE / 60_000} minutes between a session's events is idle and left out. Captain queue is the wait from the ready-to-ship label to the merge. Hover a segment for its time.</p></section>
 ${meters(
   "Cost by skill",
   [...costBy(db, ctx, "skill.name")].map(([k, v]): [string, number] => [
