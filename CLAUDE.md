@@ -44,12 +44,12 @@ moves to a new tag when it syncs from it.
 
 ## Syncing a project
 
-The factory is TypeScript that Node runs as it is, with no build step, so a project needs Node 22.18
-or later. The synced files are `.mts`, so they run as ES modules whatever the project's
-`package.json` says. On an older Node the shell guard blocks every command, and a session-start hook
-says why. factory-floor type-checks these files, so a project's own lint and typecheck can leave
-`.claude/` out. The sync commands, and the Prettier override a project needs, are in the README's
-"Getting started".
+The factory is TypeScript that Node runs as it is, with no build step, so a project needs the Node
+version README "Getting started" names. The synced files are `.mts`, so they run as ES modules
+whatever the project's `package.json` says. On an older Node the shell guard blocks every command,
+and a session-start hook says why. factory-floor type-checks these files, so a project's own lint
+and typecheck can leave `.claude/` out. The sync commands, and the Prettier override a project
+needs, are in the README's "Getting started".
 
 - **Factory files are copied verbatim and never edited in a project.** `.claude/factory.lock`
   records the hash of each file the last sync wrote. Sync refuses a file the project changed since,
