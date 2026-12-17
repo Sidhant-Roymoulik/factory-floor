@@ -5,13 +5,10 @@ here.
 
 ## What the factory is
 
-The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
-deploys, say what a change owes before it ships, and check code when a turn ends; the `review` skill
-with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release queue:
-`stage-release`, where every session ends with a PR ready to ship, and `release-captain`, the
-session that lands those PRs one deploy at a time; a project with no captain has its owner merge
-them. Every session also follows the working rules in `.claude/rules/factory.md`. Each project keeps
-its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it.
+The README's "How a change ships" draws the flow. In files: hook engines under a project's
+`.claude/hooks`, the `review` skill with its `reviewer` and `verifier` agents, the release queue
+(`stage-release` and `release-captain`) and the working rules in `.claude/rules/factory.md`. Each
+project keeps its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it.
 
 ## Layout
 
@@ -51,16 +48,8 @@ The factory is TypeScript that Node runs as it is, with no build step, so a proj
 or later. The synced files are `.mts`, so they run as ES modules whatever the project's
 `package.json` says. On an older Node the shell guard blocks every command, and a session-start hook
 says why. factory-floor type-checks these files, so a project's own lint and typecheck can leave
-`.claude/` out. A project that runs Prettier needs the same `*.md` override as this repo's
-`.prettierrc` (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced
-Markdown and `sync.ts --check` reports drift.
-
-From the project's root, with this repo cloned beside it:
-
-```sh
-node ../factory-floor/sync.ts --target .          # copy and merge; exits 2 and writes nothing on a conflict
-node ../factory-floor/sync.ts --target . --check  # exits 1 when the project has drifted
-```
+`.claude/` out. The sync commands, and the Prettier override a project needs, are in the README's
+"Getting started".
 
 - **Factory files are copied verbatim and never edited in a project.** `.claude/factory.lock`
   records the hash of each file the last sync wrote. Sync refuses a file the project changed since,
@@ -82,8 +71,7 @@ node ../factory-floor/sync.ts --target . --check  # exits 1 when the project has
   keys and validates them. The shell guard asks before every command while the file is missing or
   invalid.
 - `owed.proofWidths` in it lists the widths in pixels a look-tier proof shows each affected screen
-  at, such as `[402, 1440]`, or `[1440]` for a project with no phone layout. Before 0.6.0 it was
-  `{ "phone": 402, "desktop": 1440 }`; a project on that shape changes it when it syncs 0.6.0.
+  at, such as `[402, 1440]`, or `[1440]` for a project with no phone layout.
 - `captain.environment` in it names the cloud environment the release captain runs in. A project
   whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
   owner instead of queueing it.

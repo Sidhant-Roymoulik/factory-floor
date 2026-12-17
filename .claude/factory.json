@@ -4,7 +4,7 @@
   "repo": "Sidhant-Roymoulik/factory-floor",
   "defaultBranch": "main",
   "captain": { "environment": "Default" },
-  "policyDoc": "README.md",
+  "policyDoc": "CLAUDE.md",
   "owed": {
     "lookReviewers": ["visual"],
     "proofWidths": [1440]
@@ -20,7 +20,7 @@
     "commands": [{ "run": ["typescript/bin/tsc"], "on": "code" }]
   },
   "docs": {
-    "root": "^(README\\.md$|\\.claude/|files/)",
+    "root": "^((README|CLAUDE)\\.md$|\\.claude/|files/)",
     "code": "^(sync|telemetry/.*)\\.ts$"
   },
   "setup": {

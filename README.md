@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: Sidhant-Roymoulik/factory-floor@v0.1.0
+      - uses: Sidhant-Roymoulik/factory-floor@v0.6.0
 ```
 
 The action runs `sync.ts --check` from the pinned release. A private factory-floor needs Settings →
