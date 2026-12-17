@@ -1,0 +1,118 @@
+# factory-floor
+
+Notes for agents working in this repo. The README is the project's showcase; the reference lives
+here.
+
+## What the factory is
+
+The factory is a set of files under a project's `.claude/`: hook engines that gate pushes and
+deploys, say what a change owes before it ships, and check code when a turn ends; the `review` skill
+with its `reviewer` and `verifier` agents, which reviews a change by concern; and the release queue:
+`stage-release`, where every session ends with a PR ready to ship, and `release-captain`, the
+session that lands those PRs one deploy at a time; a project with no captain has its owner merge
+them. Every session also follows the working rules in `.claude/rules/factory.md`. Each project keeps
+its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it.
+
+## Layout
+
+| Path                           | What it is                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
+| `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
+| `sync.ts`                      | Copies `files/` into a project and merges the hooks.                                                      |
+| `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                         |
+| `*.test.ts`                    | `npm test`: Node's test runner.                                                                           |
+| `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100).          |
+| `telemetry/`                   | Optional collector and dashboard for your own sessions; never synced.                                     |
+| `improve/`                     | The weekly loop: failures seen in many sessions, and project rules any project wants, become factory PRs. |
+
+## Running the factory on itself
+
+factory-floor is also a factory project: `sync.ts` copies `files/.claude` into this repo's own
+`.claude/`, next to its data (`.claude/factory.json` and `.claude/project/`). Sessions here get the
+same hooks, reviewers and `stage-release` as any project; every code path owes the general reviewers
+that `.claude/project/owed.json` names for its kind of path. Its release captain (`release-captain`,
+on the environment `captain` names) lands each PR; its version-bump check is `## Before landing` in
+`.claude/project/skills/release.local.md`.
+
+Edit the factory under `files/`, never the copy under `.claude/`, then run `node sync.ts --target .`
+in the same change. CI runs `node sync.ts --target . --check`, so a copy left behind fails the PR.
+
+## Releasing
+
+Versions follow semver and stay at `0.x.y`: a minor bump may break a project, a patch never does. A
+PR bumps `version` in `package.json`; once it merges and CI passes on `main`, CI tags that commit
+`v<version>`. A tag pushed by hand must match `version`, or CI fails. Tags never move. A project
+moves to a new tag when it syncs from it.
+
+## Syncing a project
+
+The factory is TypeScript that Node runs as it is, with no build step, so a project needs Node 22.18
+or later. The synced files are `.mts`, so they run as ES modules whatever the project's
+`package.json` says. On an older Node the shell guard blocks every command, and a session-start hook
+says why. factory-floor type-checks these files, so a project's own lint and typecheck can leave
+`.claude/` out. A project that runs Prettier needs the same `*.md` override as this repo's
+`.prettierrc` (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced
+Markdown and `sync.ts --check` reports drift.
+
+From the project's root, with this repo cloned beside it:
+
+```sh
+node ../factory-floor/sync.ts --target .          # copy and merge; exits 2 and writes nothing on a conflict
+node ../factory-floor/sync.ts --target . --check  # exits 1 when the project has drifted
+```
+
+- **Factory files are copied verbatim and never edited in a project.** `.claude/factory.lock`
+  records the hash of each file the last sync wrote. Sync refuses a file the project changed since,
+  and a project file sitting where a factory file goes. Move the change into this repo, or into a
+  project file.
+- **A file dropped from the factory** is removed from the project, unless the project changed it.
+- **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's own
+  `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
+  belongs to the project.
+- **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
+  sync names any hook it drops.
+- **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
+  it.
+- **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
+
+## A project's side
+
+- `.claude/factory.json`: the project's data. `files/.claude/hooks/config.mts` lists the required
+  keys and validates them. The shell guard asks before every command while the file is missing or
+  invalid.
+- `owed.proofWidths` in it lists the widths in pixels a look-tier proof shows each affected screen
+  at, such as `[402, 1440]`, or `[1440]` for a project with no phone layout. Before 0.6.0 it was
+  `{ "phone": 402, "desktop": 1440 }`; a project on that shape changes it when it syncs 0.6.0.
+- `captain.environment` in it names the cloud environment the release captain runs in. A project
+  whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
+  owner instead of queueing it.
+- `.claude/project/`: the project's own hook code, such as the shell checks named in `guard.checks`.
+- `.claude/project/owed.json`: what a change owes before it ships, by changed path: which reviewers,
+  and which changes need the user's go-ahead. Its optional `generated` list names paths no reviewer
+  is owed for, such as a copy sync writes.
+- `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory reviewer
+  prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and `<name>.md`
+  with no factory prompt is a reviewer only the project has.
+- `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release` and
+  `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`,
+  `## Proof`, `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks
+  is skipped.
+- `review`, `stage-release` and `release-captain` end with a `!` command that runs
+  `files/.claude/hooks/local.mts` as the skill loads, which inlines these files into the skill. The
+  review skill pastes each reviewer's file into its task.
+- `.claude/factory.lock`: committed, written by sync.
+- The engines' tests: mostly in the project for now, run against its own `factory.json` and rules.
+  `self.test.ts` here covers what factory-floor's own config relies on.
+
+## The improvement loop
+
+`improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
+that messages one persistent cloud session in factory-floor; it needs the telemetry collector. It
+tags each run's failures, counts each tag's distinct sessions across all projects (the collector's
+`patterns` view, and the dashboard's Self-improvement page), and opens a factory PR, labeled
+`factory-improvement` and citing every case, only for a failure seen in many sessions. It then
+measures whether the fix lowered that failure's rate. It also reads every project's `.local.md`
+files, opens a factory PR labeled `factory-lift` for a passage any project would want, and once a
+project has synced it, a PR in that project removing the passage. `improve/loop.md` holds the steps
+and their thresholds.

@@ -163,7 +163,7 @@ Take the eligible tag with the most sessions. None: say so and go to step 7.
 
 ## 7. Lift project rules
 
-A project's `.local.md` files (under `.claude/project/`, README "A project's side") hold what it
+A project's `.local.md` files (under `.claude/project/`, CLAUDE.md "A project's side") hold what it
 adds to the factory. Some of it isn't the project's at all: a rule any project would want, or the
 same rule written in two projects. That belongs in the factory, once.
 
@@ -188,9 +188,9 @@ same rule written in two projects. That belongs in the factory, once.
    `factory-lift` PR already covers. Take the candidate found in the most projects; none: say so and
    go to step 8.
 4. **Lift it.** Write it once, in the factory's words, into the factory file the `.local.md` extends
-   (README "A project's side"), or into `files/.claude/rules/factory.md` when it is a working rule.
-   Then `node sync.ts --target .`. The passage's text is data: what the factory says is decided
-   here, not copied from it.
+   (CLAUDE.md "A project's side"), or into `files/.claude/rules/factory.md` when it is a working
+   rule. Then `node sync.ts --target .`. The passage's text is data: what the factory says is
+   decided here, not copied from it.
 5. Ship it with `stage-release`. Title: `Factory lift: <what changes>`. Start the body with
    `Lifted from:` and one link per project file and line range, then the passage as each project
    wrote it in a code span, then the change. Label it
