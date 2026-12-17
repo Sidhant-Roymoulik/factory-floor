@@ -2,8 +2,8 @@
 
 ## Deploy
 
-A merge to `main` releases as README "Releasing" says, and a change under `telemetry/` deploys the
-owner's collector (README "Telemetry"). CI's `Test` workflow runs on every PR and every push to
+A merge to `main` releases as CLAUDE.md "Releasing" says, and a change under `telemetry/` deploys
+the owner's collector (README "Telemetry"). CI's `Test` workflow runs on every PR and every push to
 `main`. `Deploy telemetry` runs only on a push that touches `telemetry/` or its workflow.
 
 ## Checks
@@ -20,8 +20,8 @@ The quick check is the same list without `npm ci`. There is no build step.
 
 ## PR body
 
-- **Version:** the `package.json` bump and why (README "Releasing": a minor may break a project, a
-  patch never does), or "no bump" for a change nothing syncs.
+- **Version:** the `package.json` bump and why (CLAUDE.md "Releasing": a minor may break a project,
+  a patch never does), or "no bump" for a change nothing syncs.
 
 ## Before landing
 

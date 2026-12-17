@@ -1,5 +1,5 @@
 {
-  "$comment": "factory-floor's data for the factory engines in .claude/hooks. README.md \"Running the factory on itself\" explains this copy.",
+  "$comment": "factory-floor's data for the factory engines in .claude/hooks. CLAUDE.md \"Running the factory on itself\" explains this copy.",
   "project": "factory-floor",
   "repo": "Sidhant-Roymoulik/factory-floor",
   "defaultBranch": "main",
