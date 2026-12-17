@@ -43,11 +43,11 @@ change's tier says so.
   in many sessions becomes a factory PR, which it then measures.
 - **One source, many repos.** The factory lives here; `sync.ts` copies it into each project's
   `.claude/`, and a CI check catches drift.
-- **No build step, no runtime dependencies.** TypeScript that Node 22.18+ runs as it is.
+- **No build step, no runtime dependencies.** TypeScript that Node runs as it is.
 
 ## Getting started
 
-Clone this repo beside your project, then from the project's root:
+You need Node 22.18 or later. Clone this repo beside your project, then from the project's root:
 
 ```sh
 node ../factory-floor/sync.ts --target .          # copy and merge; exits 2 and writes nothing on a conflict
@@ -163,7 +163,7 @@ sums of every metric stay.
 ## Contributing
 
 factory-floor runs the factory on itself. `CLAUDE.md` has the layout, the sync rules, releasing and
-how to edit the factory. Checks: `npm run typecheck`, `npm run format:check`, `npm test`.
+how to edit the factory and its checks.
 
 ## License
 
