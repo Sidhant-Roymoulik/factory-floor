@@ -197,8 +197,10 @@ it alone.
    `.claude/factory.lock`, so the second PR would conflict, and two fixes to one rule can't be
    measured apart.
 4. Start its session ("A PR's own session"), on a `claude/factory-fix-<topic>` branch. The change is
-   item 3's, then `node sync.ts --target .`. Title: `Factory fix: <what changes>`. Label:
-   `factory-improvement`. The body starts with:
+   item 3's, then `node sync.ts --target .`. The prompt adds how to rebase past another fix whose
+   line in `.claude/factory.lock` sits next to this one's:
+   `git checkout --ours .claude/factory.lock` (`main`'s copy, in a rebase), then the sync again.
+   Title: `Factory fix: <what changes>`. Label: `factory-improvement`. The body starts with:
    - `Tag: <tag>`
    - **Pattern:** in <sessions> of <scored> scored sessions across <projects> projects, so how often
      it did not happen too.
