@@ -52,7 +52,7 @@ Refused: skip that repo's runs and say so in the report.
 
 A session can open several PRs. A run's **span** is its share of the session: after the session's
 previous PR was opened (`span_from`) up to when its next one was opened (`span_to`); either is null
-where there is none, meaning the session's start or its end. The scorer judges only the span.
+where there is none, meaning the session's start or its end. The spans bound what the scorer reads.
 
 For each run, write three files the scorer will read, in
 `<scratchpad>/runs/<owner>__<name>__<number>/`:
