@@ -38,9 +38,10 @@ telemetry collector. `gh api` is for GET only.
    finding cut short is a finding missed. Keep notes in the first run's folder.
 
    Look for the user's own messages (text, not tool results, system notifications or messages from
-   other sessions): each one after the first is a chance of a correction. Also look for refused
-   actions and repeated failing commands. A session that no longer exists leaves the PR alone to
-   judge.
+   other sessions): each one after the request is a chance of a correction. When another session
+   started this one, the request is that session's message, so the user's first message counts too.
+   Also look for refused actions and repeated failing commands. A session that no longer exists
+   leaves the PR alone to judge.
 
 ## 2. Judge it
 
@@ -53,6 +54,8 @@ telemetry collector. `gh api` is for GET only.
 - No `skipped-skill` or `skipped-step` verdict for a skill the run's project didn't have yet, under
   any name: `gh api "repos/<repo>/contents/.claude/skills?ref=<the PR's base.sha>" --jq '.[].name'`
   (a 404 means it had none).
+- A failure the request or the PR body quotes from another session is that session's, not this
+  run's.
 - Each needs a pointer to where it happened: `event <uuid>` with the event's full uuid, a comment's
   `html_url`, or the PR's URL and the section.
 - Evidence is one line in your words, at most 300 characters, with no line breaks or tabs. Never
