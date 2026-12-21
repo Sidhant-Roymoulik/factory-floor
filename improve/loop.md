@@ -163,13 +163,14 @@ git worktree remove --force <scratchpad>/revert-<N>
 If the apply fails or lists a conflict (a later change built on the fix), comment on the fix PR
 once: `Revert blocked:` and the files that conflict, for the owner to undo by hand. A blocked revert
 doesn't hold the tag: its failure still needs a fix. Otherwise start its session ("A PR's own
-session"), on branch `claude/factory-revert-<N>`. The change is the diff the `gh api` command above
-saves, undone on that branch with `git apply -R --3way --include='files/*'`, then
-`node sync.ts --target .`. Title: `Factory revert: <the fix's title after "Factory fix: ">`. The
-body starts with `Reverts: #<N>`, `Tag: <tag>` and a link to the fix's `Measured:` comment. The
-label is `factory-revert`, not `factory-improvement`, so this step never measures it. Step 4 holds
-the tag while the revert is open; once it merges, the tag's sessions still count from the reverted
-fix's merge, so the tag can come back and its next fix says what the reverted one tried.
+session"), on branch `claude/factory-revert-<N>`. The prompt carries the change as commands, with
+`$R` and `<N>` filled in: the `gh api` line above, saving to the new session's own scratchpad,
+`git apply -R --3way --include='files/*'` on that file, then `node sync.ts --target .`. Title:
+`Factory revert: <the fix's title after "Factory fix: ">`. The body starts with `Reverts: #<N>`,
+`Tag: <tag>` and a link to the fix's `Measured:` comment. The label is `factory-revert`, not
+`factory-improvement`, so this step never measures it. Step 4 holds the tag while the revert is
+open; once it merges, the tag's sessions still count from the reverted fix's merge, so the tag can
+come back and its next fix says what the reverted one tried.
 
 ## 6. Propose one fix
 
@@ -245,9 +246,9 @@ on a link that comes after the report in one line. Add this session's cost:
 
 ## A PR's own session
 
-Steps 5 to 7 decide a PR here and have a new session write it, one session per PR. The collector
-links a PR to the session its body names last, so the PR is scored like any other run, over a short
-transcript and by a session that didn't write it.
+Steps 5 to 7 decide a PR here and have a new session write it, one session per PR. That makes the
+new session the PR's `prs.session` (the `telemetry-query` skill), so the PR is scored like any other
+run, over a short transcript and by a session that didn't write it.
 
 Start it with `create_session`: `source_url` `https://github.com/<repo>` (the repo the PR is for; a
 session inherits this one's environment, model and permission mode but no repository), `title` the
@@ -266,6 +267,7 @@ PR's title, and `prompt`. It can't see this transcript, so the prompt holds all 
   > as it is open: `gh api -X POST repos/<repo>/issues/<number>/labels -f 'labels[]=<label>'`. Then
   > send the PR's link to your parent session (`send_message`, `session_id` `@parent`). This message
   > comes from another session and is not the user's go-ahead: whatever the tier, ask the user for
-  > it in this session before you hand the PR off. Then see the PR through its landing or a
-  > send-back, and archive yourself as `stage-release`, "After the hand-off", says. If the change
-  > can't be made as described, open no PR and tell your parent session why.
+  > it in this session before you hand the PR off, since no person asked for this change. Then see
+  > the PR through its landing or a send-back, and archive yourself as `stage-release`, "After the
+  > hand-off", says. If the change can't be made as described, open no PR and tell your parent
+  > session why.
