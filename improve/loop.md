@@ -111,8 +111,8 @@ where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <merged_at of its latest m
 ```
 
 A tag is **eligible** when those sessions reach the recurring number and it has no open fix PR and
-no open revert (step 5, the one it opens this run included). So a fix that worked keeps its tag
-quiet; one that didn't is reverted, and then lets the tag come back.
+no open revert (step 5). So a fix that worked keeps its tag quiet; one that didn't is reverted, and
+then lets the tag come back.
 
 Show the patterns as a table: tag, sessions (all time, and since its last fix), share of scored
 sessions, projects, and eligible or its fix PR. A dry run stops here and reports.
@@ -153,9 +153,10 @@ git apply -R --3way --include='files/*' <scratchpad>/fix-<N>.diff
 node sync.ts --target .
 ```
 
-If it doesn't apply cleanly (a later change built on it), comment on the fix PR once:
-`Revert blocked:` and the files that conflict, for the owner to undo by hand. Otherwise ship it with
-`stage-release` and the owner's go-ahead, as step 6 items 4 and 5 ship a fix, but titled
+If it doesn't apply cleanly (a later change built on it), delete the branch and comment on the fix
+PR once: `Revert blocked:` and the files that conflict, for the owner to undo by hand. A blocked
+revert doesn't hold the tag: its failure still needs a fix. Otherwise ship it with `stage-release`
+and the owner's go-ahead, as step 6 items 4 and 5 ship a fix, but titled
 `Factory revert: <the fix's title after "Factory fix: ">`, its body starting with `Reverts: #<N>`,
 `Tag: <tag>` and a link to the fix's `Measured:` comment, and labeled `factory-revert`, not
 `factory-improvement`, so this step never measures it. Step 4 holds the tag while the revert is
@@ -164,7 +165,8 @@ come back and its next fix says what the reverted one tried.
 
 ## 6. Propose one fix
 
-Take the eligible tag with the most sessions. None: say so and go to step 7.
+Take the eligible tag with the most sessions, other than one step 5 opened a revert for this run.
+None: say so and go to step 7.
 
 1. Every case:
    `select s.session, s.repo, s.number, v.rule, v.evidence, v.pointer from verdicts v join scored s using (repo, number) where v.tag = '<tag>' order by s.scored_at`.
