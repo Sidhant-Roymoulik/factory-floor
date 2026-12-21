@@ -103,4 +103,5 @@ tags each run's failures, counts each tag's distinct sessions across all project
 measures whether the fix lowered that failure's rate, and opens a PR reverting one that didn't. It
 also reads every project's `.local.md` files, opens a factory PR labeled `factory-lift` for a
 passage any project would want, and once a project has synced it, a PR in that project removing the
-passage. `improve/loop.md` holds the steps and their thresholds.
+passage. The loop session decides each PR and starts a new session to write and ship it, so that PR
+is scored like any other run. `improve/loop.md` holds the steps and their thresholds.
