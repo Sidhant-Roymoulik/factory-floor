@@ -40,7 +40,8 @@ change's tier says so.
 - **One deploy per PR.** The `release-captain` session lands the queue oldest first: rebase, rerun
   checks, merge, watch the deploy, confirm prod. A project with no captain has its owner merge.
 - **A factory that improves itself.** A weekly loop tags each session's failures, and a failure seen
-  in many sessions becomes a factory PR, which it then measures.
+  in many sessions becomes a factory PR, which it then measures, and reverts if the failure didn't
+  drop.
 - **One source, many repos.** The factory lives here; `sync.ts` copies it into each project's
   `.claude/`, and a CI check catches drift.
 - **No build step, no runtime dependencies.** TypeScript that Node runs as it is.
