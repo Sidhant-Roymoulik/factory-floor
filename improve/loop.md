@@ -7,9 +7,10 @@ has no repositories and no `add_repo`, so `gh api` fails with 403. The task list
 such a session, so test by sending the task's prompt to this one. The scheduled message is the
 owner's standing instruction to run every step here, the collector writes and the PR included. The
 session scores finished sessions from every project, finds failures that recur across sessions, and
-opens at most one factory PR, for the biggest. It also lifts at most one passage from projects'
-`.local.md` files into the factory, and removes it from each project that has synced it (step 7).
-"Dry run" in the prompt: stop after step 4.
+opens at most one factory PR, for the biggest, plus a revert of each measured fix that didn't lower
+its failure's rate (step 5). It also lifts at most one passage from projects' `.local.md` files into
+the factory, and removes it from each project that has synced it (step 7). "Dry run" in the prompt:
+stop after step 4.
 
 ```mermaid
 flowchart TD
@@ -19,6 +20,7 @@ flowchart TD
   P -- yes --> F["One factory PR citing every case"]
   F --> M["After the merge: rate before vs after"]
   M --> P
+  M -- "not lower" --> X["PR reverting the fix"]
   L["Every project's .local.md"] --> G{"Belongs in the factory?"}
   G -- yes --> H["One factory PR lifting it"]
   H --> J["Project synced the lift: PR removing it there"]
@@ -135,6 +137,25 @@ after reach the **Measured** number, comment on the fix PR once:
 End it with the footer the session's instructions give for GitHub comments. If the tag comes back
 (step 4), the next PR for it says what the last fix tried.
 
+**Revert a fix that didn't help.** When the rate after is not below the rate before, the fix goes: a
+rule that doesn't prevent its failure is only more for every session to read. From `main`, branch
+`claude/factory-revert-<N>` and undo the fix's changes under `files/`:
+
+```sh
+gh api -H 'Accept: application/vnd.github.diff' $R/pulls/<N> > <scratchpad>/fix-<N>.diff
+git apply -R --3way --include='files/*' <scratchpad>/fix-<N>.diff
+node sync.ts --target .
+```
+
+If it doesn't apply cleanly (a later change built on it), open nothing and name the fix in the
+report. Otherwise ship it with `stage-release`, titled
+`Factory revert: <the fix's title after "Factory fix: ">`, its body starting with `Reverts: #<N>`,
+`Tag: <tag>` and the `Measured:` line. Label it
+`gh api -X POST $R/issues/<N>/labels -f 'labels[]=factory-revert'`, not `factory-improvement`, so
+this step never measures it. Like a fix, the owner gives the go-ahead and merges it. The tag's
+sessions still count from the reverted fix's merge, so the tag can come back and its next fix says
+what the reverted one tried.
+
 ## 6. Propose one fix
 
 Take the eligible tag with the most sessions. None: say so and go to step 7.
@@ -200,6 +221,7 @@ same rule written in two projects. That belongs in the factory, once.
 ## 8. Report
 
 The final reply: runs scored and how many were clean, runs skipped and why, step 1's `say` line, the
-patterns table, fixes measured, the PR opened or why none, and the lift PR opened or why none, with
-the project removal PRs opened and the projects still waiting to sync. Add this session's cost:
+patterns table, fixes measured and reverts opened or why not, the PR opened or why none, and the
+lift PR opened or why none, with the project removal PRs opened and the projects still waiting to
+sync. Add this session's cost:
 `select round(sum(value), 2) as usd from points where metric = 'claude_code.cost.usage' and session = '<this session's id>'`.

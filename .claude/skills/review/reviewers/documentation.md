@@ -28,6 +28,10 @@ phrase), don't repeat what it catches. Look for what it can't.
   `file.ts` name in a link would do.
 - **A broken reference.** A link, `§` section number or file path that no longer exists, or a spec
   index line that no longer matches its section.
+- **A rule with no reason.** A new or widened standing rule ("always", "never", "must", a step every
+  session runs) that doesn't say what it prevents or why it must hold. Rules pile up and outlive
+  their cause, and an agent stretches one whose reason it can't see. Ask for the reason in a clause,
+  or for the rule to go.
 - **Where a rule belongs.** A prose rule that a lint, hook or test could hold. Name the check; prose
   is the last home.
 
