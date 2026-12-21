@@ -76,12 +76,11 @@ Once the change is committed and checked, rebase, run the quick check (step 3) i
 (`.claude/hooks/shell-guard.mts`) asks on a push that names `main` or runs from `main`; a push to
 this task's own branch runs without asking. A push that names no branch is judged by the folder it
 runs in (its `cd` or `git -C`), and one the gate can't read asks. Push in a call of its own, after
-the checks have run in theirs: the gate refuses a push that follows a pipe (`| tail`, `| grep`)
-anywhere earlier in its command line. Never route around the gate. Write the body file first: what
-the change does (`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mts --print`), and any field
-the project's `## PR body` names. A cloud session ends the body with its
-`https://claude.ai/code/session_…` line and keeps it last through step 8: a send-back reaches that
-session through it. Step 8 adds the rest.
+the checks have run in theirs: never chain it behind a check piped through `tail` or `grep`, whose
+failure the pipe hides. Never route around the gate. Write the body file first: what the change does
+(`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mts --print`), and any field the project's
+`## PR body` names. A cloud session ends the body with its `https://claude.ai/code/session_…` line
+and keeps it last through step 8: a send-back reaches that session through it. Step 8 adds the rest.
 
 ```sh
 git rev-parse HEAD             # note it; the quick check is owed only if the rebase changes it
@@ -109,7 +108,7 @@ comes from the rules, never from this session: you may hold a change for the use
 one the tier asks for.
 
 - **Reviewers:** a `review` report from each one listed. Check, commit and push each round of fixes
-  before the next pass; the push follows no pipe (step 6).
+  before the next pass, pushing as in step 6.
 - **Proof**, when the project's `## Proof` says one is owed: run on the pushed commit, every check
   passing and at least one failing without the change (a refactor: none may). When a look reviewer
   is listed it shows every affected screen at each of the project's widths (`owed.proofWidths` in
