@@ -14,7 +14,7 @@ after step 4.
 
 ```mermaid
 flowchart TD
-  R["Unscored PRs from every project"] --> S["Scorer per run: tags failures"]
+  R["Unscored PRs from every project"] --> S["Scorer per session: tags each run's failures"]
   S --> V[("scored + verdicts")]
   V --> P{"Same tag in enough sessions<br/>since its last fix?"}
   P -- yes --> F["One factory PR citing every case"]
@@ -66,13 +66,15 @@ For each run, write three files the scorer will read, in
 
 ## 2. Score
 
-One `general-purpose` subagent per run, model `sonnet`, at most 10 at a time. Its task:
+One `general-purpose` subagent per session, with all of that session's `runs`, model `sonnet`, at
+most 10 at a time. Its task:
 
-> Read `improve/scorer.md` and follow it. Repo `<repo>`, PR `<number>`, session `<session>`. Your
-> run's folder is `<scratchpad>/runs/<owner>__<name>__<number>/`.
+> Read `improve/scorer.md` and follow it. Session `<session>`. Its runs, one per line:
+>
+> - Repo `<repo>`, PR `<number>`, folder `<scratchpad>/runs/<owner>__<name>__<number>/`.
 
-A subagent that fails, writes no `verdicts.json`, or reports `transcript` `partial`
-(`improve/scorer.md` step 3) leaves its run unscored for next week.
+A run whose subagent fails, writes it no `verdicts.json`, or reports its `transcript` `partial`
+(`improve/scorer.md` step 3) stays unscored for next week.
 
 ## 3. Store
 
