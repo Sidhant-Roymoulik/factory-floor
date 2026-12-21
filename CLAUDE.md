@@ -98,9 +98,9 @@ needs, are in the README's "Getting started".
 `improve/loop.md` is a weekly loop over every project's finished sessions, run by a scheduled task
 that messages one persistent cloud session in factory-floor; it needs the telemetry collector. It
 tags each run's failures, counts each tag's distinct sessions across all projects (the collector's
-`patterns` view, and the dashboard's Self-improvement page), and opens a factory PR, labeled
-`factory-improvement` and citing every case, only for a failure seen in many sessions. It then
-measures whether the fix lowered that failure's rate, and opens a PR reverting one that didn't. It
+`patterns` view, and the dashboard's Self-improvement page), and opens factory PRs, labeled
+`factory-improvement` and each citing every case, only for failures seen in many sessions. It then
+measures whether each fix lowered its failure's rate, and opens a PR reverting one that didn't. It
 also reads every project's `.local.md` files, opens a factory PR labeled `factory-lift` for a
 passage any project would want, and once a project has synced it, a PR in that project removing the
 passage. `improve/loop.md` holds the steps and their thresholds.
