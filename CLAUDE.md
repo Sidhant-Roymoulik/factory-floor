@@ -33,7 +33,8 @@ on the environment `captain` names) lands each PR; its version-bump check is `##
 `.claude/project/skills/release.local.md`.
 
 Edit the factory under `files/`, never the copy under `.claude/`, then run `node sync.ts --target .`
-in the same change. CI runs `node sync.ts --target . --check`, so a copy left behind fails the PR.
+in the same change. The exception is `.claude/agents/scorer.md`, this repo's own agent for the
+improvement loop. CI runs `node sync.ts --target . --check`, so a copy left behind fails the PR.
 
 ## Releasing
 
@@ -61,9 +62,6 @@ needs, are in the README's "Getting started".
   belongs to the project.
 - **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
   sync names any hook it drops.
-- **Compaction:** a project sets `"autoCompactWindow": 300000` in `settings.json`. The size saved to
-  the owner's account doesn't reach a session another session starts (a captain, the loop), which
-  otherwise grows to about 784k tokens before it compacts.
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
   it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
@@ -78,6 +76,9 @@ needs, are in the README's "Getting started".
 - `captain.environment` in it names the cloud environment the release captain runs in. A project
   whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
   owner instead of queueing it.
+- `.claude/settings.json` sets `"autoCompactWindow": 300000`. The size saved to the owner's account
+  doesn't reach a session another session starts (a captain, the loop), which otherwise compacts far
+  later.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in `guard.checks`.
 - `.claude/project/owed.json`: what a change owes before it ships, by changed path: which reviewers,
   and which changes need the user's go-ahead. Its optional `generated` list names paths no reviewer
@@ -106,5 +107,4 @@ tags each run's failures, counts each tag's distinct sessions across all project
 measures whether each fix lowered its failure's rate, and opens a PR reverting one that didn't. It
 also reads every project's `.local.md` files, opens a factory PR labeled `factory-lift` for a
 passage any project would want, and once a project has synced it, a PR in that project removing the
-passage. `improve/loop.md` holds the steps and their thresholds. Its scorer agent,
-`.claude/agents/scorer.md`, is this repo's own, not a copy from `files/`.
+passage. `improve/loop.md` holds the steps and their thresholds.

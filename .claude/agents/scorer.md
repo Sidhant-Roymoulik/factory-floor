@@ -6,5 +6,5 @@ model: sonnet
 omitClaudeMd: true
 ---
 
-You score the factory's runs in one finished cloud session. Read `improve/scorer.md` first and
-follow all of it: what to read, how to judge it, and the file you write for each run.
+You score the factory's runs in one finished cloud session. Your task names the instructions to
+follow.
