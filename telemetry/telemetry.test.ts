@@ -1946,4 +1946,59 @@ describe("server", () => {
     ownServer.close();
     own.cleanup();
   });
+
+  it("syncs stale PRs on POST /sync before it answers, and names a repo whose sync fails", async () => {
+    const own = tempDb();
+    let clock = t0;
+    let failing = "example/broken";
+    const calls: string[] = [];
+    const github = asFetch(async (url) => {
+      const repo = String(url).match(/repos\/([\w-]+\/[\w-]+)/)![1];
+      calls.push(repo);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (repo === failing) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, json: async () => [] };
+    });
+    const ownServer = createServer(
+      createApp(
+        { ...config, repos: ["example/broken", REPO] },
+        { db: own.db, readDb: openReadOnly(own.path), fetchImpl: github, now: () => clock },
+      ),
+    );
+    await new Promise<void>((resolve) => ownServer.listen(0, "127.0.0.1", resolve));
+    const sync = (token = "ingest") =>
+      fetch(`http://127.0.0.1:${portOf(ownServer)}/sync`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const synced = async () => {
+      const res = await sync();
+      assert.equal(res.status, 200);
+      return ((await res.json()) as Row).repos;
+    };
+
+    assert.equal((await sync("wrong")).status, 401);
+    assert.deepEqual(calls, []);
+
+    const partly = [
+      { repo: "example/broken", synced_at: null, fresh: false },
+      { repo: REPO, synced_at: t0, fresh: true },
+    ];
+    assert.deepEqual(await Promise.all([synced(), synced()]), [partly, partly]);
+    assert.deepEqual(calls, ["example/broken", REPO], "two calls at once sync once");
+
+    clock += 60_000;
+    assert.deepEqual(await synced(), partly);
+    assert.equal(calls.length, 2, "a fresh list is not synced again");
+
+    clock = t0 + 5 * 60_000;
+    failing = REPO;
+    assert.deepEqual(await synced(), [
+      { repo: "example/broken", synced_at: clock, fresh: true },
+      { repo: REPO, synced_at: t0, fresh: false },
+    ]);
+    assert.equal(calls.length, 4);
+    ownServer.close();
+    own.cleanup();
+  });
 });

@@ -25,7 +25,7 @@ import {
   runProblem,
 } from "./db.ts";
 import type { Run, Signal } from "./db.ts";
-import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo } from "./github.ts";
+import { DEFAULT_DEPLOY_WORKFLOW, githubClient, lastSync, syncRepo, syncedAt } from "./github.ts";
 import { runQuery } from "./query.ts";
 
 const MAX_BODY = 4 * 1024 * 1024;
@@ -179,6 +179,17 @@ export function createApp(
       const { sql, limit } = await readJson(req);
       const result = runQuery(readDb, sql, limit);
       return sendJson(res, result.error ? 400 : 200, result);
+    },
+    // Held open until the sync ends: the machine suspends when idle (fly.toml).
+    "POST /sync": async (req, res) => {
+      if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
+      const asked = now();
+      await startSyncIfStale();
+      const repos = config.repos.map((repo) => {
+        const at = syncedAt(db, repo);
+        return { repo, synced_at: at, fresh: at !== null && asked - at < SYNC_EVERY };
+      });
+      return sendJson(res, 200, { repos });
     },
     "POST /verdicts": async (req, res) => {
       if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
