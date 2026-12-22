@@ -178,6 +178,9 @@ export function weeklyCostPerPr(
   });
 }
 
+// Claude Code records every permission check, most of them settled by config or a hook.
+const USER_ANSWERED = "json_extract(attrs, '$.source') LIKE 'user%'";
+
 export function timeline(
   db: DatabaseSync,
   { session, share_from, share_to }: Pick<PrRecord, "session" | "share_from" | "share_to">,
@@ -187,7 +190,8 @@ export function timeline(
     .prepare(
       `SELECT name, max(start, :from) AS start, min(end, :to) AS end, attrs
        FROM spans WHERE session = :session AND end > :from AND start <= :to
-         AND name IN ('claude_code.interaction', 'claude_code.tool.blocked_on_user', 'claude_code.tool')
+         AND (name IN ('claude_code.interaction', 'claude_code.tool')
+           OR (name = 'claude_code.tool.blocked_on_user' AND ${USER_ANSWERED}))
        ORDER BY start`,
     )
     .all({ session, from: share_from, to: share_to })
@@ -208,16 +212,12 @@ export function timeline(
   const asks = db
     .prepare(
       `SELECT COUNT(*) AS n FROM events WHERE session = ? AND ts > ? AND ts <= ? AND name = 'tool_decision'
-         AND json_extract(attrs, '$.source') LIKE 'user%'`,
+         AND ${USER_ANSWERED}`,
     )
     .get(...share) as { n: number };
   return {
     working: spans.filter((s) => s.name === "claude_code.interaction"),
-    // Claude Code emits this span for every permission check, most of them settled without asking.
-    waiting: spans.filter(
-      (s) =>
-        s.name === "claude_code.tool.blocked_on_user" && String(s.attrs.source).startsWith("user"),
-    ),
+    waiting: spans.filter((s) => s.name === "claude_code.tool.blocked_on_user"),
     subagents: spans.filter((s) => s.name === "claude_code.tool" && s.attrs.tool_name === "Agent"),
     slowestTool: tools ?? null,
     hooks,
