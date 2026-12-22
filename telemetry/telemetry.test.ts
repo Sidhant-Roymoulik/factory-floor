@@ -577,6 +577,7 @@ describe("metrics", () => {
     assert.equal(two.started_at, at(399));
     assert.equal(two.stages.working, 10 * MIN + IDLE + 9 * MIN);
     assert.equal(two.lead, two.stages.working! + 1000);
+    assert.equal(two.prompts, 9); // the whole session's, like its cost
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
     assert.equal(one.stages.working, 10 * MIN + IDLE);
@@ -584,6 +585,7 @@ describe("metrics", () => {
     const three = mergedPrs(db, { from: t0 - DAY }).find((p) => p.number === 3)!;
     assert.equal(three.stages.working, null);
     assert.equal(three.lead, 1000);
+    assert.equal(three.prompts, null);
     cleanup();
   });
 
