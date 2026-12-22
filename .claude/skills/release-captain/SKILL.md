@@ -11,7 +11,7 @@ allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 This skill runs only where `.claude/factory.json` names a `captain`. Every other session ends at
 `stage-release` step 8 with a pushed branch and a ready (not draft) PR labeled `ready-to-ship`. That
 is the only way a change reaches `main`. The captain is the one session that lands those PRs on
-`main`, one after another, so no two sessions race to push and no two changes claim the same ordered
+`main`, one after another, so no two sessions race to land and no two changes claim the same ordered
 slot (such as a migration number). A push to `main` deploys, so each PR is one deploy, and the next
 starts only once prod is confirmed.
 
@@ -99,39 +99,48 @@ git rebase origin/main
 ```
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
-already landed), goes back to its author, who rebases it. Fix it here only when that is easy and
-mechanical (both sides added lines next to each other; a stacked branch whose base landed needs only
-the rebase to drop it). Otherwise `git rebase --abort` and send it back, naming the conflicting
-files and the PR that landed them. The PR keeps its place in line (it rejoins at its original
-`created_at`), so go on to the next PR and take it when it is relabeled.
+already landed), goes back to its author, who rebases it, however easy the fix: `git rebase --abort`
+and send it back, naming the conflicting files and the PR that landed them. The PR keeps its place
+in line (it rejoins at its original `created_at`), so go on to the next PR and take it when it is
+relabeled.
 
 ### 3. The project's steps before landing
 
 Run the project's `## Before landing`, if it has one, on `ship/<N>` after the rebase. What it can't
 do mechanically sends the PR back.
 
-### 4. Check, and review again if the rebase changed code
+If it changed the tree, commit that as one commit on `ship/<N>`, then put it on the PR's own branch,
+on top of a merge of `main` (without the merge, GitHub sees a conflict with the number `main` took):
 
-Skip these checks when CI ran green and steps 2 and 3 changed nothing (`git rev-parse HEAD` equals
-`oid`): CI already checked this tree. A PR CI skips has no run, so check it. Run the project's
-`## Checks`, the full check. A failure sends it back. `main` is untouched, so go on to the next PR.
+```sh
+git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>
+git push origin HEAD:refs/heads/<ref>     # only ever a fast-forward: never force it
+```
 
-If step 2 resolved a conflict or step 3 changed the tree, the tree differs from the one the author's
-review saw. Run `review` on `origin/main..HEAD` and show it in the chat. A confirmed finding sends
-it back.
+A conflict here sends the PR back. Otherwise start this PR over at step 1, whether the push went
+through or was refused because the author pushed meanwhile. Wait for the new head's checks and land
+nothing else first: another landing can take the new number too.
+
+### 4. Check, and review a commit you added
+
+Skip these checks when CI ran green and step 2 changed nothing (`git rev-parse HEAD` equals `oid`):
+CI already checked this tree. A PR CI skips has no run, so check it. Run the project's `## Checks`,
+the full check. A failure sends it back. `main` is untouched, so go on to the next PR.
+
+If step 3 added a commit to this PR, the author's review never saw it. Run `review` on
+`origin/main..HEAD` and show it in the chat. A confirmed finding sends it back.
 
 ### 5. Land it, watch, confirm
 
 An auto PR needs no yes and a look PR got the user's in its author session, so their landing doesn't
-prompt; a go-ahead PR's asks again (the gate). The gate matches the merge call below and the
-hand-fixed `git push origin HEAD:main` as written, alone in their command and run from `ship/<N>`,
-so spell the repository out from `repo` (no `$R`): reworded, they ask every time. Let the gate
-decide and never route around it. For any other command that would land or deploy, ask in the chat
-first and wait for a yes.
+prompt; a go-ahead PR's asks again (the gate). The gate matches the merge call below as written,
+alone in its command and run from `ship/<N>`, so spell the repository out from `repo` (no `$R`):
+reworded, it asks every time. Let the gate decide and never route around it. For any other command
+that would land or deploy, ask in the chat first and wait for a yes.
 
-GitHub's rebase merge repeats step 2's rebase and marks the PR merged, which a pushed rebase can't.
-It doesn't refuse a PR that is only behind: it rebases onto whatever `main` is now, so first check
-`main` hasn't moved since step 2:
+Every PR lands by GitHub's rebase merge, never a push to `main`, which would leave the PR unmerged.
+The merge repeats step 2's rebase. It doesn't refuse a PR that is only behind: it rebases onto
+whatever `main` is now, so first check `main` hasn't moved since step 2:
 
 ```sh
 git fetch origin main && git merge-base --is-ancestor origin/main HEAD   # fails: back to step 2
@@ -140,12 +149,9 @@ git fetch origin main && git diff --quiet HEAD origin/main && echo "main matches
 gh api "$R/actions/runs?branch=main&per_page=3" --jq '.workflow_runs[] | "\(.id)\t\(.head_sha)\t\(.status)\t\(.display_title)"'
 ```
 
-- If step 2 resolved a conflict or step 3 changed the tree, GitHub can't repeat that: land it with
-  `git push origin HEAD:main` instead, and close the PR in step 6.
-- A merge refused over the head commit (409) means the author pushed again: go back to step 1. A
-  push refused as non-fast-forward means something else landed on `main`: go back to step 2.
+- A merge refused over the head commit (409) means the author pushed again: go back to step 1.
 - A merge refused as not mergeable (405) after a clean local rebase is a conflict: send it back
-  (step 2). Never land it with a push and close the PR just to get past the refusal.
+  (step 2).
 - If `main`'s tree differs from `HEAD`, tell the user at once: `main` holds a tree step 4 didn't
   check, and its deploy is already running unreviewed.
 - Pick the run whose `head_sha` is `git rev-parse origin/main`. A run can take a few seconds to
@@ -167,8 +173,7 @@ closed: `gh api $R/issues/<issue> --jq .state`.
 change and every later PR would ship on top of it. Its author session is still waiting for step 6,
 so tell the user what failed and send it back ("Sending a PR back", steps 2–4; a merged PR has no
 label to remove), its comment's "what to do" being a new PR from `main` (no revert unless the user
-asks; after one, the new PR carries the change again with its fix). A PR landed with `git push` is
-still open: its fix is a new commit on the same branch, as step 2 says.
+asks; after one, the new PR carries the change again with its fix).
 
 Tell the user prod's state, and roll a down prod back with the project's `## Roll back` (a deploy
 asks the user through the gate). Ship nothing else until the fix lands green; it goes next, whatever
@@ -176,9 +181,7 @@ its age.
 
 ### 6. Name what landed on the PR
 
-Comment "Landed on main as <short sha> (<run url>). Prod answered 200." on the PR. A PR landed with
-`git push` is still open: close it after the comment with
-`gh api -X PATCH $R/pulls/<N> -f state=closed`. Then:
+Comment "Landed on main as <short sha> (<run url>). Prod answered 200." on the PR. Then:
 
 ```sh
 git switch --detach origin/main && git branch -D ship/<N>

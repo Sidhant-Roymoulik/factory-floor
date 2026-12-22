@@ -51,7 +51,6 @@ export function guardFor(config: Config) {
     captainMerge: new RegExp(
       `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=(?:rebase|squash|merge) -f sha=([0-9a-f]{40})$`,
     ),
-    captainPush: `git push origin HEAD:${config.defaultBranch}`,
     allow: config.guard.allowCommands.map((a) => ({ re: new RegExp(a.pattern), reason: a.reason })),
   };
 }
@@ -142,10 +141,7 @@ function tierAt(cwd: string, sha: string, config: Config) {
 function captainLands(command: string, branch: Branch, tierOf: TierOf, p: Guard) {
   if (!p.config.captain) return false;
   const merge = command.match(p.captainMerge);
-  if (merge) return branch() === `ship/${merge[1]}` && tierOf(merge[2]) !== "go-ahead";
-  return (
-    command === p.captainPush && /^ship\/\d+$/.test(branch() ?? "") && tierOf("HEAD") !== "go-ahead"
-  );
+  return !!merge && branch() === `ship/${merge[1]}` && tierOf(merge[2]) !== "go-ahead";
 }
 
 function target(args: string[]) {

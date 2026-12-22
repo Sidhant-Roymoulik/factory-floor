@@ -77,36 +77,22 @@ test("proof widths are the project's own list of positive whole pixels", () => {
   }
 });
 
-test("only a project with a captain lets the captain's landing skip the ask", () => {
+test("only a captain's merge skips the ask, never its push to main", () => {
   const sha = "a".repeat(40);
-  const landings = [
-    ["git push origin HEAD:main", "ship/1"],
-    [`gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${sha}`, "ship/1"],
-  ];
+  const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${sha}`;
   const withCaptain = guardFor(parse({ ...BASE, captain: { environment: "Rally" } }));
   const without = guardFor(parse(BASE));
-  for (const [command, branch] of landings) {
-    assert.equal(
-      gate(
-        command,
-        () => branch,
-        () => "auto",
-        withCaptain,
-      ),
-      null,
+  const landing = (command: string, guard: ReturnType<typeof guardFor>) =>
+    gate(
       command,
+      () => "ship/1",
+      () => "auto",
+      guard,
     );
-    assert.match(
-      gate(
-        command,
-        () => branch,
-        () => "auto",
-        without,
-      ) ?? "",
-      /can land on main/,
-      command,
-    );
-  }
+  assert.equal(landing(merge, withCaptain), null);
+  assert.match(landing(merge, without) ?? "", /can land on main/);
+  assert.match(landing("git push origin HEAD:main", withCaptain) ?? "", /can land on main/);
+  assert.equal(landing("git push origin HEAD:refs/heads/claude/topic", withCaptain), null);
 });
 
 test("generated paths owe no reviewer, but still owe the user's yes", () => {
