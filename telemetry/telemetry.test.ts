@@ -928,8 +928,8 @@ describe("dashboard", () => {
     const cases: [string, string][] = [
       ["skipped-skill:stage-release", "Stage release"],
       ["skipped-skill:review", "Review"],
-      ["skipped-step:release-captain:3", "Captain"],
-      ["skipped-step:stage-release:7", "Stage release"],
+      ["skipped-step:release-captain:confirm-prod", "Captain"],
+      ["skipped-step:stage-release:proof", "Stage release"],
       ["user-correction:scope", "Session"],
       ["review:tests", "Review"],
       ["send-back:conflict", "Captain"],
