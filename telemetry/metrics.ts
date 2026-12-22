@@ -213,7 +213,11 @@ export function timeline(
     .get(...share) as { n: number };
   return {
     working: spans.filter((s) => s.name === "claude_code.interaction"),
-    waiting: spans.filter((s) => s.name === "claude_code.tool.blocked_on_user"),
+    // Claude Code emits this span for every permission check, most of them settled without asking.
+    waiting: spans.filter(
+      (s) =>
+        s.name === "claude_code.tool.blocked_on_user" && String(s.attrs.source).startsWith("user"),
+    ),
     subagents: spans.filter((s) => s.name === "claude_code.tool" && s.attrs.tool_name === "Agent"),
     slowestTool: tools ?? null,
     hooks,
