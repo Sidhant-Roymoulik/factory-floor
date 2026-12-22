@@ -17,6 +17,7 @@ import {
   FIX_LABEL,
   deployTime,
   fixTag,
+  githubClient,
   prRow,
   sessionFromBody,
   syncRepo,
@@ -830,29 +831,69 @@ describe("GitHub", () => {
       cleanup();
     });
 
-    it("is checked again when a dropped PR changes, and stays merged when a landed one does", async () => {
+    it("is checked again when a dropped PR changes", async () => {
       const { db, cleanup } = tempDb();
       const pulls = [closed(7)];
       await syncRepo(db, fakeGitHub({ pulls }), REPO, t0);
       assert.deepEqual(rowOf(db), dropped);
-      const github = fakeGitHub({ pulls, comments: { 7: landed }, onMain });
-      for (const now of [t0 + 1, t0 + 2]) {
-        await syncRepo(db, github, REPO, now);
-        assert.deepEqual(rowOf(db), merged);
-      }
+      await syncRepo(db, fakeGitHub({ pulls, comments: { 7: landed }, onMain }), REPO, t0 + 1);
+      assert.deepEqual(rowOf(db), merged);
       cleanup();
+    });
+
+    it("stays merged when it changes again, without another lookup, until it reopens", async () => {
+      const { db, cleanup } = tempDb();
+      const world = { comments: { 7: landed }, onMain };
+      await syncRepo(db, fakeGitHub({ ...world, pulls: [closed(7)] }), REPO, t0);
+      const calls: string[] = [];
+      const pulls = [closed(7, { title: "Renamed" })];
+      await syncRepo(db, fakeGitHub({ pulls, calls }), REPO, t0 + 1);
+      assert.deepEqual(rowOf(db), merged);
+      assert.equal((db.prepare("SELECT title FROM prs").get() as Row).title, "Renamed");
+      assert.ok(!calls.some((c) => c.includes("/comments")));
+      await syncRepo(db, fakeGitHub({ pulls: [closed(7, { state: "open" })] }), REPO, t0 + 2);
+      assert.equal(rowOf(db).state, "open");
+      cleanup();
+    });
+
+    it("is found by a comment past the first page", async () => {
+      const { db, cleanup } = tempDb();
+      const github = fakeGitHub({ pulls: [closed(7)], onMain });
+      const remarks = Array.from({ length: 100 }, () => comment("Thanks"));
+      const get = async (path: string) =>
+        path.includes("/comments?") ? (path.endsWith("page=1") ? remarks : landed) : github(path);
+      await syncRepo(db, get, REPO, t0 + DAY);
+      assert.deepEqual(rowOf(db), merged);
+      cleanup();
+    });
+
+    it("gets the 404 it relies on from the real client", async () => {
+      const get = githubClient(
+        "t",
+        asFetch(async () => new Response("", { status: 404 })),
+      );
+      await assert.rejects(get("/x"), { message: "GitHub /x: 404", status: 404 });
     });
 
     it("finishes a sync whose token can't read commits, and tries again on the next", async () => {
       const { db, cleanup } = tempDb();
-      const github = fakeGitHub({ pulls: [closed(7)], comments: { 7: landed }, onMain });
+      const fix = pull({ number: 9, labels: [{ name: FIX_LABEL }], body: "Tag: a:b" });
+      const github = fakeGitHub({
+        pulls: [closed(7), closed(8), fix],
+        comments: { 7: landed, 8: [comment("Landed on main as aaaaaaa")] },
+        onMain: { ...onMain, aaaaaaa: compared("identical") },
+        commits: [{ commit: { committer: { date: iso(t0) } } }],
+      });
       const refused = async (path: string) => {
-        if (path.includes("/compare/")) throw Object.assign(new Error("403"), { status: 403 });
+        if (path.endsWith("67fc6ad")) throw Object.assign(new Error("403"), { status: 403 });
         return github(path);
       };
       await assert.rejects(syncRepo(db, refused, REPO, t0 + DAY), /403/);
       assert.equal((db.prepare("SELECT synced_at FROM sync").get() as Row).synced_at, t0 + DAY);
       assert.equal(rowOf(db).state, "closed");
+      assert.deepEqual(rowOf(db, 8), merged, "a later PR is still checked");
+      const fixed = db.prepare("SELECT fix_synced_at FROM prs WHERE number = 9").get() as Row;
+      assert.equal(fixed.fix_synced_at, t0, "a fix is still dated");
       const quiet = async (path: string) => (path.includes("/pulls?") ? [] : github(path));
       await syncRepo(db, quiet, REPO, t0 + 2 * DAY);
       assert.deepEqual(rowOf(db), merged);
@@ -879,7 +920,7 @@ describe("GitHub", () => {
       await syncRepo(db, quiet, REPO, t0 + 2 * DAY);
       assert.deepEqual([rowOf(db, 7), rowOf(db, 8)], [merged, dropped]);
       db.close();
-      const again = openDb(path); // a restart changes nothing
+      const again = openDb(path);
       calls.length = 0;
       await syncRepo(again, quiet, REPO, t0 + 3 * DAY);
       assert.ok(!calls.some((c) => c.includes("/comments")));

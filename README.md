@@ -129,7 +129,10 @@ sums of every metric stay.
    Repo names match in any case: the collector keys every repo by its lowercase name.
 
    A PR's deploy time is when the first successful push run on its merge commit whose workflow name
-   matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive).
+   matches `DEPLOY_WORKFLOW` finished (a regex, default `deploy`, case-insensitive). A PR the
+   captain landed by push counts as merged at the commit its "Landed on main as" comment names, at
+   that commit's committer date. The comment must be the repo owner's, so in an organization's repo,
+   whose members GitHub never calls its owner, such a PR stays closed.
 
 3. Deploys: repository variable `TELEMETRY_FLY_APP=<app>` and secret `FLY_API_TOKEN` (a deploy token
    for it) on your copy of this repo; `.github/workflows/telemetry-deploy.yml` deploys `telemetry/`

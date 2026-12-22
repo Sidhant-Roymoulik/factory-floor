@@ -119,7 +119,7 @@ async function pushLanding(get: Get, repo: string, number: number) {
   return { merged_at: commit.committer.date, merge_commit_sha: full };
 }
 
-// Stores each closed PR that landed by push as merged. Its deploy is looked up on the next sync.
+// One PR's failed lookup leaves it for the next sync and doesn't hold up the rest.
 async function syncPushLandings(
   db: DatabaseSync,
   get: Get,
@@ -133,14 +133,20 @@ async function syncPushLandings(
     )
     .all(repo) as { number: number }[];
   const checked = db.prepare("UPDATE prs SET landing_checked_at = ? WHERE repo = ? AND number = ?");
+  let failed: unknown;
   for (const { number } of closed) {
-    const landing = await pushLanding(get, repo, number);
-    if (landing) {
-      const pr = await get(`/repos/${repo}/pulls/${number}`);
-      store({ ...pr, ...landing }, await pullEvents(get, repo, number));
+    try {
+      const landing = await pushLanding(get, repo, number);
+      if (landing) {
+        const pr = await get(`/repos/${repo}/pulls/${number}`);
+        store({ ...pr, ...landing }, await pullEvents(get, repo, number));
+      }
+      checked.run(now, repo, number);
+    } catch (error) {
+      failed ??= error;
     }
-    checked.run(now, repo, number);
   }
+  if (failed) throw failed;
 }
 
 // When a merged fix reached its own repo: the last factory sync as of the merge. Never `merged_at`,
@@ -187,8 +193,17 @@ export async function syncRepo(
       send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at,
       fix_tag = excluded.fix_tag, landing_checked_at = NULL`);
   const store = (pr: Gh, events: Gh[]) => upsert.run(prRow(repo, pr, events));
+  // A landing is final, so a landed PR that changes again keeps it: GitHub still calls it unmerged.
+  const stored = db.prepare(
+    "SELECT merged_at, merge_sha FROM prs WHERE repo = ? AND number = ? AND state = 'merged'",
+  );
   for (const pr of await changedPulls(get, repo, since - OVERLAP)) {
-    store(pr, await pullEvents(get, repo, pr.number));
+    const landed = pr.state === "closed" && !pr.merged_at && stored.get(repo, pr.number);
+    const landing = landed && {
+      merged_at: new Date(landed.merged_at as number).toISOString(),
+      merge_commit_sha: landed.merge_sha,
+    };
+    store({ ...pr, ...landing }, await pullEvents(get, repo, pr.number));
   }
   const awaitingDeploy = db
     .prepare(
@@ -207,8 +222,11 @@ export async function syncRepo(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
   // Last: both read commits, which a token may not be allowed to, and a refusal must stop nothing else.
-  await syncPushLandings(db, get, repo, now, store);
-  await syncFixTimes(db, get, repo);
+  try {
+    await syncPushLandings(db, get, repo, now, store);
+  } finally {
+    await syncFixTimes(db, get, repo);
+  }
 }
 
 export function lastSync(db: DatabaseSync) {
