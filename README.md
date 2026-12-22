@@ -113,8 +113,9 @@ sums of every metric stay.
 
 1. A GitHub OAuth app (Settings → Developer settings → OAuth Apps), callback
    `https://<app>.fly.dev/auth/callback`, and a fine-grained token with read access to the repos'
-   pull requests, issues and actions, and to contents if your factory repo is private (a loop fix is
-   dated by a commit there). The token can then read the code of every repo it covers.
+   pull requests, issues and actions, and to contents if any of the repos is private (a PR the
+   captain landed by push, and a loop fix's date, are read from commits). The token can then read
+   the code of every repo it covers.
 2. The Fly app, volume and secrets:
 
    ```sh

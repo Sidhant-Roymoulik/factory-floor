@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS prs (
   repo TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
   session TEXT, tier TEXT, created_at INTEGER NOT NULL, ready_at INTEGER, merged_at INTEGER,
   merge_sha TEXT, deployed_at INTEGER, deploy_checked_at INTEGER, send_backs INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
-  updated_at INTEGER NOT NULL, fix_tag TEXT, fix_synced_at INTEGER, PRIMARY KEY (repo, number));
+  updated_at INTEGER NOT NULL, fix_tag TEXT, fix_synced_at INTEGER, landing_checked_at INTEGER,
+  PRIMARY KEY (repo, number));
 CREATE INDEX IF NOT EXISTS prs_session ON prs (session);
 CREATE TABLE IF NOT EXISTS sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -67,6 +68,7 @@ export function openDb(path: string) {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   addFixColumns(db);
+  addLandingColumn(db);
   foldRepoCase(db);
   return db;
 }
@@ -82,6 +84,13 @@ function addFixColumns(db: DatabaseSync) {
     db.exec("ALTER TABLE prs ADD COLUMN fix_synced_at INTEGER");
     db.prepare("UPDATE sync SET synced_at = min(synced_at, ?)").run(LOOP_BEGAN);
   });
+}
+
+// One-time: a database from before `landing_checked_at` gains it. Its closed PRs start unchecked, so
+// the next sync finds the ones landed by push. Delete once every deployed database has the column.
+function addLandingColumn(db: DatabaseSync) {
+  const has = "SELECT 1 FROM pragma_table_info('prs') WHERE name = 'landing_checked_at'";
+  if (!db.prepare(has).get()) db.exec("ALTER TABLE prs ADD COLUMN landing_checked_at INTEGER");
 }
 
 // One-time: rows stored before repo keys were lowercased fold onto the lowercase key. Delete

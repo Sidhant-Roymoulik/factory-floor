@@ -185,14 +185,29 @@ function fakeGitHub({
   pulls = [pull()],
   runs = RUNS,
   commits = [],
+  comments = {},
+  onMain = {},
   calls = [],
-}: { pulls?: Row[]; runs?: Row[]; commits?: Row[]; calls?: string[] } = {}) {
+}: {
+  pulls?: Row[];
+  runs?: Row[];
+  commits?: Row[];
+  comments?: Record<number, Row[]>;
+  onMain?: Record<string, Row>;
+  calls?: string[];
+} = {}) {
   return async (path: string) => {
     calls.push(path);
     if (path.includes("/pulls?")) return pulls;
     if (path.includes("/events")) return readyEvents;
     if (path.includes("/actions/runs")) return { workflow_runs: runs };
     if (path.includes("/commits?")) return commits;
+    const [, number, sha] =
+      path.match(/\/(?:issues|pulls)\/(\d+)(?:\/comments\?|$)|\/compare\/main\.\.\.(\w+)$/) ?? [];
+    if (path.includes("/comments?")) return comments[Number(number)] ?? [];
+    if (number) return pulls.find((p) => p.number === Number(number));
+    if (sha && onMain[sha]) return onMain[sha];
+    if (sha) throw Object.assign(new Error("404"), { status: 404 });
     throw new Error(`unexpected ${path}`);
   };
 }
@@ -719,6 +734,158 @@ describe("GitHub", () => {
     await syncRepo(db, fakeGitHub({ pulls: [], runs: [], calls }), REPO, t0 + 1000);
     assert.equal(calls.filter((c) => c.includes("/actions/runs")).length, 1);
     cleanup();
+  });
+
+  describe("a PR landed by push", () => {
+    const full = "67fc6adc77013411d22c3510220f8a05ac688aeb";
+    const landedAt = t0 + 290_000;
+    const comment = (body: string, author_association = "OWNER") => ({ body, author_association });
+    const compared = (status: string) => ({
+      status,
+      merge_base_commit: { sha: full, commit: { committer: { date: iso(landedAt) } } },
+    });
+    // GitHub fills an unmerged PR's own merge_commit_sha, which must never be stored.
+    const closed = (number: number, overrides: Row = {}) =>
+      pull({ number, merged_at: null, merge_commit_sha: "test-merge", ...overrides });
+    const landed = [comment("Landed on main as 67fc6ad (run). Prod answered 200.")];
+    const onMain = { "67fc6ad": compared("behind") };
+    const rowOf = (db: DatabaseSync, number = 7) => ({
+      ...db
+        .prepare("SELECT state, merged_at, merge_sha, send_backs FROM prs WHERE number = ?")
+        .get(number),
+    });
+    const merged = { state: "merged", merged_at: landedAt, merge_sha: full, send_backs: 1 };
+    // An unmerged PR's send-backs count every unlabeling.
+    const dropped = { state: "closed", merged_at: null, merge_sha: null, send_backs: 2 };
+
+    it("is merged at its commit, by the owner's comment and a commit on main only", async () => {
+      const cases: [string, Row[], Row][] = [
+        ["behind main", landed, merged],
+        ["at main's head", [comment("Landed on main as aaaaaaa")], merged],
+        ["the last landing comment", [comment("Landed on main as bbbbbbb"), ...landed], merged],
+        ["a later remark", [...landed, comment("Thanks")], merged],
+        ["no comment", [], dropped],
+        ["not the owner", [comment(landed[0].body, "CONTRIBUTOR")], dropped],
+        ["a commit off main", [comment("Landed on main as bbbbbbb")], dropped],
+        ["ahead of main", [comment("Landed on main as ccccccc")], dropped],
+        ["no such commit", [comment("Landed on main as ddddddd")], dropped],
+        ["another PR landed", [comment("Sent back: #244 just landed as 67fc6ad")], dropped],
+        ["no body", [{ body: null, author_association: "OWNER" }], dropped],
+      ];
+      const { db, cleanup } = tempDb();
+      const github = fakeGitHub({
+        pulls: cases.map((_, i) => closed(i + 1)),
+        comments: Object.fromEntries(cases.map(([, list], i) => [i + 1, list])),
+        onMain: {
+          ...onMain,
+          aaaaaaa: compared("identical"),
+          bbbbbbb: compared("diverged"),
+          ccccccc: compared("ahead"),
+        },
+      });
+      await syncRepo(db, github, REPO, t0 + DAY);
+      cases.forEach(([name, , want], i) => assert.deepEqual(rowOf(db, i + 1), want, name));
+      cleanup();
+    });
+
+    it("counts as merged, with its deploy and fix time from the full sha", async () => {
+      const { db, cleanup } = tempDb();
+      const calls: string[] = [];
+      const fix = closed(7, { labels: [{ name: FIX_LABEL }], body: "Tag: a:b" });
+      const commits = [{ commit: { committer: { date: iso(t0) } } }];
+      const world = { comments: { 7: landed }, onMain, commits, calls };
+      await syncRepo(db, fakeGitHub({ ...world, pulls: [fix] }), REPO, t0 + DAY);
+      await syncRepo(db, fakeGitHub({ ...world, pulls: [] }), REPO, t0 + 2 * DAY);
+      assert.ok(calls.includes(`/repos/${REPO}/actions/runs?event=push&head_sha=${full}`));
+      assert.ok(calls.some((c) => c.includes(`/commits?`) && c.includes(`sha=${full}`)));
+      const [pr] = mergedPrs(db, { from: t0 - DAY, repo: REPO });
+      assert.equal(pr.deployed_at, t0 + 360_000);
+      assert.equal(kindOf(pr).label, "Deployed");
+      assert.equal((db.prepare("SELECT fix_synced_at FROM prs").get() as Row).fix_synced_at, t0);
+      cleanup();
+    });
+
+    it("reads comments once, and only for PRs closed without a merge", async () => {
+      const { db, cleanup } = tempDb();
+      const calls: string[] = [];
+      const pulls = [pull({ number: 1 }), closed(2, { state: "open" }), closed(3)];
+      await syncRepo(db, fakeGitHub({ pulls, calls }), REPO, t0 + DAY);
+      await syncRepo(db, fakeGitHub({ pulls: [], calls }), REPO, t0 + 2 * DAY);
+      assert.deepEqual(
+        calls.filter((c) => c.includes("/comments")),
+        [`/repos/${REPO}/issues/3/comments?per_page=100&page=1`],
+      );
+      cleanup();
+    });
+
+    it("is found when a sync runs between the comment and the close, even in one second", async () => {
+      const { db, cleanup } = tempDb();
+      const world = { comments: { 7: landed }, onMain };
+      const at = { updated_at: iso(t0 + 400_000) };
+      const open = closed(7, { ...at, state: "open" });
+      await syncRepo(db, fakeGitHub({ ...world, pulls: [open] }), REPO, t0 + 400_500);
+      assert.equal(rowOf(db).state, "open");
+      await syncRepo(db, fakeGitHub({ ...world, pulls: [closed(7, at)] }), REPO, t0 + DAY);
+      assert.deepEqual(rowOf(db), merged);
+      cleanup();
+    });
+
+    it("is checked again when a dropped PR changes, and stays merged when a landed one does", async () => {
+      const { db, cleanup } = tempDb();
+      const pulls = [closed(7)];
+      await syncRepo(db, fakeGitHub({ pulls }), REPO, t0);
+      assert.deepEqual(rowOf(db), dropped);
+      const github = fakeGitHub({ pulls, comments: { 7: landed }, onMain });
+      for (const now of [t0 + 1, t0 + 2]) {
+        await syncRepo(db, github, REPO, now);
+        assert.deepEqual(rowOf(db), merged);
+      }
+      cleanup();
+    });
+
+    it("finishes a sync whose token can't read commits, and tries again on the next", async () => {
+      const { db, cleanup } = tempDb();
+      const github = fakeGitHub({ pulls: [closed(7)], comments: { 7: landed }, onMain });
+      const refused = async (path: string) => {
+        if (path.includes("/compare/")) throw Object.assign(new Error("403"), { status: 403 });
+        return github(path);
+      };
+      await assert.rejects(syncRepo(db, refused, REPO, t0 + DAY), /403/);
+      assert.equal((db.prepare("SELECT synced_at FROM sync").get() as Row).synced_at, t0 + DAY);
+      assert.equal(rowOf(db).state, "closed");
+      const quiet = async (path: string) => (path.includes("/pulls?") ? [] : github(path));
+      await syncRepo(db, quiet, REPO, t0 + 2 * DAY);
+      assert.deepEqual(rowOf(db), merged);
+      cleanup();
+    });
+
+    it("is found in an old database whose last sync was after it closed", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "telemetry-"));
+      const path = join(dir, "old.db");
+      const old = openDb(path);
+      old.exec(`ALTER TABLE prs DROP COLUMN landing_checked_at;
+        INSERT INTO prs (repo, number, title, url, created_at, send_backs, state, updated_at)
+          VALUES ('${REPO}', 7, 'x', 'u', 0, 2, 'closed', 0), ('${REPO}', 8, 'x', 'u', 0, 2, 'closed', 0);
+        INSERT INTO sync VALUES ('${REPO}', ${t0 + DAY});`);
+      old.close();
+
+      const db = openDb(path);
+      const github = fakeGitHub({ pulls: [closed(7), closed(8)], comments: { 7: landed }, onMain });
+      const calls: string[] = [];
+      const quiet = async (p: string) => {
+        calls.push(p);
+        return p.includes("/pulls?") ? [] : github(p);
+      };
+      await syncRepo(db, quiet, REPO, t0 + 2 * DAY);
+      assert.deepEqual([rowOf(db, 7), rowOf(db, 8)], [merged, dropped]);
+      db.close();
+      const again = openDb(path); // a restart changes nothing
+      calls.length = 0;
+      await syncRepo(again, quiet, REPO, t0 + 3 * DAY);
+      assert.ok(!calls.some((c) => c.includes("/comments")));
+      again.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
   });
 
   it("pages through a PR's events", async () => {

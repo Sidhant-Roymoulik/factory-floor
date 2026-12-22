@@ -69,7 +69,8 @@ export function githubClient(token: string, fetchImpl: typeof fetch = fetch): Ge
         "user-agent": "factory-telemetry",
       },
     });
-    if (!res.ok) throw new Error(`GitHub ${path}: ${res.status}`);
+    if (!res.ok)
+      throw Object.assign(new Error(`GitHub ${path}: ${res.status}`), { status: res.status });
     return res.json();
   };
 }
@@ -83,6 +84,9 @@ async function allPages(get: Get, path: string) {
   }
 }
 
+const pullEvents = (get: Get, repo: string, number: number) =>
+  allPages(get, `/repos/${repo}/issues/${number}/events`);
+
 async function changedPulls(get: Get, repo: string, since: number) {
   const pulls: Gh[] = [];
   for (let page = 1; ; page++) {
@@ -92,6 +96,50 @@ async function changedPulls(get: Get, repo: string, since: number) {
     const fresh = batch.filter((p: Gh) => time(p.updated_at)! >= since);
     pulls.push(...fresh);
     if (batch.length < 100 || fresh.length < batch.length) return pulls;
+  }
+}
+
+// The commit a closed PR landed as when the release captain pushed it to `main`, which GitHub doesn't
+// mark merged; improve/loop.md defines it. Its committer date stands in for the merge time: a
+// commit made by the landing's rebase, so minutes before the push. Null for a dropped PR.
+async function pushLanding(get: Get, repo: string, number: number) {
+  const comments = await allPages(get, `/repos/${repo}/issues/${number}/comments`);
+  const sha = comments
+    .filter((c) => c.author_association === "OWNER")
+    .map((c) => c.body?.match(/^Landed on main as ([0-9a-f]{7,40})/)?.[1])
+    .findLast(Boolean);
+  if (!sha) return null;
+  const compared = await get(`/repos/${repo}/compare/main...${sha}`).catch((error) => {
+    if (error.status === 404) return null; // no such commit
+    throw error;
+  });
+  if (!["behind", "identical"].includes(compared?.status)) return null;
+  // A commit on `main` is its own merge base with it.
+  const { sha: full, commit } = compared.merge_base_commit;
+  return { merged_at: commit.committer.date, merge_commit_sha: full };
+}
+
+// Stores each closed PR that landed by push as merged. Its deploy is looked up on the next sync.
+async function syncPushLandings(
+  db: DatabaseSync,
+  get: Get,
+  repo: string,
+  now: number,
+  store: (pr: Gh, events: Gh[]) => void,
+) {
+  const closed = db
+    .prepare(
+      "SELECT number FROM prs WHERE repo = ? AND state = 'closed' AND landing_checked_at IS NULL",
+    )
+    .all(repo) as { number: number }[];
+  const checked = db.prepare("UPDATE prs SET landing_checked_at = ? WHERE repo = ? AND number = ?");
+  for (const { number } of closed) {
+    const landing = await pushLanding(get, repo, number);
+    if (landing) {
+      const pr = await get(`/repos/${repo}/pulls/${number}`);
+      store({ ...pr, ...landing }, await pullEvents(get, repo, number));
+    }
+    checked.run(now, repo, number);
   }
 }
 
@@ -113,6 +161,9 @@ async function syncFixTimes(db: DatabaseSync, get: Get, repo: string) {
   }
 }
 
+// GitHub's times are whole seconds on its own clock, so a PR closed just after the last sync read it
+// can look older than that sync.
+const OVERLAP = 60_000;
 const DEPLOY_WAIT = 3 * 86_400_000;
 export const DEFAULT_DEPLOY_WORKFLOW = /deploy/i;
 
@@ -134,9 +185,10 @@ export async function syncRepo(
       session = excluded.session, tier = excluded.tier, ready_at = excluded.ready_at,
       merged_at = excluded.merged_at, merge_sha = excluded.merge_sha,
       send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at,
-      fix_tag = excluded.fix_tag`);
-  for (const pr of await changedPulls(get, repo, since)) {
-    upsert.run(prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`)));
+      fix_tag = excluded.fix_tag, landing_checked_at = NULL`);
+  const store = (pr: Gh, events: Gh[]) => upsert.run(prRow(repo, pr, events));
+  for (const pr of await changedPulls(get, repo, since - OVERLAP)) {
+    store(pr, await pullEvents(get, repo, pr.number));
   }
   const awaitingDeploy = db
     .prepare(
@@ -154,6 +206,8 @@ export async function syncRepo(
   db.prepare(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
+  // Last: both read commits, which a token may not be allowed to, and a refusal must stop nothing else.
+  await syncPushLandings(db, get, repo, now, store);
   await syncFixTimes(db, get, repo);
 }
 
