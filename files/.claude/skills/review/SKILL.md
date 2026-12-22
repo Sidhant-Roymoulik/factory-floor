@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Reviews a change's diff before it lands: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and the sections are shown in the chat with its marks. Use when the owed hook says a change owes a review (stage-release step 7)."
+description: "Reviews a change's diff before it lands: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and a summary in the chat lists every finding with its mark. Use when the owed hook says a change owes a review (stage-release step 7)."
 allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 ---
 
@@ -42,7 +42,7 @@ the `visual` reviewer the PNG paths of the affected screens at each of the proje
 changed.
 
 A picked reviewer with nothing in scope says so in a line and passes. Name the reviewers you skipped
-above the report. The value is in fresh contexts that each start from one concern, so the main
+above the summary. The value is in fresh contexts that each start from one concern, so the main
 conversation, which wrote the diff, doesn't review it itself.
 
 ## 2. Verify every finding
@@ -63,16 +63,17 @@ screenshot. Either way, the mark is one of:
 A finding about a real problem that the reviewer graded too high or too low keeps its own severity,
 and you note the one you'd give it.
 
-## 3. Merge and show
+## 3. Show a summary
 
-Paste the sections, as returned, one after another into one report, with the mark and a one-line
-reason (the verifier's evidence) under each finding. A reviewer's text is the record of what was
-found, so leave it unedited; the verification sits beside it, never in place of it.
+On every pass, not only the last, show the chat a summary that has:
 
-Above the sections, put one line per reviewer with its verdict, and the overall verdict: blocking if
-any confirmed or unverified finding is blocking or should fix, otherwise pass. A blocking verdict
-means the label is held, not that a finding is graded blocking. List rejected findings there too, so
-the user sees what you set aside and can overrule you.
+- one line per reviewer with its verdict, and the overall verdict: blocking if any confirmed or
+  unverified finding is blocking or should fix, otherwise pass. A blocking verdict means the label
+  is held, not that a finding is graded blocking;
+- every finding from every reviewer, minor and rejected ones included, so the user can overrule you:
+  its reviewer, its severity (and the one you'd give it, if different), what is wrong in a line, its
+  mark, and the reason or evidence for the mark. Findings that several reviewers raised can share
+  one entry that names them all. A reviewer with no findings needs only its verdict line.
 
 ## 4. Act on it
 

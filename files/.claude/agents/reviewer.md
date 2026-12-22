@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: "One reviewer of a diff, for the review skill. Its task names the reviewer's factory prompt files (common.md and the reviewer's own), carries the project's .local.md text verbatim, and gives the diff range; it returns that reviewer's section of the report. Read-only."
+description: "One reviewer of a diff, for the review skill. Its task names the reviewer's factory prompt files (common.md and the reviewer's own), carries the project's .local.md text verbatim, and gives the diff range; it returns that reviewer's section. Read-only."
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---

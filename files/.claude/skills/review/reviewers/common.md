@@ -16,7 +16,7 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
 
 Report every problem you find, including ones outside your concern. Name the reviewer an outside
 finding belongs to. Two reviewers reporting the same problem is fine. The person who reads the
-report decides what to fix.
+summary decides what to fix.
 
 ## What you get
 
@@ -50,7 +50,8 @@ defect that was there before this diff as pre-existing; it is fixed in this chan
 
 ## Output
 
-Your section is merged with the others into one report the user reads, so the shape matters:
+The user reads a summary of every reviewer's findings, drawn from your section, so the shape
+matters:
 
 - One `## <your reviewer name>` heading. Use `###` for any subheadings, because a second `##` reads
   as another reviewer's section.
