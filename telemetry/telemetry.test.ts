@@ -991,7 +991,7 @@ describe("dashboard", () => {
     );
     assert.match(
       pages["/"],
-      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline">#7 Add a thing/,
+      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#run">#7 Add a thing/,
     );
     assert.match(pages["/"], /href="https:\/\/github.com\/x">#22 Still working/);
     assert.match(
@@ -1022,24 +1022,27 @@ describe("dashboard", () => {
     assert.match(pages["/runs"], /<td data-label="Tier" class="ph"><span class="pill info">/);
     assert.match(
       pages["/runs"],
-      /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
+      /<tr id="run" aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
     );
     assert.match(
       pages["/runs"],
-      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline"[^>]*>#7 Add a thing/,
+      /href="\/runs\?days=30&amp;pr=7&amp;pr_repo=example%2Fdemo#run"[^>]*>#7 Add a thing/,
     );
     const picked = render(db, "/runs", { ...view(), prNumber: 7, prRepo: "example/demo" });
     assert.match(picked, /href="\/runs\?days=30" aria-current="true"><span>All projects/);
-    assert.match(picked, /<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/);
+    assert.match(
+      picked,
+      /<tr id="run" aria-current="true"><td data-label="PR"><a [^>]*>#7 Add a thing/,
+    );
     const filtered = render(db, "/", view("example/demo"));
     assert.match(
       filtered,
-      /href="\/runs\?days=30&amp;repo=example%2Fdemo&amp;pr=7&amp;pr_repo=example%2Fdemo#timeline"/,
+      /href="\/runs\?days=30&amp;repo=example%2Fdemo&amp;pr=7&amp;pr_repo=example%2Fdemo#run"/,
     );
     addPr(db, { number: 7, session: "s-other", repo: "example/other" });
     const current = (v: object) =>
       render(db, "/runs", { ...view(), ...v }).match(
-        /<tr aria-current="true"><td data-label="PR"><a [^>]*>(#7 [^<]*)/,
+        /<tr id="run" aria-current="true"><td data-label="PR"><a [^>]*>(#7 [^<]*)/,
       )?.[1];
     assert.equal(current({ prRepo: "example/other" }), "#7 PR 7");
     assert.equal(current({ prRepo: "example/demo" }), "#7 Add a thing");
@@ -1048,9 +1051,9 @@ describe("dashboard", () => {
     assert.match(pages["/runs"], /general-purpose/);
     assert.match(
       pages["/runs"],
-      /<tr aria-current="true">(?:(?!<\/tr>).)*<\/tr><tr class="detail"><td colspan="9"><section id="timeline"/s,
+      /<tr id="run" aria-current="true">(?:(?!<\/tr>).)*<\/tr><tr class="detail"><td colspan="9"><section class="card"/s,
     );
-    assert.equal(pages["/runs"].match(/id="timeline"/g)!.length, 1);
+    assert.equal(pages["/runs"].match(/id="run"/g)!.length, 1);
     addCost(db, { session: "s-other", repo: "example/other", value: 999 });
     const byCost = render(db, "/runs", { ...view(), sort: "cost" });
     const costs = [...byCost.matchAll(/<td data-label="Cost"><span class="num">\$([\d.]+)/g)].map(
@@ -1072,6 +1075,13 @@ describe("dashboard", () => {
       render(db, "/runs", { ...view(), prNumber: 22 }),
       /PR #22 has no merged run with a session in the last 30 days\./,
     );
+    addPr(db, { number: 30 });
+    const sessionless = render(db, "/runs", { ...view(), prNumber: 30 });
+    assert.match(
+      sessionless,
+      /<tr id="run" aria-current="true">(?:(?!<\/tr>).)*#30 (?:(?!<\/tr>).)*<\/tr><tr class="detail"><td colspan="9"><p class="note"[^>]*>PR #30 has no merged run/s,
+    );
+    assert.equal(sessionless.match(/id="run"/g)!.length, 1);
 
     const other = render(db, "/inbox", view("example/other"));
     assert.match(other, /Other project/);
@@ -1264,7 +1274,7 @@ describe("server", () => {
       assert.match(
         await run.text(),
         new RegExp(
-          `<tr aria-current="true"><td data-label="PR"><a [^>]*>#7 Run in ${repo.toLowerCase()}<`,
+          `<tr id="run" aria-current="true"><td data-label="PR"><a [^>]*>#7 Run in ${repo.toLowerCase()}<`,
         ),
       );
     }

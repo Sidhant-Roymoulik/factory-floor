@@ -312,7 +312,7 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
     .map((p) => {
       const href =
         p.state === "merged" && p.merged_at >= ctx.from
-          ? link("/runs", ctx, selectRunParams(p) + "#timeline")
+          ? link("/runs", ctx, selectRunParams(p) + "#run")
           : esc(p.url);
       return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(kindOf(p))}<span class="num">${duration(leadOf(p))}</span></div>`;
     })
@@ -438,7 +438,7 @@ function table(
       ? `<tr class="detail"><td colspan="${headers.length}">${detail}</td></tr>`
       : "";
   return `<div class="scroll"><table><thead><tr>${headers.map((h) => `<th class="lbl">${esc(h)}</th>`).join("")}</tr></thead>
-<tbody>${rows.map((cells, r) => `<tr${r === current ? ' aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>${below(r)}`).join("")}</tbody></table></div>`;
+<tbody>${rows.map((cells, r) => `<tr${r === current ? ' id="run" aria-current="true"' : ""}>${cells.map((c, i) => `<td data-label="${esc(headers[i])}"${ph(i)}>${c}</td>`).join("")}</tr>${below(r)}`).join("")}</tbody></table></div>`;
 }
 
 function tierLine(prs: Summary["prs"]) {
@@ -631,11 +631,32 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
     ["Hooks", `${t.hooks.runs} runs · ${duration(t.hooks.ms)}`],
     ["Approvals asked", String(t.permissionAsks)],
   ];
-  return `<section id="timeline" class="card"><div class="detailhead"><div class="kpis facts">${facts.map(([l, v]) => `<div class="kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><a class="more" href="${esc(pr.url)}">Open PR →</a></div>
+  return `<section class="card"><div class="detailhead"><div class="kpis facts">${facts.map(([l, v]) => `<div class="kpi"><span class="lbl">${esc(l)}</span><span style="font-size:14px;font-weight:600">${esc(v)}</span></div>`).join("")}</div><a class="more" href="${esc(pr.url)}">Open PR →</a></div>
 <span class="lbl">Sessions over time</span>
 <div class="legend"><span><span class="sw" style="background:var(--s1)"></span>Claude working</span><span><span class="sw" style="background:var(--live)"></span>Waiting on you</span><span><span class="sw" style="background:var(--s3)"></span>Subagent</span>${marks ? `<span><span class="sw idle"></span>Idle over ${duration(IDLE)}, folded away</span>` : ""}</div>
 <div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${marks}</div>`).join("")}</div></div></section>`;
 }
+
+/** Opens a run with its row where it was pressed; without it, or in a new tab, #run puts the row at the top. */
+const KEEP_ROW_IN_PLACE = `<script>
+{
+  const saved = JSON.parse(sessionStorage.getItem("pressedRun"));
+  sessionStorage.removeItem("pressedRun");
+  const row = document.getElementById("run");
+  if (saved && row) {
+    scrollBy(0, row.getBoundingClientRect().top - saved.top);
+    if (saved.keyboard) row.querySelector("a")?.focus({ preventScroll: true });
+  }
+  document.querySelector("tbody")?.addEventListener("click", (e) => {
+    const a = e.target.closest('a[href$="#run"]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const { top } = a.closest("tr").getBoundingClientRect();
+    sessionStorage.setItem("pressedRun", JSON.stringify({ top, keyboard: e.detail === 0 }));
+    location.href = a.pathname + a.search;
+  });
+}
+</script>`;
 
 function runsBody(db: DatabaseSync, ctx: Ctx) {
   const merged = mergedPrs(db, ctx);
@@ -651,18 +672,17 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
     ctx.prNumber == null
       ? prs.find((p) => p.session)
       : prs.find((p) => p.number === ctx.prNumber && (!ctx.prRepo || p.repo === ctx.prRepo));
-  const detail = selected?.session ? timelineSection(db, selected) : "";
+  const noRun = `<p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p>`;
+  const detail = selected?.session ? timelineSection(db, selected) : noRun;
   const missing =
-    !detail && ctx.prNumber != null
-      ? `<section id="timeline" class="card"><p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p></section>`
-      : "";
+    !selected && ctx.prNumber != null ? `<section id="run" class="card">${noRun}</section>` : "";
   return `${titleRow(ctx, "/runs", "Runs", "Each merged PR with the session that made it. Select one to see where its time and money went.")}
 ${tableCard(
   "Merged PRs",
   table(
     ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
-      `<a href="${link("/runs", ctx, selectRunParams(p))}#timeline" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
+      `<a href="${link("/runs", ctx, selectRunParams(p))}#run" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),
@@ -681,7 +701,7 @@ ${tableCard(
   legend(),
   `<nav aria-label="Sort" class="ranges">${sorts}</nav>`,
 )}
-${missing}`;
+${missing}${KEEP_ROW_IN_PLACE}`;
 }
 
 export function signInPage() {
