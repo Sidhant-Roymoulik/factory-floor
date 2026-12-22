@@ -21,6 +21,7 @@ CREATE INDEX IF NOT EXISTS events_name ON events (name, ts);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE INDEX IF NOT EXISTS events_facts ON events (session, name, tool,
   json_extract(attrs, '$.duration_ms'), json_extract(attrs, '$.source'));
+CREATE INDEX IF NOT EXISTS events_prompts ON events (session, ts) WHERE name = 'user_prompt';
 CREATE TABLE IF NOT EXISTS points (
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL,
   session TEXT, local_session TEXT, repo TEXT, attrs TEXT NOT NULL);

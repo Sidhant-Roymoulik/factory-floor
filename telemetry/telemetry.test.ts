@@ -113,11 +113,12 @@ function addCost(
     repo = REPO,
     value = 1,
     attrs = {},
-  }: { session?: string; repo?: string | null; value?: number; attrs?: object },
+    ts = t0,
+  }: { session?: string; repo?: string | null; value?: number; attrs?: object; ts?: number },
 ) {
   db.prepare(
     "INSERT INTO points (ts, metric, value, session, repo, attrs) VALUES (?, 'claude_code.cost.usage', ?, ?, ?, ?)",
-  ).run(t0, value, session, repo, JSON.stringify(attrs));
+  ).run(ts, value, session, repo, JSON.stringify(attrs));
 }
 
 function addPr(
@@ -761,17 +762,84 @@ describe("metrics", () => {
     const prs = mergedPrs(db, { from: t0 - DAY });
     const two = prs.find((p) => p.number === 2)!;
     assert.equal(two.started_at, at(399));
-    assert.equal(two.stages.working, 10 * MIN + IDLE + 9 * MIN);
+    assert.equal(two.stages.working, 19 * MIN);
     assert.equal(two.lead, two.stages.working! + 1000);
-    assert.equal(two.prompts, 9); // the whole session's, like its cost
+    assert.equal(two.prompts, 5); // from PR 1's merge at 390 on, the one after PR 2 opened included
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
-    assert.equal(one.stages.working, 10 * MIN + IDLE);
+    assert.equal(one.stages.working, 10 * MIN);
+    assert.equal(one.prompts, 4); // up to its merge
     addPr(db, { number: 3 }); // no session: no working time, lead from the PR alone
     const three = mergedPrs(db, { from: t0 - DAY }).find((p) => p.number === 3)!;
     assert.equal(three.stages.working, null);
     assert.equal(three.lead, 1000);
     assert.equal(three.prompts, null);
+    cleanup();
+  });
+
+  it("splits a session's cost across its PRs without counting any twice", () => {
+    const { db, cleanup } = tempDb();
+    const set = db.prepare("UPDATE prs SET created_at = ?, merged_at = ? WHERE number = ?");
+    // PR 1 merges before PR 2 opens; PR 3 opens before PR 2 merges.
+    const times = [
+      [1, 100, 200],
+      [2, 300, 500],
+      [3, 400, 450],
+    ];
+    for (const [number, created, merged] of times) {
+      addPr(db, { number, session: "s1" });
+      set.run(t0 + created, t0 + merged, number);
+    }
+    const costs = [
+      [50, 1],
+      [150, 2],
+      [250, 4],
+      [350, 8],
+      [425, 16],
+      [600, 32],
+    ];
+    for (const [at, value] of costs) addCost(db, { ts: t0 + at, value });
+    const prs = mergedPrs(db, { from: t0 }).sort((a, b) => a.number - b.number);
+    assert.deepEqual(
+      prs.map((p) => p.cost),
+      [3, 12, 48],
+    );
+    assert.deepEqual(
+      prs.map((p) => p.prompts),
+      [null, null, null], // no events stored: unknown, not 0
+    );
+    cleanup();
+  });
+
+  it("calls spend unshipped only when its session has no merged or open PR anywhere", () => {
+    const { db, cleanup } = tempDb();
+    const other = "other/repo";
+    addCost(db, { session: "here", value: 1 });
+    addCost(db, { session: "elsewhere", value: 2 }); // ran here, merged there
+    addCost(db, { session: "earlier", value: 4 }); // merged before the range
+    addCost(db, { session: "open", value: 8 });
+    addCost(db, { session: "dropped", value: 16 }); // its PR was closed
+    addCost(db, { session: "none", value: 32 });
+    addCost(db, { session: "homeless", repo: null, value: 64 });
+    addPr(db, { number: 1, session: "here" });
+    addPr(db, { number: 1, session: "elsewhere", repo: other });
+    addPr(db, { number: 2, session: "earlier" });
+    addPr(db, { number: 3, session: "open" });
+    addPr(db, { number: 4, session: "dropped" });
+    db.prepare("UPDATE prs SET merged_at = ? WHERE number = 2").run(t0 - 2 * DAY);
+    db.exec("UPDATE prs SET merged_at = NULL, state = 'open' WHERE number = 3");
+    db.exec("UPDATE prs SET merged_at = NULL, state = 'closed' WHERE number = 4");
+    const from = t0 - DAY;
+    const all = summary(db, { from });
+    assert.deepEqual([all.total, all.unshipped, all.inOpenPrs], [127, 112, 8]);
+    const mine = summary(db, { from, repo: REPO });
+    assert.deepEqual([mine.unshipped, mine.inOpenPrs], [48, 8]);
+    const html = render(db, "/metrics", { login: "me", days: 7, now: t0 + 1 });
+    assert.match(
+      html,
+      /\$112\.00<\/span><span class="note">88% of all spend, plus \$8\.00 in open PRs/,
+    );
+    assert.match(html, /Sessions with no project hold another \$64\.00/);
     cleanup();
   });
 
@@ -877,7 +945,10 @@ describe("metrics", () => {
     ran.length = 0;
     mergedPrs(spy, { from: 0 });
     assert.equal(ran.length, 1);
-    assert.equal(plan(ran[0]).filter((d) => byFacts.test(d)).length, 1);
+    const byPrompts = /USING COVERING INDEX events_prompts \(session=\? AND ts>\? AND ts<\?\)/;
+    const eventReads = plan(ran[0]).filter((d) => /^SEARCH e /.test(d));
+    assert.equal(eventReads.filter((d) => byPrompts.test(d)).length, 1);
+    for (const d of eventReads) assert.match(d, /USING COVERING INDEX events_\w+ \(session=\?/);
     cleanup();
   });
 });
