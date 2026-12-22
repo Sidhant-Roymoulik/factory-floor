@@ -32,6 +32,9 @@ change's tier says so.
 
 - **Gates that hold.** Hook engines guard every shell command: a push to `main` or a deploy always
   asks, and nothing routes around it.
+- **A builder for the long stretches.** The main session plans with you and hands a settled plan, or
+  a batch of review fixes, to a `builder` subagent on a cheaper model, which codes, tests, proves
+  and commits.
 - **Review by concern.** One reviewer per concern (correctness, security, performance, tests,
   conventions, simplification, documentation, and visual from screenshots), picked by the paths a
   change touches. A fresh verifier proves the serious findings by running code.

@@ -6,9 +6,10 @@ here.
 ## What the factory is
 
 The README's "How a change ships" draws the flow. In files: hook engines under a project's
-`.claude/hooks`, the `review` skill with its `reviewer` and `verifier` agents, the release queue
-(`stage-release` and `release-captain`) and the working rules in `.claude/rules/factory.md`. Each
-project keeps its own data in `.claude/factory.json`, and `sync.ts` copies the factory into it.
+`.claude/hooks`, the `builder` agent, the `review` skill with its `reviewer` and `verifier` agents,
+the release queue (`stage-release` and `release-captain`) and the working rules in
+`.claude/rules/factory.md`. Each project keeps its own data in `.claude/factory.json`, and `sync.ts`
+copies the factory into it.
 
 ## Layout
 

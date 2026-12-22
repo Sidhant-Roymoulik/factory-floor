@@ -39,6 +39,10 @@ this skill (after a rebase that moved `HEAD`, a formatter's reformat or a round 
 the **quick check** it names. CI runs the full check on every push, and step 8 waits for it. Stop
 and report on a failure. Don't commit around it.
 
+A `builder` that made the change has run the check its brief named and committed (steps 3 to 5).
+Have the first brief name the full check. If it passed and `HEAD` is still the builder's commit, go
+to step 6 once you have read the diff and step 2 holds.
+
 ## 4. Stage explicit paths
 
 ```sh
