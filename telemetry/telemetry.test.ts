@@ -1097,7 +1097,17 @@ describe("metrics", () => {
     const wholeSession = { session: SESSION, share_from: 0, share_to: Number.MAX_SAFE_INTEGER };
     const t = timeline(db, wholeSession);
     assert.equal(t.working.length, 1);
-    assert.equal(t.waiting.length, 2);
+    // Both of the fixture's permission checks were settled by config, so neither waited on anyone.
+    assert.equal(t.waiting.length, 0);
+    const waitingFor = (source: string | null) => {
+      db.prepare(
+        "UPDATE spans SET attrs = json_set(attrs, '$.source', ?) WHERE name = 'claude_code.tool.blocked_on_user'",
+      ).run(source);
+      return timeline(db, wholeSession).waiting.length;
+    };
+    for (const source of ["user_temporary", "user_permanent", "user_reject", "user_abort"])
+      assert.equal(waitingFor(source), 2, source);
+    for (const source of ["config", "hook", null]) assert.equal(waitingFor(source), 0, `${source}`);
     assert.deepEqual(
       t.subagents.map((s) => s.attrs.subagent_type),
       ["general-purpose"],
