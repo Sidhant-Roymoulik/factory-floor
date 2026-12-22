@@ -31,27 +31,11 @@ flowchart TD
 `FACTORY_TELEMETRY_URL` and the collector's network secret; without them, say so and stop. `R` is
 `repos/` and then `repo` from `.claude/factory.json`. Times are epoch milliseconds.
 
-A factory PR has **landed** when `gh api $R/pulls/<N>` shows it merged, or closed after the release
-captain pushed it to `main` (`release-captain` step 5), which GitHub doesn't mark merged. Its
-**landed commit** is:
+A factory PR has **landed** once it is merged. A landed PR's **sync time** is the committer date, in
+epoch ms, of the last commit touching `.claude/factory.lock` as of its merge
+(`gh api $R/pulls/<N> --jq .merge_commit_sha`):
 
-- **Merged** (`merged_at` is set): its `merge_commit_sha`.
-- **Closed, `merged_at` null:** the sha this prints, from the captain's comment (`release-captain`
-  step 6):
-
-  ```sh
-  gh api "$R/issues/<N>/comments?per_page=100" --jq '[.[] | select(.author_association == "OWNER")
-    | .body | capture("^Landed on main as (?<sha>[0-9a-f]{7,40})").sha] | last // empty'
-  ```
-
-  It counts only if `gh api "$R/compare/main...<sha>" --jq .status` prints `behind` or `identical`,
-  so the commit is on `main`. No sha, or any other answer: the PR was dropped, not landed. Never use
-  this PR's `merge_commit_sha`, which isn't a commit on `main`.
-
-A landed PR's **sync time** is the committer date, in epoch ms, of the last commit touching
-`.claude/factory.lock` as of its landed commit:
-
-`gh api "$R/commits?path=.claude/factory.lock&sha=<landed commit>&per_page=1" --jq '.[0].commit.committer.date'`
+`gh api "$R/commits?path=.claude/factory.lock&sha=<merge_commit_sha>&per_page=1" --jq '.[0].commit.committer.date'`
 
 "After" a fix or a lift is measured from it, never from `merged_at`: in factory-floor the PR's own
 commits sync the factory, and GitHub stamps them just before `merged_at`, so that repo's later

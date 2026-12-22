@@ -39,8 +39,7 @@ node -p 'require("./package.json").version'
 - **A bump that `main` already reached** (another PR landed the same version first): renumber it,
   keeping its kind. A minor (`0.x.0`) becomes `main`'s next minor, a patch `main`'s next patch: set
   it with `npm version <new> --no-git-tag-version` (it updates `package-lock.json` too), name the
-  new version in the PR body's **Version** line, and commit "Bump to <new> after #<landed PR>". This
-  changes the tree, so land with `git push` (step 5).
+  new version in the PR body's **Version** line, and commit "Bump to <new> after #<landed PR>".
 - **A bump with nothing synced** changed: send it back; it would tag a release that ships nothing.
 
 ## Confirm prod
