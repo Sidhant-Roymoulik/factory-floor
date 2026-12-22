@@ -669,6 +669,25 @@ describe("metrics", () => {
     assert.equal(t.permissionAsks, 1);
     cleanup();
   });
+
+  it("reads a session's timeline facts from an index alone, never another session's rows", () => {
+    const { db, cleanup } = tempDb();
+    const ran: string[] = [];
+    const spy = {
+      prepare: (sql: string) => {
+        ran.push(sql);
+        return db.prepare(sql);
+      },
+    } as unknown as DatabaseSync;
+    timeline(spy, SESSION);
+    const facts = ran.filter((sql) => sql.includes("FROM events"));
+    assert.equal(facts.length, 3);
+    for (const sql of facts) {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(SESSION) as Row[];
+      assert.match(plan[0].detail, /USING COVERING INDEX \w+ \(session=\? AND name=\?\)/, sql);
+    }
+    cleanup();
+  });
 });
 
 describe("query", () => {
