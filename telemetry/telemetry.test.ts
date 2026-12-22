@@ -133,14 +133,17 @@ function addPr(
   ).run(repo, number, `PR ${number}`, session, t0 - 1000, t0, t0);
 }
 
-function addFix(db: DatabaseSync, number: number, tag: string, syncedAt: number | null) {
+function addFix(
+  db: DatabaseSync,
+  number: number,
+  tag: string,
+  syncedAt: number | null,
+  mergedAt = syncedAt,
+) {
   addPr(db, { number });
-  db.prepare("UPDATE prs SET fix_tag = ?, fix_synced_at = ?, url = ? WHERE number = ?").run(
-    tag,
-    syncedAt,
-    `https://github.com/example/demo/pull/${number}?a&"b`,
-    number,
-  );
+  db.prepare(
+    "UPDATE prs SET fix_tag = ?, fix_synced_at = ?, merged_at = ?, url = ? WHERE number = ?",
+  ).run(tag, syncedAt, mergedAt, `https://github.com/example/demo/pull/${number}?a&"b`, number);
 }
 
 function pull(overrides: Row = {}): Row {
@@ -472,6 +475,7 @@ describe("verdicts", () => {
           scored_since_fix: 3,
           fix_number: null,
           fix_url: null,
+          fix_synced_at: null,
         },
       ],
     );
@@ -598,10 +602,12 @@ describe("fixes", () => {
       CREATE TABLE sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
       INSERT INTO prs VALUES ('${REPO}', 7, 'A fix', 'u', NULL, NULL, 0, NULL, ${merged},
         'abc123', 42, 42, 0, 'merged', ${merged});
-      INSERT INTO sync VALUES ('${REPO}', ${merged + DAY});`);
+      INSERT INTO sync VALUES ('${REPO}', ${merged + DAY}), ('example/stale', 5);`);
     old.close();
 
     const db = openDb(path);
+    const syncedAt = db.prepare("SELECT synced_at FROM sync WHERE repo = ?");
+    assert.equal((syncedAt.get("example/stale") as Row).synced_at, 5, "never moves forward");
     await syncRepo(db, fakeGitHub({ pulls, commits: lock, calls }), REPO, merged + 2 * DAY);
     assert.equal(
       calls.filter((c) => c.includes("/events")).length,
@@ -615,7 +621,7 @@ describe("fixes", () => {
     db.close();
     const again = openDb(path);
     assert.equal(
-      (again.prepare("SELECT synced_at FROM sync").get() as Row).synced_at,
+      (again.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(REPO) as Row).synced_at,
       merged + 2 * DAY,
     );
     again.close();
@@ -1316,6 +1322,11 @@ describe("dashboard", () => {
     );
     score(200, [], t0);
     assert.match(fix(render(db, "/improve", view())) ?? "", /#50<\/a> merged<\/span>/);
+    addFix(db, 51, "fixed", null, t0 + 1);
+    assert.match(
+      render(db, "/improve", view()),
+      /"num">2 of 13<\/span>.*?#51<\/a> merged, date unknown<\/span>/,
+    );
     cleanup();
   });
 

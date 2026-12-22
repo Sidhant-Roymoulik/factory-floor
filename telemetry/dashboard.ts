@@ -361,8 +361,9 @@ ${tableCard(
 
 function fixCell(p: Pattern) {
   if (!p.fix_url) return "none";
-  const measuring = p.scored_since_fix < MEASURED ? ", measuring" : "";
-  return `<a href="${esc(p.fix_url)}" style="font-weight:600">#${p.fix_number}</a> merged${measuring}`;
+  const undated = p.fix_synced_at == null;
+  const note = undated ? ", date unknown" : p.scored_since_fix < MEASURED ? ", measuring" : "";
+  return `<a href="${esc(p.fix_url)}" style="font-weight:600">#${p.fix_number}</a> merged${note}`;
 }
 
 function patternsTable(rows: Pattern[]) {

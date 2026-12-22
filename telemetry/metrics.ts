@@ -211,6 +211,7 @@ export type Pattern = {
   scored_since_fix: number;
   fix_number: number | null;
   fix_url: string | null;
+  fix_synced_at: number | null;
 };
 
 // Mirrors "Measured" in improve/loop.md, that number's home; a test holds the two equal.
@@ -220,10 +221,11 @@ export const MEASURED = 10;
 export function patterns(db: DatabaseSync) {
   return db
     .prepare(
-      // SQLite takes the bare number and url from the row that holds the max.
-      `WITH fixes AS (SELECT fix_tag AS tag, number, url, max(fix_synced_at) AS synced_at
-         FROM prs WHERE fix_synced_at IS NOT NULL GROUP BY fix_tag)
+      // SQLite takes the bare columns from the row that holds the max.
+      `WITH fixes AS (SELECT fix_tag AS tag, number, url, fix_synced_at AS synced_at,
+         max(merged_at) FROM prs WHERE merged_at IS NOT NULL GROUP BY fix_tag)
        SELECT p.tag, p.sessions, p.repos, f.number AS fix_number, f.url AS fix_url,
+         f.synced_at AS fix_synced_at,
          (SELECT count(DISTINCT s.session) FROM verdicts v JOIN scored s USING (repo, number)
            WHERE v.tag = p.tag AND coalesce(s.synced_at, 0) >= coalesce(f.synced_at, 0)) AS since_fix,
          CASE WHEN f.synced_at IS NULL THEN p.scored ELSE (SELECT count(DISTINCT session)
