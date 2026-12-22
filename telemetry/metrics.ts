@@ -185,11 +185,12 @@ export function timeline(
   const share = [session, share_from, share_to];
   const spans = db
     .prepare(
-      `SELECT name, start, end, attrs FROM spans WHERE session = ? AND end > ? AND start <= ?
+      `SELECT name, max(start, :from) AS start, min(end, :to) AS end, attrs
+       FROM spans WHERE session = :session AND end > :from AND start <= :to
          AND name IN ('claude_code.interaction', 'claude_code.tool.blocked_on_user', 'claude_code.tool')
        ORDER BY start`,
     )
-    .all(...share)
+    .all({ session, from: share_from, to: share_to })
     .map((s): Span => ({ ...(s as Omit<Span, "attrs">), attrs: JSON.parse(s.attrs as string) }));
   const tools = db
     .prepare(
