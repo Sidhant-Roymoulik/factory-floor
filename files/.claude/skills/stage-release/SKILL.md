@@ -103,9 +103,9 @@ Once the PR is open, rebase again only if it is sent back for a conflict. That r
 ## 7. Pay what the change owes
 
 `node .claude/hooks/owed.mts --print` lists it and the change's tier. Pay it on the pushed PR, each
-part shown in the chat. A captain doesn't redo the review unless its rebase changes code. The tier
-comes from the rules, never from this session: you may hold a change for the user's look, never skip
-one the tier asks for.
+part shown in the chat. A captain reviews again only when it adds a commit of its own
+(`release-captain` step 3). The tier comes from the rules, never from this session: you may hold a
+change for the user's look, never skip one the tier asks for.
 
 - **Reviewers:** a `review` report from each one listed. Check, commit and push each round of fixes
   before the next pass, pushing as in step 6.
@@ -165,16 +165,18 @@ to merge". Never push to `main` or watch a deploy.
 A PR comes back when the captain sends it back (it removes the label and comments on the PR what
 failed, and a cloud session also gets the text as a direct message) or, with no captain, when the
 owner asks for changes on it. A local session sees either only when the user brings it back. Fix it
-here, after `git pull --rebase origin <branch>` (the captain may have added a commit), then check,
-commit and push to the same branch. Pay what it owes again if the fix changed reviewed code, then
-redo step 8.
+here. If the captain added a commit to the branch, take it first:
+`git pull --rebase origin <branch>`, or on `main`
+`git fetch origin <branch> && git cherry-pick FETCH_HEAD`, whose push then needs
+`--force-with-lease`. Then check, commit and push to the same branch. Pay what it owes again if the
+fix changed reviewed code, then redo step 8.
 
 It has landed when the captain's message says the PR landed and prod answered, or, with no captain,
-when the owner merges it. Until then a merged or closed PR hasn't shipped: its deploy can still fail
-or be rolled back. A local session is archived by the desktop app's auto-archive setting. A cloud
-session stays until the PR has landed; then, if `git status --porcelain` and `git log @{u}..` are
-both empty, call `archive_session` with this session's id (`get_session` gives it). The landing is
-the user's instruction to archive. Otherwise don't: tell the user what is unpushed. If the captain's
+when the owner merges it. Until then a merged PR hasn't shipped: its deploy can still fail or be
+rolled back. A local session is archived by the desktop app's auto-archive setting. A cloud session
+stays until the PR has landed; then, if `git status --porcelain` and `git log @{u}..` are both
+empty, call `archive_session` with this session's id (`get_session` gives it). The landing is the
+user's instruction to archive. Otherwise don't: tell the user what is unpushed. If the captain's
 message says the deploy failed, do what its comment says: a new PR from `main`. A PR closed without
 landing (the user dropped it): tell the user and wait.
 

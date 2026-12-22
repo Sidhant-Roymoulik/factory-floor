@@ -49,7 +49,7 @@ export function guardFor(config: Config) {
       `^(?:--all|--branches|--mirror|\\+?(?:\\S*:)?(?:refs\\/)?(?:heads\\/)?${main})$`,
     ),
     captainMerge: new RegExp(
-      `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=(?:rebase|squash|merge) -f sha=([0-9a-f]{40})$`,
+      `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=rebase -f sha=([0-9a-f]{40})$`,
     ),
     allow: config.guard.allowCommands.map((a) => ({ re: new RegExp(a.pattern), reason: a.reason })),
   };
