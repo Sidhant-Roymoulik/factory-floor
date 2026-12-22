@@ -60,11 +60,11 @@ needs, are in the README's "Getting started".
 - **`settings.json`:** sync owns `hooks` and `autoCompactWindow`. The hooks are this repo's
   `hooks.json`, then the project's own `hooks` from `factory.json`, appended per event. Every other
   key (`permissions`, `model`, …) belongs to the project.
+- **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
+  sync names any hook it drops.
 - **`autoCompactWindow`:** `sync.ts` holds the value and overwrites a project's own. The size saved
   to the owner's account doesn't reach a session another session starts (a captain, the loop), which
   otherwise compacts far later.
-- **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
-  sync names any hook it drops.
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
   it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
