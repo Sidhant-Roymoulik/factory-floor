@@ -86,7 +86,7 @@ test("only a captain's merge skips the ask, never its push to main", () => {
     gate(
       command,
       () => branch,
-      () => tier,
+      (at) => (at === sha ? tier : "go-ahead"),
       guard,
     ) !== null;
   assert.equal(asks(merge), false);

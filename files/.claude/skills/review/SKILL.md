@@ -9,7 +9,9 @@ allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 A change owes a review of its diff since the default branch, by the reviewers `owed.mts --print`
 lists. Show it in the chat before the PR is labeled `ready-to-ship` (`stage-release` step 7). Run it
 on the draft PR once every commit is pushed: `git status --short` is clean, and `git rev-parse HEAD`
-equals the PR's head commit. Each reviewer covers one concern the checks can't judge.
+equals the PR's head commit. The release captain instead runs it on its unpushed `ship/<N>`, and
+sends a confirmed or unverified finding back rather than fixing it (`release-captain` step 3). Each
+reviewer covers one concern the checks can't judge.
 
 ## 1. Run the reviewers
 
