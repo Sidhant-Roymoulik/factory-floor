@@ -136,8 +136,8 @@ change for the user's look, never skip one the tier asks for.
    result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
    push, and pay again what the fix owes (step 7).
 
-3. Mark it ready (a cloud session with no captain leaves it a draft: "In a cloud container"). With a
-   captain, label it too. With none, leave the label off: the owner merges.
+3. Mark it ready, then, with a captain, label it: the captain sends back a draft. With none, leave
+   the label off: the owner merges.
 
    ```sh
    gh pr ready <N>
@@ -181,19 +181,18 @@ landing (the user dropped it): tell the user and wait.
 
 ## In a cloud container
 
-GraphQL is refused, so `gh pr` fails. Use REST. With a captain, open the PR non-draft (marking a
-draft ready is GraphQL only): the missing label keeps it off the queue. With no captain, nothing
-would keep the owner from merging it early, so open it as a draft (add `-F draft=true` below), and
-at step 8 tell the user it is ready to mark ready and merge.
+GraphQL is refused, so `gh pr` fails. Use REST, in place of each `gh pr` command above. The `ccr`
+path is the cloud proxy's own, not GitHub's.
 
 ```sh
 R=repos/<repo>                                             # repo in .claude/factory.json
 B="$(git rev-parse --git-dir)/PR_BODY_TMP"
-gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" --jq .number   # no captain: add -F draft=true
+gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
 gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
-gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, the label (with a captain): instead of both commands
+gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
+gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)
 ```
 
 # The project's steps
