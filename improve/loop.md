@@ -3,11 +3,11 @@
 The weekly self-improvement loop. A scheduled task sends "follow improve/loop.md" each week to one
 persistent cloud session, titled "Self-improvement loop", started on factory-floor with every other
 project attached by `add_repo`. The session must be persistent: a session a scheduled task starts
-has no repositories and no `add_repo`, so `gh api` fails with 403. The task list's "run now" starts
-such a session, so test by sending the task's prompt to this one. The scheduled message is the
-owner's standing instruction to run every step here, the collector writes and the PRs included. The
-session scores finished sessions from every project, finds failures that recur across sessions, and
-opens a factory PR for each of the biggest, up to a weekly limit (step 6), plus a revert of a
+has no `list_events`, `create_session` or `send_message`, so it can't read transcripts, start a PR's
+session or message another. Test by sending the task's prompt to this one. The scheduled message is
+the owner's standing instruction to run every step here, the collector writes and the PRs included.
+The session scores finished sessions from every project, finds failures that recur across sessions,
+and opens a factory PR for each of the biggest, up to a weekly limit (step 6), plus a revert of a
 measured fix that didn't lower its failure's rate (step 5). It also lifts at most one passage from
 projects' `.local.md` files into the factory, and removes it from each project that has synced it
 (step 7). It decides each PR; a session of its own writes it ("A PR's own session"). "Dry run" in
