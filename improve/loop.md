@@ -31,6 +31,15 @@ flowchart TD
 `FACTORY_TELEMETRY_URL` and the collector's network secret; without them, say so and stop. `R` is
 `repos/` and then `repo` from `.claude/factory.json`. Times are epoch milliseconds.
 
+A merged factory PR's **sync time** is the committer date, in epoch ms, of the last commit touching
+`.claude/factory.lock` as of its merge (`gh api $R/pulls/<N> --jq .merge_commit_sha`):
+
+`gh api "$R/commits?path=.claude/factory.lock&sha=<merge_commit_sha>&per_page=1" --jq '.[0].commit.committer.date'`
+
+"After" a fix or a lift is measured from it, never from `merged_at`: in factory-floor the PR's own
+commits sync the factory, and GitHub stamps them just before `merged_at`, so that repo's later
+sessions would count as before it.
+
 The numbers the loop runs on, and their only home:
 
 - **Recurring:** a tag in at least **5** distinct sessions since its last fix gets a PR.
@@ -119,7 +128,7 @@ step 5 defines it:
 ```sql
 select count(distinct s.session) as sessions from scored s
 join verdicts v using (repo, number)
-where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <merged_at of its latest merged fix, or 0>
+where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <sync time of its latest merged fix, or 0>
 ```
 
 A tag is **eligible** when those sessions reach the recurring number and it has no open fix PR and
@@ -132,8 +141,8 @@ sessions, projects, and eligible or its fix PR. A dry run stops here and reports
 
 ## 5. Measure merged fixes
 
-For each merged `factory-improvement` PR with no comment starting `Measured:`, take its tag and
-`merged_at` as `<fix>`:
+For each merged `factory-improvement` PR with no comment starting `Measured:`, take its tag, and its
+sync time as `<fix>`:
 
 ```sql
 select s.synced_at >= <fix> as after, count(distinct s.session) as sessions,
@@ -142,8 +151,8 @@ select s.synced_at >= <fix> as after, count(distinct s.session) as sessions,
 from scored s where s.synced_at is not null group by after
 ```
 
-A run counts as after the fix once its project synced the factory after the merge. Once the sessions
-after reach the **Measured** number, comment on the fix PR once:
+A run counts as after the fix when its project's last sync before it is at or after the fix's sync
+time. Once the sessions after reach the **Measured** number, comment on the fix PR once:
 
 > Measured: `<tag>` in <hits> of <sessions> sessions before the fix (<rate>), <hits> of <sessions>
 > after (<rate>).
@@ -176,8 +185,8 @@ session"), on branch `claude/factory-revert-<N>`. The prompt carries the change 
 `Factory revert: <the fix's title after "Factory fix: ">`. The body starts with `Reverts: #<N>`,
 `Tag: <tag>` and a link to the fix's `Measured:` comment. The label is `factory-revert`, not
 `factory-improvement`, so this step never measures it. Step 4 holds the tag while the revert is
-open; once it merges, the tag's sessions still count from the reverted fix's merge, so the tag can
-come back and its next fix says what the reverted one tried.
+open; once it merges, the tag's sessions still count from the reverted fix's sync time, so the tag
+can come back and its next fix says what the reverted one tried.
 
 ## 6. Propose fixes
 
@@ -221,10 +230,9 @@ adds to the factory. Some of it isn't the project's at all: a rule any project w
 same rule written in two projects. That belongs in the factory, once.
 
 1. **Remove what was lifted.** For each merged `factory-lift` PR with no comment starting
-   `Removed:`, and each project its `Lifted from:` line names: once the project has synced after the
-   merge
+   `Removed:`, and each project its `Lifted from:` line names: once the project has synced the lift
    (`gh api "repos/<repo>/commits?path=.claude/factory.lock&per_page=1" --jq '.[0].commit.committer.date'`
-   is at or after `merged_at`) and has no removal PR
+   is at or after the lift's sync time) and has no removal PR
    (`gh api "repos/<repo>/pulls?state=all&head=<owner>:claude/factory-lift-<N>" --jq '.[].html_url'`
    prints none), start a session on that project ("A PR's own session"), on branch
    `claude/factory-lift-<N>`. The change deletes the passage from that `.local.md` (the file too, if
