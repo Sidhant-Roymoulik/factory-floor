@@ -62,19 +62,31 @@ const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
 const params = (from: number, repo: Range["repo"]): Record<string, SQLInputValue> =>
   repo ? { from, repo } : { from };
 
+// Cost and prompts are a PR's share of its session. A share ends when the PR merges or the session's
+// next PR opens, whichever is first, and the next PR's begins there, so no spend counts twice; the
+// last PR's never ends. Prompts are null, not 0, where the share has no telemetry.
 export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
     .prepare(
       `WITH bounded AS (SELECT p.*, COALESCE((SELECT MAX(q.created_at) FROM prs q
-          WHERE q.session = p.session AND q.created_at < p.created_at), 0) AS previous_pr_at
+          WHERE q.session = p.session AND q.created_at < p.created_at), 0) AS previous_pr_at,
+          COALESCE((SELECT MIN(COALESCE(q.merged_at, p.created_at), p.created_at) FROM prs q
+          WHERE q.session = p.session AND q.created_at < p.created_at
+          ORDER BY q.created_at DESC LIMIT 1), 0) AS share_from,
+          COALESCE((SELECT MIN(p.merged_at, q.created_at) FROM prs q
+          WHERE q.session = p.session AND q.created_at > p.created_at
+          ORDER BY q.created_at LIMIT 1), ${Number.MAX_SAFE_INTEGER}) AS share_to
         FROM prs p WHERE merged_at >= :from ${repoClause(repo)})
       SELECT p.*,
         (SELECT MIN(ts) FROM events e WHERE e.session = p.session AND e.ts > p.previous_pr_at) AS started_at,
-        (SELECT SUM(MIN(ts - prev, ${IDLE})) FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS prev
+        (SELECT SUM(CASE WHEN ts - prev > ${IDLE} THEN 0 ELSE ts - prev END) FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS prev
           FROM events e WHERE e.session = p.session AND e.ts > p.previous_pr_at AND e.ts <= p.created_at)) AS active,
-        (SELECT SUM(value) FROM points pt WHERE pt.session = p.session AND pt.metric = '${COST}') AS cost,
-        CASE WHEN p.session IS NULL THEN NULL ELSE
-          (SELECT COUNT(*) FROM events e WHERE e.session = p.session AND e.name = 'user_prompt') END AS prompts
+        (SELECT SUM(value) FROM points pt WHERE pt.session = p.session AND pt.metric = '${COST}'
+          AND pt.ts > p.share_from AND pt.ts <= p.share_to) AS cost,
+        CASE WHEN EXISTS (SELECT 1 FROM events e WHERE e.session = p.session
+            AND e.ts > p.share_from AND e.ts <= p.share_to) THEN
+          (SELECT COUNT(*) FROM events e WHERE e.session = p.session AND e.name = 'user_prompt'
+            AND e.ts > p.share_from AND e.ts <= p.share_to) END AS prompts
       FROM bounded p ORDER BY merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
@@ -100,17 +112,26 @@ function spend(db: DatabaseSync, range: Range) {
   return [...bySession.values()];
 }
 
+// Whether a session shipped is asked of its PRs in every repo and at any time: one that ran in this
+// project may have merged its PR in another, or just before the range began.
+function sessionsWithPr(db: DatabaseSync, where: string) {
+  const rows = db.prepare(`SELECT DISTINCT session FROM prs WHERE ${where}`).all();
+  return new Set(rows.map((r) => r.session as string));
+}
+
 export function summary(
   db: DatabaseSync,
   { from, repo }: Range,
   prs = mergedPrs(db, { from, repo }),
 ) {
-  const shipped = new Set(prs.map((p) => p.session).filter(Boolean));
+  const shipped = sessionsWithPr(db, "merged_at IS NOT NULL");
+  const open = sessionsWithPr(db, "state = 'open'");
   const sessions = spend(db, { from, repo });
-  const total = sessions.reduce((sum, s) => sum + s.cost, 0);
-  const unshipped = sessions
-    .filter((s) => !shipped.has(s.session))
-    .reduce((sum, s) => sum + s.cost, 0);
+  const costOf = (some: Session[]) => some.reduce((sum, s) => sum + s.cost, 0);
+  const total = costOf(sessions);
+  const notShipped = sessions.filter((s) => !shipped.has(s.session));
+  const inOpenPrs = costOf(notShipped.filter((s) => open.has(s.session)));
+  const unshipped = costOf(notShipped.filter((s) => !open.has(s.session)));
   return {
     prs,
     merged: prs.length,
@@ -120,6 +141,7 @@ export function summary(
     promptsPerPr: median(prs.map((p) => p.prompts)),
     total,
     unshipped,
+    inOpenPrs,
     stages: {
       working: median(prs.map((p) => p.stages.working)),
       review: median(prs.map((p) => p.stages.review)),

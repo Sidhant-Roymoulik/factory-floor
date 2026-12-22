@@ -221,7 +221,7 @@ function kpis(tiles: [string, string, string][]) {
 }
 
 const headline = (s: Summary): [string, string, string][] => [
-  ["Cost per merged PR", usd(s.costPerPr), "median, estimated"],
+  ["Cost per merged PR", usd(s.costPerPr), "median, estimated, sessions split by PR"],
   ["Lead time", duration(s.lead), "median, active work + PR → deployed"],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
@@ -469,6 +469,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
       s.prs.filter((p) => p.repo === repo),
     ),
   }));
+  const noProject = s.unshipped - perRepo.reduce((sum, { s: r }) => sum + r.unshipped, 0);
   const leadRows: [string, Summary][] = [
     [scope(ctx), s],
     ...(ctx.repo
@@ -487,11 +488,13 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/metrics", `Metrics, last ${ctx.days} days`, `${scope(ctx)}. Spend figures are estimates at API prices, not your bill.`)}
 ${kpis([
   ...headline(s).slice(0, 3),
-  ["Prompts per PR", num(s.promptsPerPr), "your messages, median"],
+  ["Prompts per PR", num(s.promptsPerPr), "median, automated messages included"],
   [
     "Spend never shipped",
     usd(s.unshipped),
-    s.total ? `${pct(s.unshipped / s.total)} of all spend` : "no spend yet",
+    s.total
+      ? `${pct(s.unshipped / s.total)} of all spend, plus ${usd(s.inOpenPrs)} in open PRs`
+      : "no spend yet",
   ],
 ])}
 <div class="row2"><section class="card wide"><h2>Lead time by stage, median per merged PR</h2>${legend()}
@@ -556,6 +559,9 @@ ${
             usd(r.unshipped),
           ]),
         ),
+        noProject >= 0.005
+          ? `Sessions with no project hold another ${usd(noProject)} of unshipped spend.`
+          : "",
       )
 }`;
 }
