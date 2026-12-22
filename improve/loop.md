@@ -19,7 +19,7 @@ flowchart TD
   S --> V[("scored + verdicts")]
   V --> P{"Same tag in enough sessions<br/>since its last fix?"}
   P -- yes --> F["New session per tag, up to the weekly limit:<br/>factory PR citing every case"]
-  F --> M["After the merge: rate before vs after"]
+  F --> M["After a project syncs it: rate before vs after"]
   M --> P
   M -- "not lower" --> X["New session: PR reverting the fix"]
   L["Every project's .local.md"] --> G{"Belongs in the factory?"}
