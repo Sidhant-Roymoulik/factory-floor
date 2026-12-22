@@ -31,10 +31,26 @@ flowchart TD
 `FACTORY_TELEMETRY_URL` and the collector's network secret; without them, say so and stop. `R` is
 `repos/` and then `repo` from `.claude/factory.json`. Times are epoch milliseconds.
 
-A merged factory PR's **sync time** is the committer date, in epoch ms, of the last commit touching
-`.claude/factory.lock` as of its merge (`gh api $R/pulls/<N> --jq .merge_commit_sha`):
+A factory PR has **landed** when `gh api $R/pulls/<N>` shows it merged, or closed after the release
+captain pushed it to `main` (`release-captain` step 5), which GitHub doesn't mark merged. Its
+**landed commit** is:
 
-`gh api "$R/commits?path=.claude/factory.lock&sha=<merge_commit_sha>&per_page=1" --jq '.[0].commit.committer.date'`
+- **Merged** (`merged_at` is set): its `merge_commit_sha`.
+- **Closed, `merged_at` null:** the sha this prints, from the captain's comment:
+
+  ```sh
+  gh api "$R/issues/<N>/comments?per_page=100" --jq '[.[] | select(.author_association == "OWNER")
+    | .body | capture("^Landed on main as (?<sha>[0-9a-f]{7,40})").sha] | last // empty'
+  ```
+
+  It counts only if `gh api "$R/compare/main...<sha>" --jq .status` prints `behind` or `identical`,
+  so the commit is on `main`. No sha, or any other answer: the PR was dropped, not landed. Never use
+  this PR's `merge_commit_sha`, which isn't a commit on `main`.
+
+A landed PR's **sync time** is the committer date, in epoch ms, of the last commit touching
+`.claude/factory.lock` as of its landed commit:
+
+`gh api "$R/commits?path=.claude/factory.lock&sha=<landed commit>&per_page=1" --jq '.[0].commit.committer.date'`
 
 "After" a fix or a lift is measured from it, never from `merged_at`: in factory-floor the PR's own
 commits sync the factory, and GitHub stamps them just before `merged_at`, so that repo's later
@@ -122,13 +138,13 @@ select * from patterns order by sessions desc
 ```
 
 The fixes: `gh api "$R/issues?labels=factory-improvement&state=all&per_page=100"`. Each PR body has
-a `Tag:` line. A tag's sessions are those since its latest merged fix (0 when it has none), after as
+a `Tag:` line. A tag's sessions are those since its latest landed fix (0 when it has none), after as
 step 5 defines it:
 
 ```sql
 select count(distinct s.session) as sessions from scored s
 join verdicts v using (repo, number)
-where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <sync time of its latest merged fix, or 0>
+where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <sync time of its latest landed fix, or 0>
 ```
 
 A tag is **eligible** when those sessions reach the recurring number and it has no open fix PR and
@@ -139,9 +155,9 @@ number doesn't say which step it was once the skill changes.
 Show the patterns as a table: tag, sessions (all time, and since its last fix), share of scored
 sessions, projects, and eligible or its fix PR. A dry run stops here and reports.
 
-## 5. Measure merged fixes
+## 5. Measure landed fixes
 
-For each merged `factory-improvement` PR with no comment starting `Measured:`, take its tag, and its
+For each landed `factory-improvement` PR with no comment starting `Measured:`, take its tag, and its
 sync time as `<fix>`:
 
 ```sql
@@ -162,7 +178,7 @@ End it with the footer the session's instructions give for GitHub comments. If t
 
 **Revert a fix that didn't help:** a rule that doesn't prevent its failure is only more for every
 session to read. The reverts: `gh api "$R/issues?labels=factory-revert&state=all&per_page=100"`,
-each with `Reverts: #<N>` and `Tag:` lines. A merged fix is **revertible** when its `Measured:`
+each with `Reverts: #<N>` and `Tag:` lines. A landed fix is **revertible** when its `Measured:`
 comment puts the rate after at or above the rate before, no revert names it, and it has no comment
 starting `Revert blocked:`. Take the oldest revertible fix, one a run; the rest wait, since reverts
 branched from the same `main` can collide. Try undoing the fix's changes under `files/` in a
@@ -185,7 +201,7 @@ session"), on branch `claude/factory-revert-<N>`. The prompt carries the change 
 `Factory revert: <the fix's title after "Factory fix: ">`. The body starts with `Reverts: #<N>`,
 `Tag: <tag>` and a link to the fix's `Measured:` comment. The label is `factory-revert`, not
 `factory-improvement`, so this step never measures it. Step 4 holds the tag while the revert is
-open; once it merges, the tag's sessions still count from the reverted fix's sync time, so the tag
+open; once it lands, the tag's sessions still count from the reverted fix's sync time, so the tag
 can come back and its next fix says what the reverted one tried.
 
 ## 6. Propose fixes
@@ -229,7 +245,7 @@ A project's `.local.md` files (under `.claude/project/`, CLAUDE.md "A project's 
 adds to the factory. Some of it isn't the project's at all: a rule any project would want, or the
 same rule written in two projects. That belongs in the factory, once.
 
-1. **Remove what was lifted.** For each merged `factory-lift` PR with no comment starting
+1. **Remove what was lifted.** For each landed `factory-lift` PR with no comment starting
    `Removed:`, and each project its `Lifted from:` line names: once the project has synced the lift
    (`gh api "repos/<repo>/commits?path=.claude/factory.lock&per_page=1" --jq '.[0].commit.committer.date'`
    is at or after the lift's sync time) and has no removal PR
