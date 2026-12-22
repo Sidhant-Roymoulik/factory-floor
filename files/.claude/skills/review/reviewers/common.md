@@ -50,7 +50,8 @@ defect that was there before this diff as pre-existing; it is fixed in this chan
 
 ## Output
 
-Your section is merged with the others into one report the user reads, so the shape matters:
+The user reads a summary of every reviewer's findings, drawn from your section, so the shape
+matters:
 
 - One `## <your reviewer name>` heading. Use `###` for any subheadings, because a second `##` reads
   as another reviewer's section.
