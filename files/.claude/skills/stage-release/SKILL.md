@@ -108,8 +108,8 @@ part shown in the chat. A captain reviews again only when it adds a commit of it
 (`release-captain` step 3). The tier comes from the rules, never from this session: you may hold a
 change for the user's look, never skip one the tier asks for.
 
-- **Reviewers:** a `review` report from each one listed. Check, commit and push each round of fixes
-  before the next pass, pushing as in step 6.
+- **Reviewers:** a `review` by each one listed. Check, commit and push each round of fixes before
+  the next pass, pushing as in step 6.
 - **Proof**, when the project's `## Proof` says one is owed: run on the pushed commit, every check
   passing and at least one failing without the change (a refactor: none may). When a look reviewer
   is listed it shows every affected screen at each of the project's widths (`owed.proofWidths` in
