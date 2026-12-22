@@ -670,7 +670,7 @@ describe("metrics", () => {
     cleanup();
   });
 
-  it("reads a session's timeline facts from an index alone, never another session's rows", () => {
+  it("reads the Runs page's session facts from an index alone, never another session's rows", () => {
     const { db, cleanup } = tempDb();
     const ran: string[] = [];
     const spy = {
@@ -679,13 +679,17 @@ describe("metrics", () => {
         return db.prepare(sql);
       },
     } as unknown as DatabaseSync;
+    const plan = (sql: string) =>
+      (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Row[]).map((r) => r.detail);
+    const byFacts = /USING COVERING INDEX events_facts \(session=\? AND name=\?\)/;
     timeline(spy, SESSION);
     const facts = ran.filter((sql) => sql.includes("FROM events"));
     assert.equal(facts.length, 3);
-    for (const sql of facts) {
-      const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(SESSION) as Row[];
-      assert.match(plan[0].detail, /USING COVERING INDEX \w+ \(session=\? AND name=\?\)/, sql);
-    }
+    for (const sql of facts) assert.match(plan(sql)[0], byFacts, sql);
+    ran.length = 0;
+    mergedPrs(spy, { from: 0 });
+    assert.equal(ran.length, 1);
+    assert.equal(plan(ran[0]).filter((d) => byFacts.test(d)).length, 1);
     cleanup();
   });
 });

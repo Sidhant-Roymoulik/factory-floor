@@ -81,7 +81,7 @@ a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}.more{
 main{min-width:0;box-sizing:border-box;padding:28px 40px 48px;display:flex;flex-direction:column}
 .lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .card{border-top:1px solid var(--rule);padding:20px 0;display:flex;flex-direction:column;gap:12px;min-width:0}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));border-top:1px solid var(--rule)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));border-block:1px solid var(--rule);margin-bottom:-1px}
 .kpi{display:flex;flex-direction:column;gap:4px;padding:20px 20px 20px 0;min-width:0}.kpi+.kpi{border-left:1px solid var(--inner);padding-left:20px}.kpi .num{font-size:28px;font-weight:700;line-height:1.1}
 .note{font-size:12px;color:var(--muted);margin:0}
 .title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 24px;align-items:end;padding-bottom:20px}
@@ -96,10 +96,10 @@ main{min-width:0;box-sizing:border-box;padding:28px 40px 48px;display:flex;flex-
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}.sw{width:10px;height:10px;border-radius:3px}
 .meter{height:8px;background:var(--inner);border-radius:4px}.meter div{height:8px;background:var(--bar);border-radius:4px}.meter.warn div{background:var(--live)}
-.barrow{display:grid;grid-template-columns:minmax(0,min(240px,30%)) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
-.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap}th:first-child,td:first-child{padding-left:0}th:last-child,td:last-child{padding-right:0}tr[aria-current] td{background:var(--inner)}
-.facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:0}.facts .kpi{padding-block:4px}
+.barrow{display:grid;grid-template-columns:minmax(0,min(240px,42%)) minmax(0,1fr) 76px;gap:12px;align-items:center;font-size:13px}.barrow .num{text-align:right}
+.scroll{overflow-x:auto;margin-inline:-8px;padding-inline:8px}table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;padding:10px 12px;white-space:nowrap}td{padding:10px 12px;border-top:1px solid var(--inner);white-space:nowrap;text-wrap-style:balance}th:first-child,td:first-child{padding-left:0}th:last-child,td:last-child{padding-right:0}tr[aria-current] td{background:var(--inner)}tr[aria-current] td:first-child{box-shadow:-8px 0 var(--inner)}tr[aria-current] td:last-child{box-shadow:8px 0 var(--inner)}
+.facts{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-block:0;margin-bottom:0}.facts .kpi{padding-block:4px}
 .pill{font-size:13px;font-weight:600;white-space:nowrap}
 .info{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--live)}
 .rows{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);column-gap:20px}.rows>div{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;padding:10px 0;border-top:1px solid var(--inner);font-size:13px}.rows a:first-child{font-weight:600;font-size:14px}.rows .num{text-align:right;color:var(--muted)}.rows.two{grid-template-columns:minmax(0,1fr) repeat(2,auto)}.rows.four{grid-template-columns:minmax(0,1fr) repeat(4,auto)}
@@ -111,7 +111,7 @@ th{text-align:left;padding:10px 12px}td{padding:10px 12px;border-top:1px solid v
 tr.detail td{white-space:normal;padding:4px 0 16px;border-top:0}tr.detail .card{border:0;padding:12px 0 0}
 .detailhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.detailhead .facts{flex:1 1 400px}
 .lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
-.stagecell{min-width:180px}
+.stagecell{min-width:140px}
 .leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
