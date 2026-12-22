@@ -28,7 +28,6 @@ import {
   IDLE,
   inbox,
   leadOf,
-  LOOP_TITLE,
   loopPrs,
   MEASURED,
   median,
@@ -520,6 +519,8 @@ describe("fixes", () => {
       [{}, tag],
       [{ body: `Tag: ${tag}` }, tag],
       [{ body: `Tag: ${tag}\r\n\r\nx` }, tag],
+      [{ body: `- \`Tag: ${tag}\`\n- **Pattern:** x` }, tag],
+      [{ body: `\`Tag: ${tag}\n` }, null],
       [{ labels: [] }, null],
       [{ labels: undefined }, null],
       [{ labels: [{ name: "factory-revert" }] }, null],
@@ -556,17 +557,35 @@ describe("fixes", () => {
         [null, null],
       ],
     );
-    const updated = fixPull({ number: 1, updated_at: iso(t0 + 2 * DAY) });
-    await syncRepo(db, fakeGitHub({ pulls: [updated] }), REPO, t0 + 2 * DAY);
-    assert.equal(
-      (db.prepare("SELECT fix_synced_at AS at FROM prs WHERE number = 1").get() as Row).at,
-      null,
-      "a repo that never synced the factory has no sync time",
-    );
+    cleanup();
+  });
+
+  it("finishes a sync whose token can't read commits, and dates the fix on a later one", async () => {
+    const { db, cleanup } = tempDb();
+    const github = fakeGitHub({ pulls: [fixPull()], commits: lock });
+    const refused = async (path: string) => {
+      if (path.includes("/commits?")) throw new Error("403");
+      return github(path);
+    };
+    const fix = () => ({
+      ...db.prepare("SELECT fix_synced_at, deployed_at IS NOT NULL AS deployed FROM prs").get(),
+    });
+    await assert.rejects(syncRepo(db, refused, REPO, t0 + DAY), /403/);
+    assert.deepEqual(fix(), { fix_synced_at: null, deployed: 1 });
+    assert.equal((db.prepare("SELECT synced_at FROM sync").get() as Row).synced_at, t0 + DAY);
+    await syncRepo(db, fakeGitHub({ pulls: [], commits: [] }), REPO, t0 + 2 * DAY);
+    assert.equal(fix().fix_synced_at, null, "a repo that never synced the factory has none");
+    await syncRepo(db, fakeGitHub({ pulls: [], commits: lock }), REPO, t0 + 3 * DAY);
+    assert.equal(fix().fix_synced_at, t0 + 299_000);
     cleanup();
   });
 
   it("adds the columns to an old database and fills a fix merged before its last sync", async () => {
+    const merged = Date.parse("2026-12-21T23:04:00Z");
+    const calls: string[] = [];
+    const fix = fixPull({ merged_at: iso(merged), updated_at: iso(merged) });
+    const old8 = pull({ number: 8, updated_at: "2026-12-15T00:00:00Z" }); // before the loop
+    const pulls = [fix, old8];
     const dir = mkdtempSync(join(tmpdir(), "telemetry-"));
     const path = join(dir, "old.db");
     const old = new DatabaseSync(path);
@@ -577,13 +596,18 @@ describe("fixes", () => {
         send_backs INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
         updated_at INTEGER NOT NULL, PRIMARY KEY (repo, number));
       CREATE TABLE sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
-      INSERT INTO prs VALUES ('${REPO}', 7, 'A fix', 'u', NULL, NULL, 0, NULL, ${t0 + 300_000},
-        'abc123', 42, 42, 0, 'merged', ${t0 + 400_000});
-      INSERT INTO sync VALUES ('${REPO}', ${t0 + DAY});`);
+      INSERT INTO prs VALUES ('${REPO}', 7, 'A fix', 'u', NULL, NULL, 0, NULL, ${merged},
+        'abc123', 42, 42, 0, 'merged', ${merged});
+      INSERT INTO sync VALUES ('${REPO}', ${merged + DAY});`);
     old.close();
 
     const db = openDb(path);
-    await syncRepo(db, fakeGitHub({ pulls: [fixPull()], commits: lock }), REPO, t0 + 2 * DAY);
+    await syncRepo(db, fakeGitHub({ pulls, commits: lock, calls }), REPO, merged + 2 * DAY);
+    assert.equal(
+      calls.filter((c) => c.includes("/events")).length,
+      1,
+      "re-reads only the loop's time",
+    );
     assert.deepEqual(
       { ...db.prepare("SELECT fix_tag, fix_synced_at, deployed_at FROM prs").get() },
       { fix_tag: "blocked:guard:push-pipe", fix_synced_at: t0 + 299_000, deployed_at: 42 },
@@ -592,7 +616,7 @@ describe("fixes", () => {
     const again = openDb(path);
     assert.equal(
       (again.prepare("SELECT synced_at FROM sync").get() as Row).synced_at,
-      t0 + 2 * DAY,
+      merged + 2 * DAY,
     );
     again.close();
     rmSync(dir, { recursive: true, force: true });
@@ -601,7 +625,7 @@ describe("fixes", () => {
   it("counts a tag's sessions since its latest merged fix, and sorts by them", () => {
     const { db, cleanup } = tempDb();
     const scored: [string, number | null, string[]][] = [
-      ["s1", t0 - 1, ["fixed", "back", "never"]],
+      ["s1", t0 - 1, ["fixed", "back", "never", "a-rare"]],
       ["s2", null, ["fixed", "back", "never"]],
       ["s3", t0 - 1, ["fixed"]],
       ["s4", t0, ["back"]],
@@ -628,7 +652,8 @@ describe("fixes", () => {
       patterns(db).map((p) => [p.tag, p.since_fix, p.scored_since_fix, p.sessions, p.fix_number]),
       [
         ["never", 2, 5, 2, null],
-        ["back", 1, 2, 3, 52],
+        ["back", 1, 2, 3, 52], // ties a-rare since the fix, and leads it on all time
+        ["a-rare", 1, 5, 1, null],
         ["fixed", 0, 2, 3, 50],
       ],
     );
@@ -970,6 +995,7 @@ describe("dashboard", () => {
     addOpenPr(tmp.db, { number: 22, title: "Still working", updatedAt: t0 + DAY });
     addOpenPr(tmp.db, { number: 23, title: "Other project", readyAt: t0, repo: "example/other" });
     addOpenPr(tmp.db, { number: 24, title: "Factory fix: explain the blocked push" });
+    tmp.db.exec("UPDATE prs SET fix_tag = 'blocked:guard:push-pipe' WHERE number = 24");
     return tmp;
   }
   const view = (repo: string | null = null) => ({
@@ -1084,7 +1110,6 @@ describe("dashboard", () => {
       assert.ok(existsSync(new URL(`../${path}`, import.meta.url)), path);
     }
     const loop = readFileSync(new URL("../improve/loop.md", import.meta.url), "utf8");
-    assert.ok(loop.includes(`Title: \`${LOOP_TITLE} `), LOOP_TITLE);
     assert.ok(loop.includes(`Label: \`${FIX_LABEL}\``), FIX_LABEL);
     assert.ok(loop.includes(`judged once at least **${MEASURED}** sessions`), String(MEASURED));
   });

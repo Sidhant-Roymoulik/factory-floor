@@ -21,10 +21,11 @@ export function tierFromBody(body: string | null = "") {
   return (body ?? "").match(/\*\*Tier:\*\*\s*(auto|look|go-ahead)/i)?.[1].toLowerCase() ?? null;
 }
 
-// The failure a loop PR fixes: the `Tag: <tag>` line that starts its body.
+// The failure a loop PR fixes: the `Tag: <tag>` line that starts its body, bare or written as the
+// list item improve/loop.md shows.
 export function fixTag(pr: Gh) {
   if (!pr.labels?.some((l: Gh) => l.name === FIX_LABEL)) return null;
-  const tag = (pr.body ?? "").match(/^Tag: (\S+)\r?(?:\n|$)/)?.[1];
+  const tag = (pr.body ?? "").match(/^(?:- )?(`?)Tag: ([^\s`]+)\1\r?(?:\n|$)/)?.[2];
   return tag && TAG.test(tag) ? tag : null;
 }
 
@@ -96,11 +97,20 @@ async function changedPulls(get: Get, repo: string, since: number) {
 
 // When a merged fix reached its own repo: the last factory sync as of the merge. Never `merged_at`,
 // which GitHub records just after it stamps the PR's own commits (improve/loop.md).
-async function fixSyncedAt(get: Get, repo: string, mergeSha: SQLInputValue) {
-  const [last] = await get(
-    `/repos/${repo}/commits?path=.claude/factory.lock&sha=${mergeSha}&per_page=1`,
-  );
-  return time(last?.commit.committer.date);
+async function syncFixTimes(db: DatabaseSync, get: Get, repo: string) {
+  const fixes = db
+    .prepare(
+      `SELECT number, merge_sha FROM prs WHERE repo = ? AND fix_tag IS NOT NULL
+         AND merge_sha IS NOT NULL AND fix_synced_at IS NULL`,
+    )
+    .all(repo);
+  const store = db.prepare("UPDATE prs SET fix_synced_at = ? WHERE repo = ? AND number = ?");
+  for (const fix of fixes) {
+    const [last] = await get(
+      `/repos/${repo}/commits?path=.claude/factory.lock&sha=${fix.merge_sha}&per_page=1`,
+    );
+    store.run(time(last?.commit.committer.date), repo, fix.number as number);
+  }
 }
 
 const DEPLOY_WAIT = 3 * 86_400_000;
@@ -117,21 +127,16 @@ export async function syncRepo(
     (db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at as
       number | undefined) ?? 0;
   const upsert = db.prepare(`INSERT INTO prs (repo, number, title, url, session, tier, created_at,
-      ready_at, merged_at, merge_sha, send_backs, state, updated_at, fix_tag, fix_synced_at)
+      ready_at, merged_at, merge_sha, send_backs, state, updated_at, fix_tag)
     VALUES (:repo, :number, :title, :url, :session, :tier, :createdAt, :readyAt, :mergedAt,
-      :mergeSha, :sendBacks, :state, :updatedAt, :fixTag, :fixSyncedAt)
+      :mergeSha, :sendBacks, :state, :updatedAt, :fixTag)
     ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title, url = excluded.url,
       session = excluded.session, tier = excluded.tier, ready_at = excluded.ready_at,
       merged_at = excluded.merged_at, merge_sha = excluded.merge_sha,
       send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at,
-      fix_tag = excluded.fix_tag, fix_synced_at = excluded.fix_synced_at`);
+      fix_tag = excluded.fix_tag`);
   for (const pr of await changedPulls(get, repo, since)) {
-    const row = prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`));
-    const isMergedFix = row.fixTag && row.mergeSha;
-    upsert.run({
-      ...row,
-      fixSyncedAt: isMergedFix ? await fixSyncedAt(get, repo, row.mergeSha) : null,
-    });
+    upsert.run(prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`)));
   }
   const awaitingDeploy = db
     .prepare(
@@ -149,6 +154,8 @@ export async function syncRepo(
   db.prepare(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
+  // Last, so a token that can't read commits costs only these times; each sync tries them again.
+  await syncFixTimes(db, get, repo);
 }
 
 export function lastSync(db: DatabaseSync) {

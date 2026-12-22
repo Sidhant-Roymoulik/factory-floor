@@ -71,14 +71,16 @@ export function openDb(path: string) {
   return db;
 }
 
-// One-time: a database from before the fix columns gains them, and forgets its sync times so the
-// next sync re-reads every PR and fills them. Delete once every deployed database has the columns.
+// One-time: a database from before the fix columns gains them, and the next sync re-reads the PRs
+// changed since the improvement loop began, so its fixes fill them. Delete once every deployed
+// database has the columns.
+const LOOP_BEGAN = Date.parse("2026-12-16T00:00:00Z");
 function addFixColumns(db: DatabaseSync) {
   if (db.prepare("SELECT 1 FROM pragma_table_info('prs') WHERE name = 'fix_tag'").get()) return;
   inTransaction(db, () => {
     db.exec("ALTER TABLE prs ADD COLUMN fix_tag TEXT");
     db.exec("ALTER TABLE prs ADD COLUMN fix_synced_at INTEGER");
-    db.exec("DELETE FROM sync");
+    db.prepare("UPDATE sync SET synced_at = min(synced_at, ?)").run(LOOP_BEGAN);
   });
 }
 
