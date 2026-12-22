@@ -17,12 +17,17 @@ own.
 
 ## Handing work to the builder
 
-- Once the plan is settled, give a build that will take more than about ten tool calls to one
+- Once the plan is settled, give a build that will take more than about ten tool calls to a
   `builder` subagent. Make a smaller edit yourself: the hand-off costs more than it saves.
-- It sees none of the conversation, so its brief carries the goal and why, the decisions made, the
-  files to start from, any skill that applies, the behaviors to prove and the check to run.
-- You keep the plan, the user's choices, judging the proof's screens, and the push. Leave the
-  checkout alone while it works. Read its diff before you push: its report isn't evidence.
+- Run one at a time, in the foreground (`run_in_background: false`), and leave the checkout alone
+  until it returns: two writers would commit each other's work, and the stop check would fail on its
+  half-built files.
+- It sees none of the conversation. Its brief carries the goal and why, the decisions made, the
+  files to start from, any skill that applies, the behaviors to prove, and the check to run: for a
+  build, the full check under `## Checks` in `.claude/project/skills/release.local.md`; for review
+  fixes, the quick check there.
+- You keep the plan, the user's choices, judging the proof's screens, and the push. Read its diff
+  before you push: its report isn't evidence.
 
 ## Finishing a change
 

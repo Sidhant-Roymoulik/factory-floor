@@ -39,9 +39,9 @@ this skill (after a rebase that moved `HEAD`, a formatter's reformat or a round 
 the **quick check** it names. CI runs the full check on every push, and step 8 waits for it. Stop
 and report on a failure. Don't commit around it.
 
-A `builder` that made the change has run the check its brief named and committed (steps 3 to 5).
-Have the first brief name the full check. If it passed and `HEAD` is still the builder's commit, go
-to step 6 once you have read the diff and step 2 holds.
+A `builder`'s passing run of the full check counts as this one. If `HEAD` is still its commit and
+`git status --short` lists none of this task's paths, steps 2 to 5 are done: read the diff and go to
+step 6.
 
 ## 4. Stage explicit paths
 
@@ -115,7 +115,8 @@ change for the user's look, never skip one the tier asks for.
 - **Reviewers:** a `review` by each one listed. Check, commit and push each round of fixes before
   the next pass, pushing as in step 6.
 - **Proof**, when the project's `## Proof` says one is owed: run on the pushed commit, every check
-  passing and at least one failing without the change (a refactor: none may). When a look reviewer
+  passing and at least one failing without the change (a refactor: none may). A `builder`'s run
+  counts when the pushed commit is the one it ran on; otherwise run it again. When a look reviewer
   is listed it shows every affected screen at each of the project's widths (`owed.proofWidths` in
   `.claude/factory.json`), or says "no screen changed". Send it.
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each

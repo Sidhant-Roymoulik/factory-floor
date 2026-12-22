@@ -78,9 +78,10 @@ On every pass, not only the last, show the chat a summary that has:
 ## 4. Act on it
 
 Fix every confirmed and unverified finding, on every pass, minor ones included. Rejected ones need
-nothing unless the user disagrees. Give a pass's fixes to a new `builder` as one batch when they are
-more than a few small edits (`.claude/rules/factory.md`, "Handing work to the builder"): the
-findings unedited with their marks, how to fix any that leaves a choice, and the quick check.
+nothing unless the user disagrees. When they are big enough to hand off (`.claude/rules/factory.md`,
+"Handing work to the builder"), give a pass's fixes to a new `builder` as one batch: the findings
+unedited with their marks, and how to fix any that leaves a choice. If its quick check passed and
+`HEAD` is still its commit, read the diff and push without rerunning it.
 
 - **Blocking or should fix:** these hold the `ready-to-ship` label. Fix them, run the quick check
   (`stage-release` step 3), commit, push to the PR branch, and run the same reviewers again on the
