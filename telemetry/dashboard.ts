@@ -1,6 +1,7 @@
 import {
   BLUEPRINT,
   costBy,
+  costOf,
   IDLE,
   inbox,
   leadOf,
@@ -12,6 +13,7 @@ import {
   recentPrs,
   repos,
   scoring,
+  spend,
   stageFailures,
   stageOfTag,
   summary,
@@ -221,8 +223,8 @@ function kpis(tiles: [string, string, string][]) {
 }
 
 const headline = (s: Summary): [string, string, string][] => [
-  ["Cost per merged PR", usd(s.costPerPr), "median, estimated, sessions split by PR"],
-  ["Lead time", duration(s.lead), "median, active work + PR → deployed"],
+  ["Cost per merged PR", usd(s.costPerPr), "median, estimated, split by PR"],
+  ["Lead time", duration(s.lead), "median, work + PR → deployed"],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -460,16 +462,18 @@ function tierLine(prs: Summary["prs"]) {
 }
 
 function metricsBody(db: DatabaseSync, ctx: Ctx) {
-  const s = summary(db, ctx);
+  const allSpend = spend(db, ctx.from);
+  const s = summary(db, ctx, undefined, allSpend);
   const perRepo = (ctx.repo ? [] : repos(db)).map((repo) => ({
     repo,
     s: summary(
       db,
       { from: ctx.from, repo },
       s.prs.filter((p) => p.repo === repo),
+      allSpend,
     ),
   }));
-  const noProject = s.unshipped - perRepo.reduce((sum, { s: r }) => sum + r.unshipped, 0);
+  const noProject = costOf(allSpend.filter((r) => !r.repo && r.went === "unshipped"));
   const leadRows: [string, Summary][] = [
     [scope(ctx), s],
     ...(ctx.repo
@@ -559,9 +563,7 @@ ${
             usd(r.unshipped),
           ]),
         ),
-        noProject >= 0.005
-          ? `Sessions with no project hold another ${usd(noProject)} of unshipped spend.`
-          : "",
+        noProject ? `Another ${usd(noProject)} of unshipped spend has no project.` : "",
       )
 }`;
 }

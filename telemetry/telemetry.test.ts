@@ -745,7 +745,7 @@ describe("metrics", () => {
     assert.equal(leadOf({ active: 3, created_at: 5 }), null);
   });
 
-  it("counts working as active time since the session's previous PR, idle gaps left out", () => {
+  it("counts working as active time since the session's previous PR merged, idle gaps left out", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     const at = (minutes: number) => t0 - 1000 - minutes * MIN;
@@ -755,14 +755,14 @@ describe("metrics", () => {
       `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
        VALUES (?, 1, 'PR 1', 'u', 's1', ?, ?, 'merged', ?)`,
     ).run(REPO, at(400), at(390), at(390));
-    // After PR 1: 10 active minutes, a 6-hour idle gap, then 9 more minutes.
+    // PR 1 merges at 390. After it: a 6-hour idle gap, then 9 active minutes.
     for (const m of [399, 389, 29, 25, 20]) addEvent(db, { name: "user_prompt", ts: at(m) });
     addEvent(db, { name: "user_prompt", ts: t0 + MIN }); // after PR 2 opened: not its work
     addPr(db, { number: 2, session: "s1" });
     const prs = mergedPrs(db, { from: t0 - DAY });
     const two = prs.find((p) => p.number === 2)!;
-    assert.equal(two.started_at, at(399));
-    assert.equal(two.stages.working, 19 * MIN);
+    assert.equal(two.started_at, at(389));
+    assert.equal(two.stages.working, 9 * MIN);
     assert.equal(two.lead, two.stages.working! + 1000);
     assert.equal(two.prompts, 5); // from PR 1's merge at 390 on, the one after PR 2 opened included
     const one = prs.find((p) => p.number === 1)!;
@@ -777,37 +777,109 @@ describe("metrics", () => {
     cleanup();
   });
 
+  // Adds session s1's PRs, given as [number, opened, merged, state] in ms after t0.
+  function addSessionPrs(db: DatabaseSync, prs: [number, number, number | null, string][]) {
+    const set = db.prepare(
+      "UPDATE prs SET created_at = ?, merged_at = ?, state = ? WHERE number = ?",
+    );
+    for (const [number, opened, merged, state] of prs) {
+      addPr(db, { number, session: "s1" });
+      set.run(t0 + opened, merged && t0 + merged, state, number);
+    }
+  }
+  const sharesOf = (db: DatabaseSync) =>
+    mergedPrs(db, { from: t0 }).sort((a, b) => a.number - b.number);
+  const went = (db: DatabaseSync) => {
+    const { total, inOpenPrs, unshipped } = summary(db, { from: t0 });
+    return { total, inOpenPrs, unshipped };
+  };
+
   it("splits a session's cost across its PRs without counting any twice", () => {
     const { db, cleanup } = tempDb();
-    const set = db.prepare("UPDATE prs SET created_at = ?, merged_at = ? WHERE number = ?");
-    // PR 1 merges before PR 2 opens; PR 3 opens before PR 2 merges.
-    const times = [
-      [1, 100, 200],
-      [2, 300, 500],
-      [3, 400, 450],
+    // PR 1 merges before PR 2 opens; PR 3 opens before PR 2 merges; PR 4 opens as PR 3 does.
+    addSessionPrs(db, [
+      [1, 100, 200, "merged"],
+      [2, 300, 500, "merged"],
+      [3, 400, 450, "merged"],
+      [4, 400, 600, "merged"],
+    ]);
+    const costs = [
+      [50, 1],
+      [200, 2], // on a boundary: the share it ends
+      [250, 4],
+      [300, 8],
+      [350, 16],
+      [400, 32],
+      [700, 64],
     ];
-    for (const [number, created, merged] of times) {
-      addPr(db, { number, session: "s1" });
-      set.run(t0 + created, t0 + merged, number);
-    }
+    for (const [at, value] of costs) addCost(db, { ts: t0 + at, value });
+    assert.deepEqual(
+      sharesOf(db).map((p) => p.cost),
+      [3, 12, 48, 64],
+    );
+    cleanup();
+  });
+
+  it("carries a closed PR's spend to its replacement and keeps an open PR's apart", () => {
+    const { db, cleanup } = tempDb();
+    addSessionPrs(db, [
+      [1, 100, null, "closed"],
+      [2, 200, 300, "merged"],
+      [3, 400, null, "open"],
+      [4, 500, 600, "merged"],
+      [5, 700, null, "open"],
+    ]);
     const costs = [
       [50, 1],
       [150, 2],
       [250, 4],
       [350, 8],
-      [425, 16],
-      [600, 32],
+      [450, 16],
+      [650, 32],
     ];
     for (const [at, value] of costs) addCost(db, { ts: t0 + at, value });
-    const prs = mergedPrs(db, { from: t0 }).sort((a, b) => a.number - b.number);
     assert.deepEqual(
-      prs.map((p) => p.cost),
-      [3, 12, 48],
+      sharesOf(db).map((p) => p.cost),
+      [7, 16],
     );
+    assert.deepEqual(went(db), { total: 63, inOpenPrs: 40, unshipped: 0 });
+    cleanup();
+  });
+
+  it("tells a share with no prompts from one with no telemetry", () => {
+    const { db, cleanup } = tempDb();
+    addSessionPrs(db, [
+      [1, 100, 200, "merged"],
+      [2, 300, 400, "merged"],
+    ]);
+    addEvent(db, { name: "tool_result", ts: t0 + 50 });
     assert.deepEqual(
-      prs.map((p) => p.prompts),
-      [null, null, null], // no events stored: unknown, not 0
+      sharesOf(db).map((p) => p.prompts),
+      [0, null],
     );
+    cleanup();
+  });
+
+  it("keeps spend with no session unshipped, whatever PRs name none", () => {
+    const { db, cleanup } = tempDb();
+    addPr(db, { number: 1 });
+    addPr(db, { number: 2 });
+    db.exec("UPDATE prs SET merged_at = NULL, state = 'open' WHERE number = 2");
+    addCost(db, { value: 5 });
+    db.exec("UPDATE points SET session = NULL");
+    assert.deepEqual(went(db), { total: 5, inOpenPrs: 0, unshipped: 5 });
+    const html = render(db, "/metrics", { login: "me", days: 7, now: t0 + 1 });
+    assert.doesNotMatch(html, /of unshipped spend has no project/);
+    cleanup();
+  });
+
+  it("gives the Overview's recent PRs the lead time the Runs page shows", () => {
+    const { db, cleanup } = tempDb();
+    addPr(db, { number: 1, session: "s1" });
+    for (const ago of [600_000, 300_000]) addEvent(db, { name: "user_prompt", ts: t0 - ago });
+    const [run] = mergedPrs(db, { from: 0 });
+    assert.equal(run.lead, 301_000);
+    assert.equal(leadOf(recentPrs(db)[0]), run.lead);
     cleanup();
   });
 
@@ -839,7 +911,7 @@ describe("metrics", () => {
       html,
       /\$112\.00<\/span><span class="note">88% of all spend, plus \$8\.00 in open PRs/,
     );
-    assert.match(html, /Sessions with no project hold another \$64\.00/);
+    assert.match(html, /Another \$64\.00 of unshipped spend has no project/);
     cleanup();
   });
 
@@ -945,10 +1017,9 @@ describe("metrics", () => {
     ran.length = 0;
     mergedPrs(spy, { from: 0 });
     assert.equal(ran.length, 1);
-    const byPrompts = /USING COVERING INDEX events_prompts \(session=\? AND ts>\? AND ts<\?\)/;
-    const eventReads = plan(ran[0]).filter((d) => /^SEARCH e /.test(d));
-    assert.equal(eventReads.filter((d) => byPrompts.test(d)).length, 1);
-    for (const d of eventReads) assert.match(d, /USING COVERING INDEX events_\w+ \(session=\?/);
+    const eventReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) e\b/.test(d));
+    assert.equal(eventReads.length, 3);
+    for (const d of eventReads) assert.match(d, /USING COVERING INDEX events_share \(session=\?/);
     cleanup();
   });
 });
