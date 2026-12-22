@@ -908,6 +908,9 @@ describe("metrics", () => {
       [1],
     );
     assert.deepEqual(went(db), { total: 7, inOpenPrs: 0, unshipped: 6 });
+    // Opened as PR 1 merged: still not PR 1's.
+    db.exec(`UPDATE prs SET created_at = ${t0 + 200} WHERE number = 2`);
+    assert.deepEqual(went(db), { total: 7, inOpenPrs: 0, unshipped: 6 });
     // Opened while PR 1 still was: its work is PR 1's.
     db.exec(`UPDATE prs SET created_at = ${t0 + 150} WHERE number = 2`);
     assert.deepEqual(
@@ -977,6 +980,13 @@ describe("metrics", () => {
     const [run] = mergedPrs(db, { from: 0 });
     assert.equal(run.lead, 301_000);
     assert.equal(leadOf(recentPrs(db)[0]), run.lead);
+    // An earlier PR in the session takes the work up to its merge.
+    addPr(db, { number: 2, session: "s1" });
+    db.exec(
+      `UPDATE prs SET created_at = ${t0 - 400_000}, merged_at = ${t0 - 310_000} WHERE number = 2`,
+    );
+    const second = (prs: PrRecord[]) => leadOf(prs.find((p) => p.number === 1)!);
+    assert.deepEqual([second(mergedPrs(db, { from: 0 })), second(recentPrs(db))], [1000, 1000]);
     cleanup();
   });
 
@@ -1095,6 +1105,11 @@ describe("metrics", () => {
     assert.equal(t.slowestTool!.tool, "Agent");
     assert.deepEqual({ ...t.hooks }, { runs: 1, ms: 1500 });
     assert.equal(t.permissionAsks, 1);
+    // A turn that runs past the share, at either end, shows only its part inside.
+    const { start, end } = t.working[0];
+    const cut = { session: SESSION, share_from: start + 1, share_to: end - 1 };
+    const [part] = timeline(db, cut).working;
+    assert.deepEqual([part.start, part.end], [start + 1, end - 1]);
     const none = timeline(db, { ...wholeSession, share_to: 0 });
     const after = timeline(db, { ...wholeSession, share_from: Number.MAX_SAFE_INTEGER });
     for (const t of [none, after]) {
