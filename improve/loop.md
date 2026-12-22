@@ -80,8 +80,8 @@ every connector's, and pays for them on each request. Its task:
 >
 > - Repo `<repo>`, PR `<number>`, folder `<scratchpad>/runs/<owner>__<name>__<number>/`.
 
-Claude Code reads agent files as a session starts. If it knows no `scorer` type, this session
-started before the file was pulled: use `general-purpose`, model `sonnet`, and say so in the report.
+If the `scorer` type is unknown, stop and report that this session needs a restart on the latest
+`main`: Claude Code reads agent files as a session starts.
 
 A run whose subagent fails, writes it no `verdicts.json`, or reports its `transcript` `partial`
 (`improve/scorer.md` step 3) stays unscored for next week.
