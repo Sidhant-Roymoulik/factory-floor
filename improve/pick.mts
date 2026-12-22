@@ -26,8 +26,7 @@ type Result = { sql: string; rows: Record<string, unknown>[]; truncated?: boolea
 
 type Synced = { repo: string; synced_at: number | null; fresh: boolean };
 
-// What the report must say when the collector's PR list isn't fresh, or null when it is.
-async function refresh(base: string, token: string | undefined, fetchImpl: typeof fetch) {
+async function syncWarning(base: string, token: string | undefined, fetchImpl: typeof fetch) {
   const missing = "so finished runs may be missing from this pick";
   try {
     const res = await fetchImpl(new URL("/sync", base), {
@@ -68,7 +67,7 @@ export async function pick(
   now: number,
   fetchImpl: typeof fetch = fetch,
 ) {
-  const notFresh = await refresh(base, token, fetchImpl);
+  const notFresh = await syncWarning(base, token, fetchImpl);
   const results = (await query(base, statements(now), MAX_ROWS, token, fetchImpl)) as Result[];
   return summarize(results, notFresh);
 }
