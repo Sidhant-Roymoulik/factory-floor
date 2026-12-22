@@ -4,7 +4,6 @@ import {
   IDLE,
   inbox,
   leadOf,
-  LOOP_TITLE,
   MEASURED,
   loopPrs,
   median,
@@ -298,7 +297,7 @@ function topTags(failures: Pattern[]) {
     .slice(0, 3)
     .map((p, i) => `<span${i ? "" : ' class="warn"'}>${esc(p.tag)} ${sinceFix(p)}</span>`)
     .join(" · ");
-  return `<p class="note" style="font-size:13px">${tags ? `Top tags: ${tags} scored sessions, each since its last fix if it has one.` : "No failure has come back since its fix."}</p>`;
+  return `<p class="note" style="font-size:13px">${tags ? `Stages count all time. Top tags: ${tags} scored sessions, each since its last fix if it has one.` : "Stages count all time. No failure has come back since its fix."}</p>`;
 }
 
 function overviewBody(db: DatabaseSync, ctx: Ctx) {
@@ -387,7 +386,7 @@ ${kpis([
   ["Sessions scored", String(scored.scored), "all projects"],
   ["Clean sessions", String(scored.clean), "scored with no failure"],
   ["Failure kinds", String(failures.length), "distinct tags"],
-  ["Loop PRs", String(loop.length), `titled "${LOOP_TITLE}"`],
+  ["Loop PRs", String(loop.length), "each fixing one failure"],
 ])}
 <section class="card"><h2>Failure sessions by stage</h2>${stageFlow(db, true)}
 <p class="note">${failures.length ? "Under each stage: what runs, then what enforces it, where a fix lands." : "No sessions scored yet."}</p></section>
@@ -409,7 +408,7 @@ ${tableCard(
   "Repeated failures",
   failures.length ? patternsTable(failures) : "",
   failures.length
-    ? `Since fix: sessions with the failure, of all sessions scored since its latest merged fix, or since scoring began with none. A fix is measuring until ${MEASURED} sessions are scored after it.`
+    ? `Since fix: sessions with the failure, of all sessions scored since its latest merged fix, or since scoring began if it has no merged fix. A fix is measuring until ${MEASURED} sessions are scored after it, and one later reverted still counts.`
     : "No sessions scored yet.",
 )}`;
 }

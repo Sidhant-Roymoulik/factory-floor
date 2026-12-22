@@ -94,7 +94,7 @@ Actions → General → Access to allow the owner's repositories, and no wider.
 above behind GitHub sign-in, dark only. Its pages: Overview (what waits on you, the headline
 numbers, where lead time went, where sessions fail, recent runs); Waiting on you (open PRs labeled
 ready-to-ship or sent back); Self-improvement (failure sessions by blueprint stage, the loop's PRs,
-found by their `Factory fix:` title, and repeated failures); Metrics (cost per merged PR, lead time
+found by their label and `Tag:` line, and repeated failures); Metrics (cost per merged PR, lead time
 by stage and tier, send-backs, cost by skill and by who did the work); and Runs (each merged PR,
 newest or costliest first, with a timeline). Every page takes `?days=` and `?repo=`. It only reads:
 actions link to the PR on GitHub. Off until you set it up; nothing in this repo names your
@@ -113,7 +113,8 @@ sums of every metric stay.
 
 1. A GitHub OAuth app (Settings → Developer settings → OAuth Apps), callback
    `https://<app>.fly.dev/auth/callback`, and a fine-grained token with read access to the repos'
-   pull requests, issues and actions.
+   pull requests, issues and actions, and to the contents of your factory repo if it is private (a
+   loop fix is dated by a commit there).
 2. The Fly app, volume and secrets:
 
    ```sh

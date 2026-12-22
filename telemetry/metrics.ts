@@ -213,12 +213,10 @@ export type Pattern = {
   fix_url: string | null;
 };
 
-// improve/loop.md "Measured": the scored sessions after a fix before it is judged.
+// Mirrors "Measured" in improve/loop.md, that number's home; a test holds the two equal.
 export const MEASURED = 10;
 
-// Each tag's sessions since its latest merged fix, or since scoring began with none. A run is after
-// a fix when its project last synced the factory at or after the fix's sync time (improve/loop.md).
-
+// "After a fix" is as improve/loop.md step 5 defines it.
 export function patterns(db: DatabaseSync) {
   return db
     .prepare(
@@ -228,8 +226,8 @@ export function patterns(db: DatabaseSync) {
        SELECT p.tag, p.sessions, p.repos, f.number AS fix_number, f.url AS fix_url,
          (SELECT count(DISTINCT s.session) FROM verdicts v JOIN scored s USING (repo, number)
            WHERE v.tag = p.tag AND coalesce(s.synced_at, 0) >= coalesce(f.synced_at, 0)) AS since_fix,
-         (SELECT count(DISTINCT session) FROM scored
-           WHERE coalesce(synced_at, 0) >= coalesce(f.synced_at, 0)) AS scored_since_fix
+         CASE WHEN f.synced_at IS NULL THEN p.scored ELSE (SELECT count(DISTINCT session)
+           FROM scored WHERE synced_at >= f.synced_at) END AS scored_since_fix
        FROM patterns p LEFT JOIN fixes f USING (tag)
        ORDER BY since_fix DESC, p.sessions DESC, p.tag`,
     )
@@ -254,12 +252,10 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
 }
 
-export const LOOP_TITLE = "Factory fix:";
-
 export function loopPrs(db: DatabaseSync) {
   return db
-    .prepare("SELECT * FROM prs WHERE title LIKE :prefix ORDER BY created_at DESC")
-    .all({ prefix: `${LOOP_TITLE}%` }) as unknown as PrRecord[];
+    .prepare("SELECT * FROM prs WHERE fix_tag IS NOT NULL ORDER BY created_at DESC")
+    .all() as unknown as PrRecord[];
 }
 
 export function scoring(db: DatabaseSync) {
