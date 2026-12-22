@@ -110,9 +110,9 @@ Run the project's `## Before landing`, if it has one, on `ship/<N>` after the re
 do mechanically sends the PR back.
 
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
-so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed
-finding sends the PR back. Then put the commit on the PR's own branch, on top of a merge of `main`
-(without the merge, GitHub sees a conflict with the number `main` took):
+so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed or
+unverified finding sends the PR back. Then put the commit on the PR's own branch, on top of a merge
+of `main` (without the merge, GitHub sees a conflict with the number `main` took):
 
 ```sh
 git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>

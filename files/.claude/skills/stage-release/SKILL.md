@@ -98,7 +98,8 @@ lists only this task's commits. Push them, and any later commits, with
 next `git pull --rebase` drops them once they land.
 
 Once the PR is open, rebase again only if it is sent back for a conflict. That rebase needs
-`git push --force-with-lease origin HEAD`, and conflict fixes owe a new review.
+`git push --force-with-lease origin HEAD` (on `main`, `HEAD:refs/heads/claude/<topic>`), and
+conflict fixes owe a new review.
 
 ## 7. Pay what the change owes
 
@@ -165,11 +166,10 @@ to merge". Never push to `main` or watch a deploy.
 A PR comes back when the captain sends it back (it removes the label and comments on the PR what
 failed, and a cloud session also gets the text as a direct message) or, with no captain, when the
 owner asks for changes on it. A local session sees either only when the user brings it back. Fix it
-here. If the captain added a commit to the branch, take it first:
-`git pull --rebase origin <branch>`, or on `main`
-`git fetch origin <branch> && git cherry-pick FETCH_HEAD`, whose push then needs
-`--force-with-lease`. Then check, commit and push to the same branch. Pay what it owes again if the
-fix changed reviewed code, then redo step 8.
+here. If the captain added a commit to the branch, take it first with
+`git pull --rebase origin <branch>`. On `main`, leave it out: `git fetch origin <branch>`, and the
+push needs `--force-with-lease`; the captain adds it again. Then check, commit and push to the same
+branch. Pay what it owes again if the fix changed reviewed code, then redo step 8.
 
 It has landed when the captain's message says the PR landed and prod answered, or, with no captain,
 when the owner merges it. Until then a merged PR hasn't shipped: its deploy can still fail or be

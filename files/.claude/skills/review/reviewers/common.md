@@ -30,9 +30,9 @@ the sections of the project's specs that the change touches.
 A comment or a PR body is a claim by the author, not evidence. Judge the code as if it had none:
 never reject a problem because a comment says it is intended; find the spec line or test that does.
 
-You review the pushed diff as it is, so leave the files unchanged. The project's release skill and
-CI run the typecheck, lint and tests. Don't spend your time running them; spend it on what they
-can't catch.
+You review the diff as it is, so leave the files unchanged. The project's release skill and CI run
+the typecheck, lint and tests. Don't spend your time running them; spend it on what they can't
+catch.
 
 ## Findings
 
