@@ -142,6 +142,7 @@ sums of every metric stay.
    OTEL_METRICS_EXPORTER=otlp
    OTEL_LOGS_EXPORTER=otlp
    OTEL_TRACES_EXPORTER=otlp
+   OTEL_TRACES_SAMPLER=always_on
    OTEL_EXPORTER_OTLP_PROTOCOL=http/json
    OTEL_EXPORTER_OTLP_ENDPOINT=https://<app>.fly.dev
    OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <INGEST_TOKEN>
@@ -159,6 +160,10 @@ sums of every metric stay.
    `~/.claude/settings.json` and a setup script's exports can't turn telemetry on in a cloud
    session, so each environment needs these. Locally, put them in the `env` of
    `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
+
+   `OTEL_TRACES_SAMPLER=always_on` fills the Runs page's timeline: a cloud session usually starts
+   with a `TRACEPARENT` marked unsampled, and without it Claude Code then sends no spans for its
+   turns.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
 
