@@ -160,9 +160,9 @@ sums of every metric stay.
    session, so each environment needs these. Locally, put them in the `env` of
    `~/.claude/settings.json`, with `FACTORY_TELEMETRY_TOKEN=<INGEST_TOKEN>`.
 
-   `OTEL_TRACES_SAMPLER=always_on` fills the Runs page's timeline: a cloud session usually starts
-   with a `TRACEPARENT` marked unsampled, and without it Claude Code then sends no spans for its
-   turns.
+   A cloud session can start with a `TRACEPARENT` marked unsampled, which Claude Code follows by
+   sending no spans for its turns. `OTEL_TRACES_SAMPLER=always_on` overrides that, so the Runs
+   page's timeline fills in.
 
 5. The `telemetry-query` skill (synced into every project) reads the collector with SQL.
 
