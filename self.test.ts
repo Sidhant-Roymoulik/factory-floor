@@ -82,17 +82,22 @@ test("only a captain's merge skips the ask, never its push to main", () => {
   const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${sha}`;
   const withCaptain = guardFor(parse({ ...BASE, captain: { environment: "Rally" } }));
   const without = guardFor(parse(BASE));
-  const landing = (command: string, guard: ReturnType<typeof guardFor>) =>
+  const asks = (command: string, branch = "ship/1", tier = "auto", guard = withCaptain) =>
     gate(
       command,
-      () => "ship/1",
-      () => "auto",
+      () => branch,
+      () => tier,
       guard,
-    );
-  assert.equal(landing(merge, withCaptain), null);
-  assert.match(landing(merge, without) ?? "", /can land on main/);
-  assert.match(landing("git push origin HEAD:main", withCaptain) ?? "", /can land on main/);
-  assert.equal(landing("git push origin HEAD:refs/heads/claude/topic", withCaptain), null);
+    ) !== null;
+  assert.equal(asks(merge), false);
+  assert.equal(asks(merge, "ship/1", "look"), false);
+  assert.equal(asks(merge, "ship/1", "go-ahead"), true);
+  assert.equal(asks(merge, "ship/2"), true);
+  assert.equal(asks(merge, "main"), true);
+  assert.equal(asks(merge, "ship/1", "auto", without), true);
+  assert.equal(asks(merge.replace("rebase", "squash")), true);
+  assert.equal(asks("git push origin HEAD:main"), true);
+  assert.equal(asks("git push origin HEAD:refs/heads/claude/topic"), false);
 });
 
 test("generated paths owe no reviewer, but still owe the user's yes", () => {

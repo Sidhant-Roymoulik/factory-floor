@@ -8,10 +8,10 @@
     ".claude/hooks/node-version.mjs": "eeb00c17225e298bc4cb91e655310224a855e4c162850d43e376805d64d9030b",
     ".claude/hooks/owed.mts": "22d62aa0f80c38458aa955ac9ca12d90031dc02ca510e55e4d7ae6540df05f8e",
     ".claude/hooks/setup.mts": "4b45f00870a8f0c1b3fa1015c17697cf532f0a638b87fda250ee869da2c8da4b",
-    ".claude/hooks/shell-guard.mts": "93c10710d883dca99a3c1c1aaad835cf06f72d538010ae1a34540a06b4a4c981",
+    ".claude/hooks/shell-guard.mts": "73d4df7b2356ea73e5e6f9af837fb25feb1b23ae8bf1e8b06f8d6a9bbeee5e62",
     ".claude/hooks/stop-check.mts": "85d9165aad009d5e973ea7c4a7bd2e56303806810d95ef00f33d64a74c40ab38",
-    ".claude/rules/factory.md": "9c3e0d9ca1bb14b9c2d1703b3ec2117ccd0a29ed3a3e50023784d83d38672195",
-    ".claude/skills/release-captain/SKILL.md": "a973f1b88f91aed0365eb915722fdbb94d48df5cc3a318996da8423e7568aadb",
+    ".claude/rules/factory.md": "c393c21b4c780c5207b8ac431bc35d1b3b0819be0c0f657329f4d645489a87d5",
+    ".claude/skills/release-captain/SKILL.md": "8b217c476069033fe56352588e5234325ac194c4e7ca79353b8df814a74a3de2",
     ".claude/skills/review/SKILL.md": "bb432c4963b9a3d58b10758d0266fc8ca3724c2c8164e1ce192c4906457e084b",
     ".claude/skills/review/reviewers/common.md": "61b5dbfab54a5e042d074811c410d8b671cf7aa9eaf886b397252fb49788a3fe",
     ".claude/skills/review/reviewers/conventions.md": "934d8d5bfbd8ff6532e60352df4e520fadf91db2f359638298ada0262978bf0b",
@@ -22,7 +22,7 @@
     ".claude/skills/review/reviewers/simplification.md": "b3de8704ca2d7189f4ae097e393282f1b59b7e0708f79a264b7e171d86326d6d",
     ".claude/skills/review/reviewers/tests.md": "679a377f19b989b8291e2a7deabbcf312c8ba550f5042fec74349a6def0434a2",
     ".claude/skills/review/reviewers/visual.md": "3876e4fe01967aa5abaeda678d7ad9e6861d51f75da666808ab3be96542d8834",
-    ".claude/skills/stage-release/SKILL.md": "065e7d454f13cfe23c26e4f53cfd7eb6f170d500e91d32ddaeab54af37ad5c73",
+    ".claude/skills/stage-release/SKILL.md": "450b6a4d5e2bcd17f97da4837bf587af46b96eddfeae83ffb6e0c98210a11ca6",
     ".claude/skills/telemetry-query/SKILL.md": "e16d7ba78d05d7c04cf297c0b1d9b812d76a6dd0c3c3b9a246cd769628018a49",
     ".claude/skills/telemetry-query/telemetry-query.mts": "90077ae440f8c3355031a5a02c12d4fd4435c217a0334ac2e9c730c591156998"
   }

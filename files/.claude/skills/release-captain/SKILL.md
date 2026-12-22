@@ -99,36 +99,37 @@ git rebase origin/main
 ```
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
-already landed), goes back to its author, who rebases it, however easy the fix: `git rebase --abort`
-and send it back, naming the conflicting files and the PR that landed them. The PR keeps its place
-in line (it rejoins at its original `created_at`), so go on to the next PR and take it when it is
-relabeled.
+already landed), goes back to its author, who rebases it: GitHub's rebase merge can't repeat a fix
+made here. `git rebase --abort` and send it back, naming the conflicting files and the PR that
+landed them. The PR keeps its place in line (it rejoins at its original `created_at`), so go on to
+the next PR and take it when it is relabeled.
 
 ### 3. The project's steps before landing
 
 Run the project's `## Before landing`, if it has one, on `ship/<N>` after the rebase. What it can't
 do mechanically sends the PR back.
 
-If it changed the tree, commit that as one commit on `ship/<N>`, then put it on the PR's own branch,
-on top of a merge of `main` (without the merge, GitHub sees a conflict with the number `main` took):
+If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
+so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed
+finding sends the PR back. Then put the commit on the PR's own branch, on top of a merge of `main`
+(without the merge, GitHub sees a conflict with the number `main` took):
 
 ```sh
 git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>
 git push origin HEAD:refs/heads/<ref>     # only ever a fast-forward: never force it
 ```
 
-A conflict here sends the PR back. Otherwise start this PR over at step 1, whether the push went
-through or was refused because the author pushed meanwhile. Wait for the new head's checks and land
-nothing else first: another landing can take the new number too.
+On a conflict here, abort it (`git merge --abort` or `git cherry-pick --abort`) and send the PR
+back. Otherwise start this PR over at step 1, whether the push went through or was refused because
+the author pushed meanwhile. Wait for the new head's checks and land nothing else first: another
+landing can take the new number too.
 
-### 4. Check, and review a commit you added
+### 4. Check
 
-Skip these checks when CI ran green and step 2 changed nothing (`git rev-parse HEAD` equals `oid`):
-CI already checked this tree. A PR CI skips has no run, so check it. Run the project's `## Checks`,
-the full check. A failure sends it back. `main` is untouched, so go on to the next PR.
-
-If step 3 added a commit to this PR, the author's review never saw it. Run `review` on
-`origin/main..HEAD` and show it in the chat. A confirmed finding sends it back.
+Skip these checks when CI ran green and step 2 left the tree as it was
+(`git diff --quiet HEAD <oid>`): CI already checked it. A PR CI skips has no run, so check it. Run
+the project's `## Checks`, the full check. A failure sends it back. `main` is untouched, so go on to
+the next PR.
 
 ### 5. Land it, watch, confirm
 
