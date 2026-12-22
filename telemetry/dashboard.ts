@@ -513,10 +513,7 @@ ${leadRows
 ${tierLine(s.prs)}</section>
 ${meters(
   "Cost by skill",
-  [...costBy(db, ctx, "skill.name")].map(([k, v]): [string, number] => [
-    k || "No skill (main thread)",
-    v,
-  ]),
+  [...costBy(db, ctx, "skill.name")].map(([k, v]): [string, number] => [k || "No skill", v]),
   "Estimates at API prices, not your bill.",
 )}</div>
 <div class="row2"><section class="card wide"><h2>Cost per merged PR, by week</h2>
