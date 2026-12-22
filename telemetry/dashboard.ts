@@ -5,6 +5,7 @@ import {
   inbox,
   leadOf,
   LOOP_TITLE,
+  MEASURED,
   loopPrs,
   median,
   mergedPrs,
@@ -288,13 +289,16 @@ function stageFlow(db: DatabaseSync, detail: boolean) {
   }).join("")}</div>`;
 }
 
+const sinceFix = (p: Pattern) => `${p.since_fix} of ${p.scored_since_fix}`;
+
 function topTags(failures: Pattern[]) {
   if (!failures.length) return `<p class="note">No sessions scored yet.</p>`;
   const tags = failures
+    .filter((p) => p.since_fix)
     .slice(0, 3)
-    .map((p, i) => `<span${i ? "" : ' class="warn"'}>${esc(p.tag)} ${p.sessions}</span>`)
+    .map((p, i) => `<span${i ? "" : ' class="warn"'}>${esc(p.tag)} ${sinceFix(p)}</span>`)
     .join(" · ");
-  return `<p class="note" style="font-size:13px">Top tags: ${tags}, of ${failures[0].scored} scored sessions.</p>`;
+  return `<p class="note" style="font-size:13px">${tags ? `Top tags: ${tags} scored sessions, each since its last fix if it has one.` : "No failure has come back since its fix."}</p>`;
 }
 
 function overviewBody(db: DatabaseSync, ctx: Ctx) {
@@ -353,18 +357,24 @@ ${tableCard(
   }</section>`;
 }
 
+function fixCell(p: Pattern) {
+  if (!p.fix_url) return "none";
+  const measuring = p.scored_since_fix < MEASURED ? ", measuring" : "";
+  return `<a href="${esc(p.fix_url)}" style="font-weight:600">#${p.fix_number}</a> merged${measuring}`;
+}
+
 function patternsTable(rows: Pattern[]) {
   return table(
-    ["Failure", "Stage", "Sessions", "Share of scored", "Projects", "Last scored"],
+    ["Failure", "Stage", "Since fix", "All time", "Fix", "Projects"],
     rows.map((p) => [
       esc(p.tag),
       esc(stageOfTag(p.tag)),
+      `<span class="num">${sinceFix(p)}</span>`,
       `<span class="num">${p.sessions}</span>`,
-      pct(p.scored ? p.sessions / p.scored : null),
+      `<span>${fixCell(p)}</span>`,
       esc(p.repos.split(",").map(repoName).join(", ")),
-      new Date(p.last_scored).toISOString().slice(0, 10),
     ]),
-    { phoneHides: ["Stage", "Projects", "Last scored"] },
+    { phoneHides: ["Stage", "Projects"] },
   );
 }
 
@@ -399,7 +409,7 @@ ${tableCard(
   "Repeated failures",
   failures.length ? patternsTable(failures) : "",
   failures.length
-    ? "Distinct sessions with each failure, across all projects. improve/loop.md decides which get a factory PR."
+    ? `Since fix: sessions with the failure, of all sessions scored since its latest merged fix, or since scoring began with none. A fix is measuring until ${MEASURED} sessions are scored after it.`
     : "No sessions scored yet.",
 )}`;
 }

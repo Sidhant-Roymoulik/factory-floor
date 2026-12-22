@@ -206,15 +206,33 @@ export function timeline(db: DatabaseSync, session: string) {
 export type Pattern = {
   tag: string;
   sessions: number;
-  scored: number;
-  projects: number;
   repos: string;
-  last_scored: number;
+  since_fix: number;
+  scored_since_fix: number;
+  fix_number: number | null;
+  fix_url: string | null;
 };
+
+// improve/loop.md "Measured": the scored sessions after a fix before it is judged.
+export const MEASURED = 10;
+
+// Each tag's sessions since its latest merged fix, or since scoring began with none. A run is after
+// a fix when its project last synced the factory at or after the fix's sync time (improve/loop.md).
 
 export function patterns(db: DatabaseSync) {
   return db
-    .prepare("SELECT * FROM patterns ORDER BY sessions DESC, tag")
+    .prepare(
+      // SQLite takes the bare number and url from the row that holds the max.
+      `WITH fixes AS (SELECT fix_tag AS tag, number, url, max(fix_synced_at) AS synced_at
+         FROM prs WHERE fix_synced_at IS NOT NULL GROUP BY fix_tag)
+       SELECT p.tag, p.sessions, p.repos, f.number AS fix_number, f.url AS fix_url,
+         (SELECT count(DISTINCT s.session) FROM verdicts v JOIN scored s USING (repo, number)
+           WHERE v.tag = p.tag AND coalesce(s.synced_at, 0) >= coalesce(f.synced_at, 0)) AS since_fix,
+         (SELECT count(DISTINCT session) FROM scored
+           WHERE coalesce(synced_at, 0) >= coalesce(f.synced_at, 0)) AS scored_since_fix
+       FROM patterns p LEFT JOIN fixes f USING (tag)
+       ORDER BY since_fix DESC, p.sessions DESC, p.tag`,
+    )
     .all() as unknown as Pattern[];
 }
 

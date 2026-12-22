@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
@@ -12,7 +13,15 @@ import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.ts";
 import { PAGES, duration, idleAxis, kindOf, render } from "./dashboard.ts";
 import type { PagePath } from "./dashboard.ts";
 import { ingest, openDb, openReadOnly, prune, prunedAt, recordVerdicts, runProblem } from "./db.ts";
-import { deployTime, prRow, sessionFromBody, syncRepo, tierFromBody } from "./github.ts";
+import {
+  FIX_LABEL,
+  deployTime,
+  fixTag,
+  prRow,
+  sessionFromBody,
+  syncRepo,
+  tierFromBody,
+} from "./github.ts";
 import { keptToolFields, logRows, metricRows, redact, spanRows } from "./ingest.ts";
 import {
   BLUEPRINT,
@@ -22,6 +31,7 @@ import {
   leadOf,
   LOOP_TITLE,
   loopPrs,
+  MEASURED,
   median,
   mergedPrs,
   patterns,
@@ -37,7 +47,7 @@ import { readOnlyProblem, runQuery } from "./query.ts";
 import { configFromEnv, createApp } from "./server.ts";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 import type { Otlp } from "./ingest.ts";
 import type { Run, Signal } from "./db.ts";
 import type { PrRecord } from "./metrics.ts";
@@ -125,6 +135,16 @@ function addPr(
   ).run(repo, number, `PR ${number}`, session, t0 - 1000, t0, t0);
 }
 
+function addFix(db: DatabaseSync, number: number, tag: string, syncedAt: number | null) {
+  addPr(db, { number });
+  db.prepare("UPDATE prs SET fix_tag = ?, fix_synced_at = ?, url = ? WHERE number = ?").run(
+    tag,
+    syncedAt,
+    `https://github.com/example/demo/pull/${number}?a&"b`,
+    number,
+  );
+}
+
 function pull(overrides: Row = {}): Row {
   return {
     number: 7,
@@ -162,13 +182,15 @@ const RUNS = [
 function fakeGitHub({
   pulls = [pull()],
   runs = RUNS,
+  commits = [],
   calls = [],
-}: { pulls?: Row[]; runs?: Row[]; calls?: string[] } = {}) {
+}: { pulls?: Row[]; runs?: Row[]; commits?: Row[]; calls?: string[] } = {}) {
   return async (path: string) => {
     calls.push(path);
     if (path.includes("/pulls?")) return pulls;
     if (path.includes("/events")) return readyEvents;
     if (path.includes("/actions/runs")) return { workflow_runs: runs };
+    if (path.includes("/commits?")) return commits;
     throw new Error(`unexpected ${path}`);
   };
 }
@@ -447,10 +469,11 @@ describe("verdicts", () => {
         {
           tag: "skipped-skill:review",
           sessions: 2,
-          scored: 3,
-          projects: 1,
           repos: REPO,
-          last_scored: t0 + 3,
+          since_fix: 2,
+          scored_since_fix: 3,
+          fix_number: null,
+          fix_url: null,
         },
       ],
     );
@@ -478,6 +501,137 @@ describe("verdicts", () => {
     assert.deepEqual(
       patterns(db).map((p) => p.tag),
       ["m", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"],
+    );
+    cleanup();
+  });
+});
+
+describe("fixes", () => {
+  const fixPull = (overrides: Row = {}) =>
+    pull({
+      labels: [{ name: FIX_LABEL }],
+      body: "Tag: blocked:guard:push-pipe\n\nx",
+      ...overrides,
+    });
+  const lock = [{ commit: { committer: { date: iso(t0 + 299_000) } } }];
+
+  it("reads a tag only from the first line of a labeled PR, and only a well-formed one", () => {
+    const tag = "blocked:guard:push-pipe";
+    const cases: [Row, string | null][] = [
+      [{}, tag],
+      [{ body: `Tag: ${tag}` }, tag],
+      [{ body: `Tag: ${tag}\r\n\r\nx` }, tag],
+      [{ labels: [] }, null],
+      [{ labels: undefined }, null],
+      [{ labels: [{ name: "factory-revert" }] }, null],
+      [{ body: null }, null],
+      [{ body: `Fixes it.\nTag: ${tag}` }, null],
+      [{ body: `Tag: ${tag} and more` }, null],
+      [{ body: "Tag: <script>alert(1)</script>" }, null],
+      [{ body: `Tag: ${"x".repeat(101)}` }, null],
+    ];
+    for (const [change, want] of cases)
+      assert.equal(fixTag(fixPull(change)), want, JSON.stringify(change));
+  });
+
+  it("stores a merged fix's sync time, asking GitHub for no other PR", async () => {
+    const { db, cleanup } = tempDb();
+    const calls: string[] = [];
+    const pulls = [
+      fixPull({ number: 1 }),
+      fixPull({ number: 2, merged_at: null, state: "open" }),
+      pull({ number: 3 }),
+    ];
+    await syncRepo(db, fakeGitHub({ pulls, commits: lock, calls }), REPO, t0 + DAY);
+    assert.deepEqual(
+      calls.filter((c) => c.includes("/commits?")),
+      [`/repos/${REPO}/commits?path=.claude/factory.lock&sha=abc123&per_page=1`],
+    );
+    assert.deepEqual(
+      (db.prepare("SELECT fix_tag, fix_synced_at FROM prs ORDER BY number").all() as Row[]).map(
+        (r) => [r.fix_tag, r.fix_synced_at],
+      ),
+      [
+        ["blocked:guard:push-pipe", t0 + 299_000],
+        ["blocked:guard:push-pipe", null],
+        [null, null],
+      ],
+    );
+    const updated = fixPull({ number: 1, updated_at: iso(t0 + 2 * DAY) });
+    await syncRepo(db, fakeGitHub({ pulls: [updated] }), REPO, t0 + 2 * DAY);
+    assert.equal(
+      (db.prepare("SELECT fix_synced_at AS at FROM prs WHERE number = 1").get() as Row).at,
+      null,
+      "a repo that never synced the factory has no sync time",
+    );
+    cleanup();
+  });
+
+  it("adds the columns to an old database and fills a fix merged before its last sync", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "telemetry-"));
+    const path = join(dir, "old.db");
+    const old = new DatabaseSync(path);
+    old.exec(`CREATE TABLE prs (
+        repo TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+        session TEXT, tier TEXT, created_at INTEGER NOT NULL, ready_at INTEGER, merged_at INTEGER,
+        merge_sha TEXT, deployed_at INTEGER, deploy_checked_at INTEGER,
+        send_backs INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, PRIMARY KEY (repo, number));
+      CREATE TABLE sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
+      INSERT INTO prs VALUES ('${REPO}', 7, 'A fix', 'u', NULL, NULL, 0, NULL, ${t0 + 300_000},
+        'abc123', 42, 42, 0, 'merged', ${t0 + 400_000});
+      INSERT INTO sync VALUES ('${REPO}', ${t0 + DAY});`);
+    old.close();
+
+    const db = openDb(path);
+    await syncRepo(db, fakeGitHub({ pulls: [fixPull()], commits: lock }), REPO, t0 + 2 * DAY);
+    assert.deepEqual(
+      { ...db.prepare("SELECT fix_tag, fix_synced_at, deployed_at FROM prs").get() },
+      { fix_tag: "blocked:guard:push-pipe", fix_synced_at: t0 + 299_000, deployed_at: 42 },
+    );
+    db.close();
+    const again = openDb(path);
+    assert.equal(
+      (again.prepare("SELECT synced_at FROM sync").get() as Row).synced_at,
+      t0 + 2 * DAY,
+    );
+    again.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("counts a tag's sessions since its latest merged fix, and sorts by them", () => {
+    const { db, cleanup } = tempDb();
+    const scored: [string, number | null, string[]][] = [
+      ["s1", t0 - 1, ["fixed", "back", "never"]],
+      ["s2", null, ["fixed", "back", "never"]],
+      ["s3", t0 - 1, ["fixed"]],
+      ["s4", t0, ["back"]],
+      ["s5", t0 + 5, []],
+    ];
+    scored.forEach(([session, syncedAt, tags], i) => {
+      addPr(db, { number: i + 1, session });
+      recordVerdicts(
+        db,
+        run(
+          i + 1,
+          tags.map((t) => verdict(t)),
+          { syncedAt },
+        ),
+      );
+    });
+    addPr(db, { number: 6, session: "s4" }); // a second run of s4 is the same session
+    recordVerdicts(db, run(6, [verdict("back")], { syncedAt: t0 }));
+    addFix(db, 50, "fixed", t0);
+    addFix(db, 51, "back", t0 - 10);
+    addFix(db, 52, "back", t0); // the latest fix counts, not the first
+    addFix(db, 53, "never", null); // not merged
+    assert.deepEqual(
+      patterns(db).map((p) => [p.tag, p.since_fix, p.scored_since_fix, p.sessions, p.fix_number]),
+      [
+        ["never", 2, 5, 2, null],
+        ["back", 1, 2, 3, 52],
+        ["fixed", 0, 2, 3, 50],
+      ],
     );
     cleanup();
   });
@@ -1000,6 +1154,8 @@ describe("dashboard", () => {
     }
     const loop = readFileSync(new URL("../improve/loop.md", import.meta.url), "utf8");
     assert.ok(loop.includes(`Title: \`${LOOP_TITLE} `), LOOP_TITLE);
+    assert.ok(loop.includes(`Label: \`${FIX_LABEL}\``), FIX_LABEL);
+    assert.ok(loop.includes(`judged once at least **${MEASURED}** sessions`), String(MEASURED));
   });
 
   it("renders empty states on an empty database", () => {
@@ -1171,13 +1327,49 @@ describe("dashboard", () => {
       improve,
       /<td data-label="Failure">review:tests<\/td><td data-label="Stage" class="ph">Review<\/td>/,
     );
-    assert.match(improve, /<td data-label="Share of scored">83%<\/td>/);
+    assert.match(
+      improve,
+      /<td data-label="Since fix"><span class="num">5 of 6<\/span><\/td><td data-label="All time"><span class="num">5<\/span><\/td><td data-label="Fix"><span>none<\/span><\/td>/,
+    );
     assert.match(improve, /<div class="warn"><strong>Review<\/strong><span class="num">5<\/span>/);
     assert.match(
       render(db, "/", view()),
       /<div class="warn"><strong>Review<\/strong><span class="num">5<\/span><\/div>/,
     );
-    assert.match(render(db, "/", view()), /Top tags: <span class="warn">review:\w+ 5<\/span>/);
+    assert.match(render(db, "/", view()), /Top tags: <span class="warn">review:\w+ 5 of 6<\/span>/);
+    cleanup();
+  });
+
+  it("links a failure's fix, says it is measuring until enough sessions, and leads with no fixed failure", () => {
+    const { db, cleanup } = tempDb();
+    const score = (n: number, tags: string[], syncedAt: number) => {
+      addPr(db, { number: n, session: `s${n}` });
+      recordVerdicts(
+        db,
+        run(
+          n,
+          tags.map((t) => verdict(t)),
+          { syncedAt },
+        ),
+      );
+    };
+    score(1, ["fixed"], t0 - 1);
+    addFix(db, 50, "fixed", t0);
+    assert.match(render(db, "/", view()), /No failure has come back since its fix\./);
+    score(2, ["fixed"], t0 - 1);
+    score(3, ["open"], t0 - 1);
+    for (let n = 101; n < 100 + MEASURED; n++) score(n, [], t0);
+    const fix = (html: string) => html.match(/data-label="Fix"><span><a .*?<\/span>/)?.[0];
+    assert.equal(
+      fix(render(db, "/improve", view())),
+      'data-label="Fix"><span><a href="https://github.com/example/demo/pull/50?a&#38;&#34;b" style="font-weight:600">#50</a> merged, measuring</span>',
+    );
+    assert.match(
+      render(db, "/", view()),
+      /Top tags: <span class="warn">open 1 of 12<\/span> scored sessions/,
+    );
+    score(200, [], t0);
+    assert.match(fix(render(db, "/improve", view())) ?? "", /#50<\/a> merged<\/span>/);
     cleanup();
   });
 

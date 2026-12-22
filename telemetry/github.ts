@@ -1,11 +1,13 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
+import { TAG } from "./db.ts";
 import { sessionKey } from "./ingest.ts";
 
 type Gh = Record<string, any>;
 export type Get = (path: string) => Promise<any>;
 
 export const READY_LABEL = "ready-to-ship";
+export const FIX_LABEL = "factory-improvement";
 const API = "https://api.github.com";
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
@@ -17,6 +19,13 @@ export function sessionFromBody(body: string | null = "") {
 
 export function tierFromBody(body: string | null = "") {
   return (body ?? "").match(/\*\*Tier:\*\*\s*(auto|look|go-ahead)/i)?.[1].toLowerCase() ?? null;
+}
+
+// The failure a loop PR fixes: the `Tag: <tag>` line that starts its body.
+export function fixTag(pr: Gh) {
+  if (!pr.labels?.some((l: Gh) => l.name === FIX_LABEL)) return null;
+  const tag = (pr.body ?? "").match(/^Tag: (\S+)\r?(?:\n|$)/)?.[1];
+  return tag && TAG.test(tag) ? tag : null;
 }
 
 export function prRow(repo: string, pr: Gh, events: Gh[]): Record<string, SQLInputValue> {
@@ -40,6 +49,7 @@ export function prRow(repo: string, pr: Gh, events: Gh[]): Record<string, SQLInp
     sendBacks,
     state: merged ? "merged" : pr.state,
     updatedAt: time(pr.updated_at),
+    fixTag: fixTag(pr),
   };
 }
 
@@ -84,6 +94,15 @@ async function changedPulls(get: Get, repo: string, since: number) {
   }
 }
 
+// When a merged fix reached its own repo: the last factory sync as of the merge. Never `merged_at`,
+// which GitHub records just after it stamps the PR's own commits (improve/loop.md).
+async function fixSyncedAt(get: Get, repo: string, mergeSha: SQLInputValue) {
+  const [last] = await get(
+    `/repos/${repo}/commits?path=.claude/factory.lock&sha=${mergeSha}&per_page=1`,
+  );
+  return time(last?.commit.committer.date);
+}
+
 const DEPLOY_WAIT = 3 * 86_400_000;
 export const DEFAULT_DEPLOY_WORKFLOW = /deploy/i;
 
@@ -98,15 +117,21 @@ export async function syncRepo(
     (db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at as
       number | undefined) ?? 0;
   const upsert = db.prepare(`INSERT INTO prs (repo, number, title, url, session, tier, created_at,
-      ready_at, merged_at, merge_sha, send_backs, state, updated_at)
+      ready_at, merged_at, merge_sha, send_backs, state, updated_at, fix_tag, fix_synced_at)
     VALUES (:repo, :number, :title, :url, :session, :tier, :createdAt, :readyAt, :mergedAt,
-      :mergeSha, :sendBacks, :state, :updatedAt)
+      :mergeSha, :sendBacks, :state, :updatedAt, :fixTag, :fixSyncedAt)
     ON CONFLICT (repo, number) DO UPDATE SET title = excluded.title, url = excluded.url,
       session = excluded.session, tier = excluded.tier, ready_at = excluded.ready_at,
       merged_at = excluded.merged_at, merge_sha = excluded.merge_sha,
-      send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at`);
+      send_backs = excluded.send_backs, state = excluded.state, updated_at = excluded.updated_at,
+      fix_tag = excluded.fix_tag, fix_synced_at = excluded.fix_synced_at`);
   for (const pr of await changedPulls(get, repo, since)) {
-    upsert.run(prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`)));
+    const row = prRow(repo, pr, await allPages(get, `/repos/${repo}/issues/${pr.number}/events`));
+    const isMergedFix = row.fixTag && row.mergeSha;
+    upsert.run({
+      ...row,
+      fixSyncedAt: isMergedFix ? await fixSyncedAt(get, repo, row.mergeSha) : null,
+    });
   }
   const awaitingDeploy = db
     .prepare(
