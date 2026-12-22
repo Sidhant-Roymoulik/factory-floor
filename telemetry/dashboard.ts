@@ -184,8 +184,8 @@ function titleRow(ctx: Ctx, current: PagePath, heading: string, note: string) {
 }
 
 const repoName = (repo: string) => repo.split("/")[1];
-const selectRunParams = (p: { repo: string; number: number }) =>
-  `&amp;pr=${p.number}&amp;pr_repo=${encodeURIComponent(p.repo)}`;
+const runHref = (ctx: Ctx, p: { repo: string; number: number }) =>
+  link("/runs", ctx, `&amp;pr=${p.number}&amp;pr_repo=${encodeURIComponent(p.repo)}#run`);
 const scope = (ctx: Ctx) => (ctx.repo ? repoName(ctx.repo) : "All projects");
 
 export function render(db: DatabaseSync, path: PagePath, view: View) {
@@ -310,10 +310,7 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
     .join("");
   const recent = recentPrs(db, ctx.repo)
     .map((p) => {
-      const href =
-        p.state === "merged" && p.merged_at >= ctx.from
-          ? link("/runs", ctx, selectRunParams(p) + "#run")
-          : esc(p.url);
+      const href = p.state === "merged" && p.merged_at >= ctx.from ? runHref(ctx, p) : esc(p.url);
       return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(kindOf(p))}<span class="num">${duration(leadOf(p))}</span></div>`;
     })
     .join("");
@@ -637,13 +634,12 @@ function timelineSection(db: DatabaseSync, pr: MergedPr) {
 <div class="scroll"><div class="lanes">${lanes.map(([name, spans]) => `<span style="font-size:13px;font-weight:600">${esc(name)}</span><div class="lane">${spans}${marks}</div>`).join("")}</div></div></section>`;
 }
 
-/** Opens a run with its row where it was pressed; without it, or in a new tab, #run puts the row at the top. */
 const KEEP_ROW_IN_PLACE = `<script>
 {
   const saved = JSON.parse(sessionStorage.getItem("pressedRun"));
   sessionStorage.removeItem("pressedRun");
   const row = document.getElementById("run");
-  if (saved && row) {
+  if (row && saved?.url === location.pathname + location.search) {
     scrollBy(0, row.getBoundingClientRect().top - saved.top);
     if (saved.keyboard) row.querySelector("a")?.focus({ preventScroll: true });
   }
@@ -652,8 +648,9 @@ const KEEP_ROW_IN_PLACE = `<script>
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     const { top } = a.closest("tr").getBoundingClientRect();
-    sessionStorage.setItem("pressedRun", JSON.stringify({ top, keyboard: e.detail === 0 }));
-    location.href = a.pathname + a.search;
+    const url = a.pathname + a.search;
+    sessionStorage.setItem("pressedRun", JSON.stringify({ url, top, keyboard: e.detail === 0 }));
+    location.href = url;
   });
 }
 </script>`;
@@ -682,7 +679,7 @@ ${tableCard(
   table(
     ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
-      `<a href="${link("/runs", ctx, selectRunParams(p))}#run" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
+      `<a href="${runHref(ctx, p)}" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),

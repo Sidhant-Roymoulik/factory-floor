@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mts";
@@ -854,6 +855,74 @@ describe("dashboard", () => {
     cleanup();
   });
 
+  it("keeps a pressed run's row where it was pressed", async () => {
+    const { db, cleanup } = await seeded();
+    const script = render(db, "/runs", view()).match(/<script>(.*?)<\/script>/s)![1];
+    cleanup();
+    const url = "/runs?days=30&pr=7";
+    const load = (saved: object | null, rowTop = 500) => {
+      const store = new Map(saved ? [["pressedRun", JSON.stringify(saved)]] : []);
+      const scrolls: number[][] = [];
+      let focused = false;
+      let onClick = (_: object) => {};
+      const location = { pathname: "/runs", search: "?days=30&pr=7", href: "" };
+      const row = {
+        getBoundingClientRect: () => ({ top: rowTop }),
+        querySelector: () => ({ focus: () => (focused = true) }),
+      };
+      const anchor = { pathname: "/runs", search: "?days=30&pr=8", closest: () => row };
+      runInNewContext(script, {
+        location,
+        scrollBy: (...by: number[]) => scrolls.push(by),
+        sessionStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+        document: {
+          getElementById: (id: string) => (id === "run" ? row : null),
+          querySelector: () => ({
+            addEventListener: (_: string, listener: typeof onClick) => (onClick = listener),
+          }),
+        },
+      });
+      const press = (event: object) => {
+        let prevented = false;
+        onClick({
+          detail: 1,
+          target: { closest: (s: string) => (s === 'a[href$="#run"]' ? anchor : null) },
+          preventDefault: () => (prevented = true),
+          ...event,
+        });
+        return { prevented, href: location.href, saved: store.get("pressedRun") };
+      };
+      return { scrolls, focused, left: store.size, press };
+    };
+
+    const restored = load({ url, top: 380, keyboard: false });
+    assert.deepEqual(restored.scrolls, [[0, 120]]);
+    assert.equal(restored.focused, false);
+    assert.equal(restored.left, 0);
+    assert.equal(load({ url, top: 380, keyboard: true }).focused, true);
+    assert.deepEqual(load(null).scrolls, []);
+    const stale = load({ url: "/runs?days=30&pr=9", top: 380, keyboard: true });
+    assert.deepEqual([stale.scrolls, stale.focused, stale.left], [[], false, 0]);
+
+    for (const [detail, keyboard] of [
+      [1, false],
+      [0, true],
+    ] as const) {
+      const pressed = load(null).press({ detail });
+      assert.equal(pressed.prevented, true);
+      assert.equal(pressed.href, "/runs?days=30&pr=8");
+      assert.deepEqual(JSON.parse(pressed.saved!), { url: pressed.href, top: 500, keyboard });
+    }
+    const untouched = { prevented: false, href: "", saved: undefined };
+    for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"])
+      assert.deepEqual(load(null).press({ [key]: true }), untouched);
+    assert.deepEqual(load(null).press({ target: { closest: () => null } }), untouched);
+  });
+
   it("splits open PRs into waiting on you and working, per project", async () => {
     const { db, cleanup } = await seeded();
     const all = inbox(db);
@@ -1073,7 +1142,7 @@ describe("dashboard", () => {
     assert.match(pages["/improve"], /No sessions scored yet\./);
     assert.match(
       render(db, "/runs", { ...view(), prNumber: 22 }),
-      /PR #22 has no merged run with a session in the last 30 days\./,
+      /<section id="run" class="card"><p class="note"[^>]*>PR #22 has no merged run with a session in the last 30 days\./,
     );
     addPr(db, { number: 30 });
     const sessionless = render(db, "/runs", { ...view(), prNumber: 30 });
