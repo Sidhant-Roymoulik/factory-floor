@@ -80,8 +80,8 @@ On every pass, not only the last, show the chat a summary that has:
 Fix every confirmed and unverified finding, on every pass, minor ones included. Rejected ones need
 nothing unless the user disagrees. When they are big enough to hand off (`.claude/rules/factory.md`,
 "Handing work to the builder"), give a pass's fixes to a new `builder` as one batch: the findings
-unedited with their marks, and how to fix any that leaves a choice. If its quick check passed and
-`HEAD` is still its commit, read the diff and push without rerunning it.
+unedited with their marks, and how to fix any that leaves a choice. Then read the diff and push;
+`stage-release` step 3 says when its quick check counts.
 
 - **Blocking or should fix:** these hold the `ready-to-ship` label. Fix them, run the quick check
   (`stage-release` step 3), commit, push to the PR branch, and run the same reviewers again on the

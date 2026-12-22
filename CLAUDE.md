@@ -88,9 +88,9 @@ needs, are in the README's "Getting started".
   prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and `<name>.md`
   with no factory prompt is a reviewer only the project has.
 - `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release` and
-  `release-captain` run by section name: `## Deploy`, `## Specs`, `## PR body`, `## Checks`,
-  `## Proof`, `## Before landing`, `## Confirm prod` and `## Roll back`. A section the project lacks
-  is skipped.
+  `release-captain` run by section name (the `builder` agent reads some too): `## Deploy`,
+  `## Specs`, `## PR body`, `## Checks`, `## Proof`, `## Before landing`, `## Confirm prod` and
+  `## Roll back`. A section the project lacks is skipped.
 - `review`, `stage-release` and `release-captain` end with a `!` command that runs
   `files/.claude/hooks/local.mts` as the skill loads, which inlines these files into the skill. The
   review skill pastes each reviewer's file into its task.
