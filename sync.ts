@@ -254,7 +254,7 @@ function run(args: string[]) {
   const done = [
     ...p.writes.map((path) => `wrote ${path}`),
     ...p.removes.map((path) => `removed ${path}`),
-    ...(p.settings ? ["updated hooks and autoCompactWindow in .claude/settings.json"] : []),
+    ...(p.settings ? ["updated .claude/settings.json"] : []),
     ...p.dropped.map((command) => `dropped a hook not in the factory or factory.json: ${command}`),
   ];
   console.log(done.length ? `synced ${target}:\n${done.join("\n")}` : `${target} is up to date`);
