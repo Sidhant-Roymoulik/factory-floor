@@ -473,7 +473,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
       allSpend,
     ),
   }));
-  const noProject = costOf(allSpend.filter((r) => !r.repo && r.went === "unshipped"));
+  const noProject = costOf(allSpend.filter((r) => !r.repo && r.key === "unshipped"));
   const leadRows: [string, Summary][] = [
     [scope(ctx), s],
     ...(ctx.repo

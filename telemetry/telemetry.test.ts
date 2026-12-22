@@ -317,6 +317,20 @@ describe("storage", () => {
     cleanup();
   });
 
+  it("drops the indexes an older database has that share indexes replaced", () => {
+    const { path, db, cleanup } = tempDb();
+    const old = ["events_facts", "events_session", "points_session"];
+    for (const name of old) db.exec(`CREATE INDEX ${name} ON ${name.split("_")[0]} (session)`);
+    db.close();
+    const reopened = openDb(path);
+    const left = reopened
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (?, ?, ?)")
+      .all(...old);
+    assert.deepEqual(left, []);
+    reopened.close();
+    cleanup();
+  });
+
   it("folds rows stored under a mixed-case repo onto the lowercase one, once", () => {
     const { path, db, cleanup } = tempDb();
     db.exec("DELETE FROM meta WHERE key = 'repo_case_folded'"); // a database from before the fold
@@ -755,17 +769,17 @@ describe("metrics", () => {
       `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
        VALUES (?, 1, 'PR 1', 'u', 's1', ?, ?, 'merged', ?)`,
     ).run(REPO, at(400), at(390), at(390));
-    // PR 1 merges at 390. After it: a near 6-hour idle gap, then 24 active minutes, one gap exactly IDLE.
-    for (const m of [399, 390, 389, 44, 29, 25, 20])
+    // PR 1 merges at 390. After it: a near 6-hour idle gap, then 34 active minutes, one gap exactly IDLE.
+    for (const m of [399, 390, 389, 44, 29, 25, 20, 10])
       addEvent(db, { name: "user_prompt", ts: at(m) });
     addEvent(db, { name: "user_prompt", ts: t0 + MIN }); // after PR 2 opened: not its work
     addPr(db, { number: 2, session: "s1" });
     const prs = mergedPrs(db, { from: t0 - DAY });
     const two = prs.find((p) => p.number === 2)!;
     assert.equal(two.started_at, at(389));
-    assert.equal(two.stages.working, 24 * MIN);
+    assert.equal(two.stages.working, 34 * MIN);
     assert.equal(two.lead, two.stages.working! + 1000);
-    assert.equal(two.prompts, 6); // after PR 1's merge at 390, the one after PR 2 opened included
+    assert.equal(two.prompts, 7); // after PR 1's merge at 390, the one after PR 2 opened included
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
     assert.equal(one.stages.working, 10 * MIN);
@@ -813,13 +827,15 @@ describe("metrics", () => {
       [300, 8],
       [350, 16],
       [400, 32],
+      [500, 128],
       [700, 64],
     ];
     for (const [at, value] of costs) addCost(db, { ts: t0 + at, value });
     assert.deepEqual(
       sharesOf(db).map((p) => p.cost),
-      [3, 12, 48, null, 64],
+      [3, 12, 48, 128, 64],
     );
+    assert.deepEqual(went(db), { total: 255, inOpenPrs: 0, unshipped: 0 });
     cleanup();
   });
 
@@ -846,6 +862,35 @@ describe("metrics", () => {
       [7, 16],
     );
     assert.deepEqual(went(db), { total: 63, inOpenPrs: 40, unshipped: 0 });
+    cleanup();
+  });
+
+  it("counts a closed PR's spend in its replacement while that is still open", () => {
+    const { db, cleanup } = tempDb();
+    addSessionPrs(db, [
+      [1, 100, null, "closed"],
+      [2, 200, null, "open"],
+    ]);
+    for (const at of [50, 150, 250]) addCost(db, { ts: t0 + at, value: 1 });
+    assert.deepEqual(went(db), { total: 3, inOpenPrs: 3, unshipped: 0 });
+    cleanup();
+  });
+
+  it("counts a closed PR as unshipped when the PR before it had merged, though an older one is open", () => {
+    const { db, cleanup } = tempDb();
+    addSessionPrs(db, [
+      [1, 100, null, "open"],
+      [2, 200, 300, "merged"],
+      [3, 400, null, "closed"],
+    ]);
+    addCost(db, { ts: t0 + 50, value: 1 });
+    addCost(db, { ts: t0 + 150, value: 2 });
+    addCost(db, { ts: t0 + 350, value: 4 });
+    assert.deepEqual(
+      sharesOf(db).map((p) => p.cost),
+      [2],
+    );
+    assert.deepEqual(went(db), { total: 7, inOpenPrs: 1, unshipped: 4 });
     cleanup();
   });
 
@@ -882,6 +927,10 @@ describe("metrics", () => {
     addCost(db, { ts: t0 + 350, repo: null, value: 2 });
     const totals = [REPO, "other/repo"].map((repo) => summary(db, { from: t0, repo }).total);
     assert.deepEqual(totals, [1, 2]);
+    const bySkill = [REPO, "other/repo"].map((repo) =>
+      costBy(db, { from: t0, repo }, "skill.name").get(""),
+    );
+    assert.deepEqual(bySkill, totals);
     cleanup();
   });
 
@@ -896,6 +945,15 @@ describe("metrics", () => {
       sharesOf(db).map((p) => p.prompts),
       [0, null],
     );
+    db.exec("DELETE FROM events");
+    addEvent(db, { name: "tool_result", ts: t0 + 250 });
+    addEvent(db, { name: "tool_result", ts: t0 + 450 });
+    assert.deepEqual(
+      sharesOf(db).map((p) => p.started_at),
+      [null, t0 + 250],
+    );
+    db.exec(`DELETE FROM events WHERE ts = ${t0 + 250}`);
+    assert.equal(sharesOf(db)[1].started_at, null); // its only event came after it merged
     cleanup();
   });
 
@@ -946,7 +1004,7 @@ describe("metrics", () => {
     const all = summary(db, { from });
     assert.deepEqual([all.total, all.unshipped, all.inOpenPrs], [383, 112, 264]);
     const mine = summary(db, { from, repo: REPO });
-    assert.deepEqual([mine.unshipped, mine.inOpenPrs], [48, 264]);
+    assert.deepEqual([mine.total, mine.unshipped, mine.inOpenPrs], [319, 48, 264]);
     const html = render(db, "/metrics", { login: "me", days: 7, now: t0 + 1 });
     assert.match(
       html,
@@ -1038,7 +1096,11 @@ describe("metrics", () => {
     assert.deepEqual({ ...t.hooks }, { runs: 1, ms: 1500 });
     assert.equal(t.permissionAsks, 1);
     const none = timeline(db, { ...wholeSession, share_to: 0 });
-    assert.deepEqual([none.slowestTool, none.hooks.runs, none.permissionAsks], [null, 0, 0]);
+    const after = timeline(db, { ...wholeSession, share_from: Number.MAX_SAFE_INTEGER });
+    for (const t of [none, after]) {
+      assert.deepEqual([t.slowestTool, t.hooks.runs, t.permissionAsks], [null, 0, 0]);
+      assert.deepEqual([t.working, t.waiting, t.subagents], [[], [], []]);
+    }
     cleanup();
   });
 
