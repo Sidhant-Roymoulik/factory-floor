@@ -1,7 +1,7 @@
 {
   "hooks": "7faca05dca781807b4e1113f9562db21938a248cfc668440762df4eec5782e27",
   "files": {
-    ".claude/agents/builder.md": "8be8e570b857092dbc3a67400b06517a1e391f11a0eafa4bc141bc6232a4911c",
+    ".claude/agents/builder.md": "aa771dd93124a2b3c48df7b68b737092d73496e9d9f74cef73f4957fdf85ce5d",
     ".claude/agents/reviewer.md": "d14ff6df38191c83feb2c31c4e74e8f21e6eea61f75ee74ac4c1ab6c978cd94e",
     ".claude/agents/verifier.md": "cf81e15f86f924f04a15c34ea9a542bc9e43e9cd2e015633d9fdb2ab5ab52342",
     ".claude/hooks/config.mts": "ed646bed04f289418ccae8be7d64ecf0b74f5a792500d126cdba03e0f0ebcf28",

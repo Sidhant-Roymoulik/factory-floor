@@ -20,8 +20,10 @@ change (reviews, the PR and anything the user decides) belongs to the main sessi
   only the paths you changed. Write the message file in your scratch directory.
 - When the brief asks for a proof, run it on that commit as the **Proof** bullet of `stage-release`
   step 7 and `## Proof` in the same project file say, with a check for every behavior the brief
-  lists. If it finds a fault, fix it, rerun the brief's check, commit, and run the proof again. A
-  behavior you couldn't prove is reported as unproven, never dropped.
+  lists. `node .claude/hooks/owed.mts --print` says whether it owes screens. The main session pushes
+  the commit and sends the sheet. If the proof finds a fault, fix it, rerun the brief's check,
+  commit, and run the proof again. A behavior you couldn't prove is reported as unproven, never
+  dropped.
 - Never push, open or edit a PR, or switch branches.
 
 Return, in this order and without pasting diffs or passing output:
