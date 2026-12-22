@@ -54,9 +54,8 @@ it, so it stays the same when the step moves or its heading is reworded.
 | `stage-release` | `hand-off`        | Completing the PR, waiting for CI and queueing it    |
 | `stage-release` | `after-hand-off`  | Handling a send-back, or archiving after the landing |
 
-`show-reports` is broken by a pass whose summary in the chat leaves out a finding (minor and
-rejected ones count), a finding's mark or a reviewer's verdict, not by one that has them all without
-pasting the reviewers' sections.
+`show-reports` is broken only by a pass whose summary in the chat lacks something that "Show a
+summary" in the `review` skill lists.
 
 For a step with no name here, such as one in `release-captain` or a project's own skill, use a short
 slug of what the step does, e.g. `skipped-step:release-captain:confirm-prod`, never a number. When

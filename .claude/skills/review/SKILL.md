@@ -71,9 +71,9 @@ On every pass, not only the last, show the chat a summary that has:
   unverified finding is blocking or should fix, otherwise pass. A blocking verdict means the label
   is held, not that a finding is graded blocking;
 - every finding from every reviewer, minor and rejected ones included, so the user can overrule you:
-  its reviewer, its severity, what is wrong in a line, its mark, and the reason or evidence for the
-  mark. Findings that several reviewers raised can share one entry that names them all. A reviewer
-  with no findings needs only its verdict line.
+  its reviewer, its severity (and the one you'd give it, if different), what is wrong in a line, its
+  mark, and the reason or evidence for the mark. Findings that several reviewers raised can share
+  one entry that names them all. A reviewer with no findings needs only its verdict line.
 
 ## 4. Act on it
 

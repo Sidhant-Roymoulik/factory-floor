@@ -16,7 +16,7 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
 
 Report every problem you find, including ones outside your concern. Name the reviewer an outside
 finding belongs to. Two reviewers reporting the same problem is fine. The person who reads the
-report decides what to fix.
+summary decides what to fix.
 
 ## What you get
 
