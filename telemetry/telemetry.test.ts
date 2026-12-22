@@ -1105,9 +1105,10 @@ describe("metrics", () => {
       ).run(source);
       return timeline(db, wholeSession).waiting.length;
     };
+    for (const source of ["config", "hook", null]) assert.equal(waitingFor(source), 0, `${source}`);
+    // Last, so the empty shares below have waits to leave out.
     for (const source of ["user_temporary", "user_permanent", "user_reject", "user_abort"])
       assert.equal(waitingFor(source), 2, source);
-    for (const source of ["config", "hook", null]) assert.equal(waitingFor(source), 0, `${source}`);
     assert.deepEqual(
       t.subagents.map((s) => s.attrs.subagent_type),
       ["general-purpose"],
