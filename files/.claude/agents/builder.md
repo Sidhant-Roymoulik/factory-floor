@@ -18,17 +18,18 @@ change (reviews, the PR and anything the user decides) belongs to the main sessi
 - Commit on the current branch as `.claude/skills/stage-release/SKILL.md` steps 2, 4 and 5 say:
   specs and docs in the same commit (`## Specs` in `.claude/project/skills/release.local.md`), and
   only the paths you changed. Write the message file in your scratch directory.
-- When the brief asks for a proof, run it on that commit as `## Proof` in the same project file
-  says: a check for every behavior the brief lists, and at least one that fails without the change
-  (a refactor: none may). If it finds a fault, fix it, commit and run it again. A behavior you
-  couldn't prove is reported as unproven, never dropped.
+- When the brief asks for a proof, run it on that commit as the **Proof** bullet of `stage-release`
+  step 7 and `## Proof` in the same project file say, with a check for every behavior the brief
+  lists. If it finds a fault, fix it, rerun the brief's check, commit, and run the proof again. A
+  behavior you couldn't prove is reported as unproven, never dropped.
 - Never push, open or edit a PR, or switch branches.
 
 Return, in this order and without pasting diffs or passing output:
 
 1. **Commits:** each hash and subject, or why there is none.
 2. **Changed:** a line per file.
-3. **Checks:** each command and whether it passed, with the failing lines if one didn't.
+3. **Checks:** each command, the commit whose code it last ran on and whether it passed, with the
+   failing lines if one didn't.
 4. **Proof:** the commit it ran on, each behavior and its verdict, the checks that fail without the
    change, and the paths of the sheet and screenshots.
 5. **Open:** what the brief got wrong, what you left out, and anything the user should decide.
