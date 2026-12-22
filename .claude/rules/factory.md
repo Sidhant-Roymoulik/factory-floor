@@ -15,6 +15,15 @@ own.
 - **Aim at a check.** Turn the task into something verifiable (a failing test, then green). For
   multi-step work, state a plan with a check per step, then loop until each passes.
 
+## Handing work to the builder
+
+- Once the plan is settled, give a build that will take more than about ten tool calls to one
+  `builder` subagent. Make a smaller edit yourself: the hand-off costs more than it saves.
+- It sees none of the conversation, so its brief carries the goal and why, the decisions made, the
+  files to start from, any skill that applies, the behaviors to prove and the check to run.
+- You keep the plan, the user's choices, judging the proof's screens, and the push. Leave the
+  checkout alone while it works. Read its diff before you push: its report isn't evidence.
+
 ## Finishing a change
 
 - **Prove it:** a change to a set of values (columns, labels, status strings) tests the **full**

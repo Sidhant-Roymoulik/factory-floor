@@ -3,6 +3,7 @@
   "generated": [
     ".claude/hooks/**",
     ".claude/skills/**",
+    ".claude/agents/builder.md",
     ".claude/agents/reviewer.md",
     ".claude/agents/verifier.md",
     ".claude/rules/**",
