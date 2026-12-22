@@ -129,6 +129,21 @@ describe("sync", () => {
     assert.deepEqual(drift(plan({ from, target })), []);
   });
 
+  it("sets autoCompactWindow when it is missing or differs, and reports either as drift", () => {
+    for (const own of [{}, { autoCompactWindow: 500000 }]) {
+      const { from, target } = setup();
+      sync(from, target);
+      const { autoCompactWindow, ...rest } = json(target, ".claude/settings.json");
+      assert.equal(autoCompactWindow, 300000);
+      put(target, ".claude/settings.json", JSON.stringify({ ...rest, ...own }));
+      assert.match(drift(plan({ from, target })).join(), /settings\.json: .*autoCompactWindow/);
+      sync(from, target);
+      assert.deepEqual(json(target, ".claude/settings.json"), { ...rest, autoCompactWindow });
+      assert.deepEqual(drift(plan({ from, target })), []);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("restores a factory file the project deleted, and works without factory.json", () => {
     const { from, target } = setup();
     rmSync(join(target, ".claude/factory.json"));

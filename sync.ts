@@ -18,6 +18,7 @@ export const FACTORY = dirname(fileURLToPath(import.meta.url));
 export const LOCK = ".claude/factory.lock";
 const SETTINGS = ".claude/settings.json";
 const CONFIG = ".claude/factory.json";
+const FACTORY_SETTINGS = { autoCompactWindow: 300000 };
 type Hook = { type: string; command: string; [key: string]: unknown };
 type HookGroup = { matcher?: string; hooks: Hook[] };
 type Hooks = Record<string, HookGroup[]>;
@@ -180,9 +181,10 @@ export function plan({ from = FACTORY, target }: { from?: string; target: string
   );
   const {
     conflict,
-    settings: nextSettings = null,
+    settings: hooked = settings,
     dropped = [],
   } = hookChanges(settings, hooks, lock);
+  const nextSettings = { ...hooked, ...FACTORY_SETTINGS };
   const nextLock = {
     hooks: hashJson(hooks),
     files: Object.fromEntries([...files].map(([path, c]) => [path, sha(c)])),
@@ -192,7 +194,7 @@ export function plan({ from = FACTORY, target }: { from?: string; target: string
     files,
     ...changes,
     conflicts: [...changes.conflicts, ...ownFiles.filter(Boolean), ...(conflict ? [conflict] : [])],
-    settings: nextSettings,
+    settings: isDeepStrictEqual(settings, nextSettings) ? null : nextSettings,
     dropped,
     lock: isDeepStrictEqual(lock, nextLock) ? null : nextLock,
   };
@@ -203,7 +205,9 @@ export function drift(p: Plan) {
     ...p.conflicts,
     ...p.writes.map((path) => `${path}: not what the factory has`),
     ...p.removes.map((path) => `${path}: gone from the factory`),
-    ...(p.settings ? [`${SETTINGS}: hooks differ from the factory's and factory.json's`] : []),
+    ...(p.settings
+      ? [`${SETTINGS}: hooks or autoCompactWindow differ from the factory's and factory.json's`]
+      : []),
     ...(p.lock ? [`${LOCK}: out of date`] : []),
   ];
 }
@@ -250,7 +254,7 @@ function run(args: string[]) {
   const done = [
     ...p.writes.map((path) => `wrote ${path}`),
     ...p.removes.map((path) => `removed ${path}`),
-    ...(p.settings ? ["updated the hooks in .claude/settings.json"] : []),
+    ...(p.settings ? ["updated hooks and autoCompactWindow in .claude/settings.json"] : []),
     ...p.dropped.map((command) => `dropped a hook not in the factory or factory.json: ${command}`),
   ];
   console.log(done.length ? `synced ${target}:\n${done.join("\n")}` : `${target} is up to date`);
