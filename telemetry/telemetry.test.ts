@@ -1947,15 +1947,18 @@ describe("server", () => {
     own.cleanup();
   });
 
-  it("syncs stale PRs on POST /sync before it answers, and names a repo whose sync fails", async () => {
+  it("syncs stale PRs on POST /sync before it answers, and names a repo whose sync fails", async (t) => {
     const own = tempDb();
+    t.after(own.cleanup);
     let clock = t0;
     let failing = "example/broken";
+    let during = async () => {};
     const calls: string[] = [];
     const github = asFetch(async (url) => {
       const repo = String(url).match(/repos\/([\w-]+\/[\w-]+)/)![1];
       calls.push(repo);
       await new Promise((resolve) => setTimeout(resolve, 20));
+      await during();
       if (repo === failing) return { ok: false, status: 503, json: async () => ({}) };
       return { ok: true, json: async () => [] };
     });
@@ -1965,6 +1968,7 @@ describe("server", () => {
         { db: own.db, readDb: openReadOnly(own.path), fetchImpl: github, now: () => clock },
       ),
     );
+    t.after(() => ownServer.close());
     await new Promise<void>((resolve) => ownServer.listen(0, "127.0.0.1", resolve));
     const sync = (token = "ingest") =>
       fetch(`http://127.0.0.1:${portOf(ownServer)}/sync`, {
@@ -1998,7 +2002,60 @@ describe("server", () => {
       { repo: REPO, synced_at: t0, fresh: false },
     ]);
     assert.equal(calls.length, 4);
-    ownServer.close();
-    own.cleanup();
+
+    clock += 10 * 60_000;
+    failing = "";
+    const started = clock;
+    during = async () => {
+      clock += 6 * 60_000;
+    };
+    const slow = [
+      { repo: "example/broken", synced_at: started, fresh: true },
+      { repo: REPO, synced_at: started + 6 * 60_000, fresh: true },
+    ];
+    const first = synced();
+    while (clock === started) await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.deepEqual(await Promise.all([first, synced()]), [slow, slow], "a sync past the limit");
+    assert.equal(calls.length, 6);
+  });
+
+  it("syncs a repo that never synced though the others are fresh, and sends bytes while it does", async (t) => {
+    const own = tempDb();
+    t.after(own.cleanup);
+    own.db.prepare("INSERT INTO sync VALUES (?, ?)").run(REPO, t0);
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const github = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const ownServer = createServer(
+      createApp(
+        { ...config, repos: [REPO, "example/new"] },
+        {
+          db: own.db,
+          readDb: openReadOnly(own.path),
+          fetchImpl: asFetch(async () => {
+            asked.resolve();
+            await github.promise;
+            return { ok: true, json: async () => [] };
+          }),
+          now: () => t0,
+        },
+      ),
+    );
+    t.after(() => ownServer.close());
+    await new Promise<void>((resolve) => ownServer.listen(0, "127.0.0.1", resolve));
+    const answer = fetch(`http://127.0.0.1:${portOf(ownServer)}/sync`, {
+      method: "POST",
+      headers: { authorization: "Bearer ingest" },
+    });
+    await asked.promise;
+    t.mock.timers.tick(15_000);
+    const res = await answer; // the headers came with the first space, before GitHub answered
+    github.resolve();
+    const text = await res.text();
+    assert.match(text, /^ \{/);
+    assert.deepEqual(JSON.parse(text).repos, [
+      { repo: REPO, synced_at: t0, fresh: true },
+      { repo: "example/new", synced_at: t0, fresh: true },
+    ]);
   });
 });

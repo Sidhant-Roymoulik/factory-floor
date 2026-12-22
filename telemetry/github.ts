@@ -160,6 +160,6 @@ export function syncedAt(db: DatabaseSync, repo: string) {
   return (row?.synced_at as number | undefined) ?? null;
 }
 
-export function lastSync(db: DatabaseSync) {
-  return (db.prepare("SELECT MIN(synced_at) AS at FROM sync").get()?.at as number | null) ?? null;
+export function lastSync(db: DatabaseSync, repos: string[]) {
+  return Math.min(...repos.map((repo) => syncedAt(db, repo) ?? 0));
 }

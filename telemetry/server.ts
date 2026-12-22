@@ -30,6 +30,7 @@ import { runQuery } from "./query.ts";
 
 const MAX_BODY = 4 * 1024 * 1024;
 const SYNC_EVERY = 5 * 60_000;
+const KEEP_ALIVE = 15_000;
 const PRUNE_EVERY = 86_400_000;
 
 type Req = IncomingMessage;
@@ -161,7 +162,7 @@ export function createApp(
   }
 
   function startSyncIfStale() {
-    if (!get || syncing || now() - Math.max(lastSync(db) ?? 0, triedAt) < SYNC_EVERY) {
+    if (!get || syncing || now() - Math.max(lastSync(db, config.repos), triedAt) < SYNC_EVERY) {
       return syncing;
     }
     triedAt = now();
@@ -180,16 +181,20 @@ export function createApp(
       const result = runQuery(readDb, sql, limit);
       return sendJson(res, result.error ? 400 : 200, result);
     },
-    // Held open until the sync ends: the machine suspends when idle (fly.toml).
+    // Held open until the sync ends, since the machine suspends when idle (fly.toml), with a space
+    // now and then, since a proxy drops a silent connection. JSON allows leading spaces.
     "POST /sync": async (req, res) => {
       if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
-      const asked = now();
+      const asked = syncing ? triedAt : now();
+      res.writeHead(200, { ...HARDENING, "content-type": "application/json" });
+      const beat = setInterval(() => res.write(" "), KEEP_ALIVE);
       await startSyncIfStale();
+      clearInterval(beat);
       const repos = config.repos.map((repo) => {
         const at = syncedAt(db, repo);
         return { repo, synced_at: at, fresh: at !== null && asked - at < SYNC_EVERY };
       });
-      return sendJson(res, 200, { repos });
+      return res.end(JSON.stringify({ repos }));
     },
     "POST /verdicts": async (req, res) => {
       if (!bearerOk(req, config.ingestToken)) return send(res, 401, "unauthorized");
