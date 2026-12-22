@@ -1,5 +1,5 @@
 {
-  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mts. `generated` is the copy sync.ts writes from files/: no reviewer is owed for it, since its source under files/ is reviewed. settings.json also holds this repo's own keys, which owe only the user's go-ahead.",
+  "$comment": "What a factory-floor change owes before it is ready to merge. Read by .claude/hooks/owed.mts. `generated` is the copy sync.ts writes from files/: no reviewer is owed for it, since its source under files/ is reviewed.",
   "generated": [
     ".claude/hooks/**",
     ".claude/skills/**",

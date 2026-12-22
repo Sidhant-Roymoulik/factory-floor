@@ -16,7 +16,7 @@ project keeps its own data in `.claude/factory.json`, and `sync.ts` copies the f
 | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
 | `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
-| `sync.ts`                      | Copies `files/` into a project and merges the hooks.                                                      |
+| `sync.ts`                      | Copies `files/` into a project, merges the hooks and sets `autoCompactWindow`.                            |
 | `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                         |
 | `*.test.ts`                    | `npm test`: Node's test runner.                                                                           |
 | `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100).          |
@@ -57,9 +57,12 @@ needs, are in the README's "Getting started".
   and a project file sitting where a factory file goes. Move the change into this repo, or into a
   project file.
 - **A file dropped from the factory** is removed from the project, unless the project changed it.
-- **`settings.json`:** sync owns `hooks`. They are this repo's `hooks.json`, then the project's own
-  `hooks` from `factory.json`, appended per event. Every other key (`permissions`, `model`, …)
-  belongs to the project.
+- **`settings.json`:** sync owns `hooks` and `autoCompactWindow`. The hooks are this repo's
+  `hooks.json`, then the project's own `hooks` from `factory.json`, appended per event. Every other
+  key (`permissions`, `model`, …) belongs to the project.
+- **`autoCompactWindow`:** `sync.ts` holds the value and overwrites a project's own. The size saved
+  to the owner's account doesn't reach a session another session starts (a captain, the loop), which
+  otherwise compacts far later.
 - **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
   sync names any hook it drops.
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
@@ -76,9 +79,6 @@ needs, are in the README's "Getting started".
 - `captain.environment` in it names the cloud environment the release captain runs in. A project
   whose owner merges each PR leaves `captain` out: `stage-release` then marks the PR ready for the
   owner instead of queueing it.
-- `.claude/settings.json` sets `"autoCompactWindow": 300000`. The size saved to the owner's account
-  doesn't reach a session another session starts (a captain, the loop), which otherwise compacts far
-  later.
 - `.claude/project/`: the project's own hook code, such as the shell checks named in `guard.checks`.
 - `.claude/project/owed.json`: what a change owes before it ships, by changed path: which reviewers,
   and which changes need the user's go-ahead. Its optional `generated` list names paths no reviewer
