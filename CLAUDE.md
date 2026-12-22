@@ -61,6 +61,9 @@ needs, are in the README's "Getting started".
   belongs to the project.
 - **`settings.json`, continued:** sync refuses hooks edited there since the last sync, and a first
   sync names any hook it drops.
+- **Compaction:** a project sets `"autoCompactWindow": 300000` in `settings.json`. The size saved to
+  the owner's account doesn't reach a session another session starts (a captain, the loop), which
+  otherwise grows to about 784k tokens before it compacts.
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
   it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
@@ -103,4 +106,5 @@ tags each run's failures, counts each tag's distinct sessions across all project
 measures whether each fix lowered its failure's rate, and opens a PR reverting one that didn't. It
 also reads every project's `.local.md` files, opens a factory PR labeled `factory-lift` for a
 passage any project would want, and once a project has synced it, a PR in that project removing the
-passage. `improve/loop.md` holds the steps and their thresholds.
+passage. `improve/loop.md` holds the steps and their thresholds. Its scorer agent,
+`.claude/agents/scorer.md`, is this repo's own, not a copy from `files/`.

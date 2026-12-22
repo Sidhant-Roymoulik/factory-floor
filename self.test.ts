@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,6 +35,15 @@ test("factory-floor's own config parses, and its synced copy owes only the user'
     );
   }
   assert.ok(owedFor(rules, ["sync.ts"]).some((o) => o.name === "correctness"));
+});
+
+test("a synced agent owes no reviewer, and this repo's own agent owes some", () => {
+  const rules = parseRules(read(".claude/project/owed.json"));
+  const synced = readdirSync(new URL("files/.claude/agents", import.meta.url));
+  for (const name of readdirSync(new URL(".claude/agents", import.meta.url))) {
+    const reviewed = owedFor(rules, [`.claude/agents/${name}`]).some((o) => o.kind === "review");
+    assert.equal(reviewed, !synced.includes(name), name);
+  }
 });
 
 test("captain is optional, and names its cloud environment when given", () => {

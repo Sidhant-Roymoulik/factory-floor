@@ -3,7 +3,8 @@
   "generated": [
     ".claude/hooks/**",
     ".claude/skills/**",
-    ".claude/agents/**",
+    ".claude/agents/reviewer.md",
+    ".claude/agents/verifier.md",
     ".claude/rules/**",
     ".claude/settings.json",
     ".claude/factory.lock"

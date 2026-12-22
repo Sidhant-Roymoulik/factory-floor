@@ -72,12 +72,16 @@ For each run, write three files the scorer will read, in
 
 ## 2. Score
 
-One `general-purpose` subagent per session, with all of that session's `runs`, model `sonnet`, at
-most 10 at a time. Its task:
+One `scorer` subagent (`.claude/agents/scorer.md`) per session, with all of that session's `runs`,
+at most 10 at a time. It loads only the tools scoring needs: a `general-purpose` one starts with
+every connector's, and pays for them on each request. Its task:
 
 > Read `improve/scorer.md` and follow it. Session `<session>`. Its runs, one per line:
 >
 > - Repo `<repo>`, PR `<number>`, folder `<scratchpad>/runs/<owner>__<name>__<number>/`.
+
+Claude Code reads agent files as a session starts. If it knows no `scorer` type, this session
+started before the file was pulled: use `general-purpose`, model `sonnet`, and say so in the report.
 
 A run whose subagent fails, writes it no `verdicts.json`, or reports its `transcript` `partial`
 (`improve/scorer.md` step 3) stays unscored for next week.
