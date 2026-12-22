@@ -54,9 +54,11 @@ change.
 
 ## 1. Pick runs
 
-`NODE_USE_ENV_PROXY=1 node improve/pick.mts`, which needs what `Q` needs, prints `runs`, every
-unscored finished run inside its window, and a `say` line for the report, as written: runs that left
-the window unscored this week, so ones whose scoring failed week after week.
+`NODE_USE_ENV_PROXY=1 node improve/pick.mts`, which needs what `Q` needs, has the collector sync its
+PRs from GitHub if they are stale and waits for that. It then prints `runs`, every unscored finished
+run inside its window, and a `say` line for the report, as written: runs that left the window
+unscored this week, so ones whose scoring failed week after week, and any repo whose PR list is not
+fresh. Score the `runs` it printed all the same: a run it missed stays unscored for a later pick.
 
 Leave out any run whose `session` is this session's own id (without its `session_` prefix): this
 session would be judging itself, over a transcript full of other sessions' failures. Name them in

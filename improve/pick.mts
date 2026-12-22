@@ -24,30 +24,60 @@ ${unscored} and p.created_at < ${cutoff} and p.created_at >= ${cutoff - 7 * DAY}
 
 type Result = { sql: string; rows: Record<string, unknown>[]; truncated?: boolean };
 
-export function summarize([picked, counts]: Result[]) {
+type Synced = { repo: string; synced_at: number | null; fresh: boolean };
+
+// What the report must say when the collector's PR list isn't fresh, or null when it is.
+async function refresh(base: string, token: string | undefined, fetchImpl: typeof fetch) {
+  const missing = "so finished runs may be missing from this pick";
+  try {
+    const res = await fetchImpl(new URL("/sync", base), {
+      method: "POST",
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    const { repos } = (await res.json()) as { repos: Synced[] };
+    const stale = repos
+      .filter((r) => !r.fresh)
+      .map(({ repo, synced_at }) =>
+        synced_at === null
+          ? `${repo} (never synced)`
+          : `${repo} (last synced ${new Date(synced_at).toISOString()})`,
+      );
+    return stale.length
+      ? `The collector's PR list is not fresh for ${stale.join(", ")}, ${missing}.`
+      : null;
+  } catch (error) {
+    return `The collector's PR sync did not finish (${(error as Error).message}), ${missing}.`;
+  }
+}
+
+export function summarize([picked, counts]: Result[], notFresh: string | null = null) {
   if (picked.truncated)
     throw new Error("More unscored runs than the collector returns in one query");
   const { aged_out } = counts.rows[0] as { aged_out: number };
-  return {
-    runs: picked.rows,
-    aged_out,
-    say:
-      aged_out > 0
-        ? `${aged_out} runs aged out of the ${WINDOW_DAYS}-day window unscored this week.`
-        : "No run aged out unscored this week.",
-  };
+  const aged =
+    aged_out > 0
+      ? `${aged_out} runs aged out of the ${WINDOW_DAYS}-day window unscored this week.`
+      : "No run aged out unscored this week.";
+  return { runs: picked.rows, aged_out, say: notFresh ? `${aged} ${notFresh}` : aged };
+}
+
+export async function pick(
+  base: string,
+  token: string | undefined,
+  now: number,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const notFresh = await refresh(base, token, fetchImpl);
+  const results = (await query(base, statements(now), MAX_ROWS, token, fetchImpl)) as Result[];
+  return summarize(results, notFresh);
 }
 
 async function main() {
   const base = process.env.FACTORY_TELEMETRY_URL;
   if (!base) throw new Error("FACTORY_TELEMETRY_URL must name the collector");
-  const results = (await query(
-    base,
-    statements(Date.now()),
-    MAX_ROWS,
-    process.env.FACTORY_TELEMETRY_TOKEN,
-  )) as Result[];
-  console.log(JSON.stringify(summarize(results), null, 2));
+  const picked = await pick(base, process.env.FACTORY_TELEMETRY_TOKEN, Date.now());
+  console.log(JSON.stringify(picked, null, 2));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

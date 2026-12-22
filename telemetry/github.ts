@@ -123,9 +123,7 @@ export async function syncRepo(
   now = Date.now(),
   deployWorkflow = DEFAULT_DEPLOY_WORKFLOW,
 ) {
-  const since =
-    (db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo)?.synced_at as
-      number | undefined) ?? 0;
+  const since = syncedAt(db, repo) ?? 0;
   const upsert = db.prepare(`INSERT INTO prs (repo, number, title, url, session, tier, created_at,
       ready_at, merged_at, merge_sha, send_backs, state, updated_at, fix_tag)
     VALUES (:repo, :number, :title, :url, :session, :tier, :createdAt, :readyAt, :mergedAt,
@@ -155,6 +153,11 @@ export async function syncRepo(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
   await syncFixTimes(db, get, repo);
+}
+
+export function syncedAt(db: DatabaseSync, repo: string) {
+  const row = db.prepare("SELECT synced_at FROM sync WHERE repo = ?").get(repo);
+  return (row?.synced_at as number | undefined) ?? null;
 }
 
 export function lastSync(db: DatabaseSync) {
