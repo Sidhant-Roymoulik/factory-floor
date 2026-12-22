@@ -154,7 +154,6 @@ export async function syncRepo(
   db.prepare(
     "INSERT INTO sync (repo, synced_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET synced_at = excluded.synced_at",
   ).run(repo, now);
-  // Last, so a token that can't read commits costs only these times; each sync tries them again.
   await syncFixTimes(db, get, repo);
 }
 
