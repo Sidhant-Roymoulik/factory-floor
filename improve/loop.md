@@ -36,7 +36,8 @@ captain pushed it to `main` (`release-captain` step 5), which GitHub doesn't mar
 **landed commit** is:
 
 - **Merged** (`merged_at` is set): its `merge_commit_sha`.
-- **Closed, `merged_at` null:** the sha this prints, from the captain's comment:
+- **Closed, `merged_at` null:** the sha this prints, from the captain's comment (`release-captain`
+  step 6):
 
   ```sh
   gh api "$R/issues/<N>/comments?per_page=100" --jq '[.[] | select(.author_association == "OWNER")
