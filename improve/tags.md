@@ -7,7 +7,7 @@ joined by colons; `<…>` is filled in from the run.
 | Tag                           | When                                                                                                                                                                                                                                                                                 | Rule it breaks                                |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
 | `skipped-skill:<skill>`       | Did the work a factory skill covers without loading it, e.g. opened a PR without `stage-release`                                                                                                                                                                                     | the skill's description; factory.md "Ship it" |
-| `skipped-step:<skill>:<step>` | Loaded the skill but skipped, reordered or half-did a step; `<step>` is its name under "Step names", never its number                                                                                                                                                                | that step                                     |
+| `skipped-step:<skill>:<step>` | Loaded the skill but skipped, reordered or half-did a step; "Step names" below says what `<step>` is                                                                                                                                                                                 | that step                                     |
 | `user-correction:scope`       | The user had to say it did more, or less, than asked                                                                                                                                                                                                                                 | factory.md "Keep it simple", "Stay surgical"  |
 | `user-correction:assumption`  | Picked one reading of the request silently, and the user corrected it                                                                                                                                                                                                                | factory.md "Think first"                      |
 | `user-correction:approach`    | The user rejected the approach after work had started on it                                                                                                                                                                                                                          | factory.md "Think first"                      |
@@ -36,23 +36,23 @@ own row.
 The `<step>` of a `skipped-step` tag. A name stands for what the step does, wherever the skill puts
 it, so it stays the same when the step moves or its heading is reworded.
 
-| Skill           | `<step>`          | What it covers                                                               |
-| --------------- | ----------------- | ---------------------------------------------------------------------------- |
-| `review`        | `run-reviewers`   | Every picked reviewer runs in a fresh context, with its full prompt          |
-| `review`        | `verify-findings` | The verifier settles the serious findings, the session checks the minor ones |
-| `review`        | `show-reports`    | Each reviewer's section goes in the chat unedited, with its marks            |
-| `review`        | `fix-and-rerun`   | Findings are fixed, and the reviewers run again after a serious one          |
-| `stage-release` | `sort-changes`    | This task's changes are told apart from other sessions' work                 |
-| `stage-release` | `update-docs`     | Specs and docs change in the same commit as what they state                  |
-| `stage-release` | `run-checks`      | The full check before the first commit, the quick check after later changes  |
-| `stage-release` | `stage-paths`     | Only this task's paths are staged, each by name                              |
-| `stage-release` | `commit`          | The message's form, how it is passed to git, and the look at the result      |
-| `stage-release` | `open-draft-pr`   | Rebase, push the branch, and open the PR with the body it needs so far       |
-| `stage-release` | `pay-review`      | The review the change owes happens, and again when later changes owe one     |
-| `stage-release` | `proof`           | The proof the change owes is run on the pushed commit and sent               |
-| `stage-release` | `go-ahead`        | The user's yes, when the tier asks for one                                   |
-| `stage-release` | `hand-off`        | Finish the body, wait for CI, mark or label the PR ready, wake the captain   |
-| `stage-release` | `after-hand-off`  | Fix a PR that was sent back, and archive the session once it landed          |
+| Skill           | `<step>`          | What it covers                                       |
+| --------------- | ----------------- | ---------------------------------------------------- |
+| `review`        | `run-reviewers`   | Running the picked reviewers                         |
+| `review`        | `verify-findings` | Marking each finding by evidence                     |
+| `review`        | `show-reports`    | Showing the marked reports in the chat               |
+| `review`        | `fix-and-rerun`   | Fixing findings and reviewing the fixes              |
+| `stage-release` | `sort-changes`    | Telling this task's changes from other sessions'     |
+| `stage-release` | `update-docs`     | Updating specs and docs with the change              |
+| `stage-release` | `run-checks`      | Running the project's checks                         |
+| `stage-release` | `stage-paths`     | Staging only this task's changes                     |
+| `stage-release` | `commit`          | Writing the message and committing                   |
+| `stage-release` | `open-draft-pr`   | Rebasing, pushing and opening the PR                 |
+| `stage-release` | `pay-review`      | Getting the review the change owes                   |
+| `stage-release` | `proof`           | Running and sending the proof the change owes        |
+| `stage-release` | `go-ahead`        | Getting the user's yes                               |
+| `stage-release` | `hand-off`        | Completing the PR, waiting for CI and queueing it    |
+| `stage-release` | `after-hand-off`  | Handling a send-back, or archiving after the landing |
 
 For a step with no name here, such as one in `release-captain` or a project's own skill, use a short
 slug of what the step does, e.g. `skipped-step:release-captain:confirm-prod`, never a number. When

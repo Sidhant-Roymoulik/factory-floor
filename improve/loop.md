@@ -120,7 +120,8 @@ where v.tag = '<tag>' and coalesce(s.synced_at, 0) >= <merged_at of its latest m
 
 A tag is **eligible** when those sessions reach the recurring number and it has no open fix PR and
 no open revert (step 5). So a fix that worked keeps its tag quiet; one that didn't is reverted, and
-then lets the tag come back.
+then lets the tag come back. A `skipped-step` tag that ends in a step's number is never eligible:
+its verdicts predate the names in `improve/tags.md`, so report it as waiting to be renamed.
 
 Show the patterns as a table: tag, sessions (all time, and since its last fix), share of scored
 sessions, projects, and eligible or its fix PR. A dry run stops here and reports.
