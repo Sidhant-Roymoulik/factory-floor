@@ -16,16 +16,15 @@ CREATE INDEX IF NOT EXISTS raw_received ON raw (received_at);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, name TEXT NOT NULL, session TEXT, local_session TEXT,
   repo TEXT, prompt_id TEXT, agent_id TEXT, tool TEXT, tool_input TEXT, attrs TEXT NOT NULL);
-DROP INDEX IF EXISTS events_session;
 CREATE INDEX IF NOT EXISTS events_share ON events (session, ts, name);
 CREATE INDEX IF NOT EXISTS events_name ON events (name, ts);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
-CREATE INDEX IF NOT EXISTS events_facts ON events (session, name, tool,
+CREATE INDEX IF NOT EXISTS events_share_facts ON events (session, name, ts, tool,
   json_extract(attrs, '$.duration_ms'), json_extract(attrs, '$.source'));
 CREATE TABLE IF NOT EXISTS points (
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL,
   session TEXT, local_session TEXT, repo TEXT, attrs TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS points_session ON points (session, metric);
+CREATE INDEX IF NOT EXISTS points_share ON points (session, metric, ts, value);
 CREATE INDEX IF NOT EXISTS points_metric ON points (metric, ts);
 CREATE INDEX IF NOT EXISTS points_ts ON points (ts);
 CREATE INDEX IF NOT EXISTS points_repo ON points (repo);
@@ -69,6 +68,7 @@ export function openDb(path: string) {
   db.exec(SCHEMA);
   addFixColumns(db);
   foldRepoCase(db);
+  dropOldIndexes(db);
   return db;
 }
 
@@ -108,6 +108,13 @@ function foldRepoCase(db: DatabaseSync) {
     db.exec("DELETE FROM weekly WHERE repo <> lower(repo)");
     db.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('repo_case_folded', 1)");
   });
+}
+
+// One-time: indexes that ones on a PR's share of its session replaced. Delete once every deployed
+// database has dropped them.
+function dropOldIndexes(db: DatabaseSync) {
+  for (const name of ["events_session", "events_facts", "points_session"])
+    db.exec(`DROP INDEX IF EXISTS ${name}`);
 }
 
 export function openReadOnly(path: string) {

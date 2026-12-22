@@ -492,7 +492,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/metrics", `Metrics, last ${ctx.days} days`, `${scope(ctx)}. Spend figures are estimates at API prices, not your bill.`)}
 ${kpis([
   ...headline(s).slice(0, 3),
-  ["Prompts per PR", num(s.promptsPerPr), "median, automated messages included"],
+  ["Prompts per PR", num(s.promptsPerPr), "median, incl. automated"],
   [
     "Spend never shipped",
     usd(s.unshipped),
@@ -609,7 +609,7 @@ const gapMarks = (axis: Axis) =>
 function timelineSection(db: DatabaseSync, pr: MergedPr) {
   const from = pr.started_at ?? pr.created_at;
   const to = pr.deployed_at ?? pr.merged_at ?? from;
-  const all = timeline(db, pr.session!);
+  const all = timeline(db, pr);
   const within = (spans: Span[]) => spans.filter((s) => s.end >= from && s.start <= to);
   const t = {
     ...all,

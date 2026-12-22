@@ -21,6 +21,8 @@ export type PrRecord = {
   active: number | null;
   cost: number | null;
   prompts: number | null;
+  share_from?: number | null;
+  share_to?: number | null;
 };
 export type MergedPr = PrRecord & { stages: ReturnType<typeof stagesOf>; lead: number | null };
 type CostRow = { key: string; repo: string | null; cost: number };
@@ -62,13 +64,14 @@ const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
 const params = (from: number, repo: Range["repo"]): Record<string, SQLInputValue> =>
   repo ? { from, repo } : { from };
 
-// Each merged or open PR's share of its session, the shares never overlapping: the next PR's begins
-// when this one merged or, if it was still open by then, when this one opened. A closed PR has no
-// share, so its spend goes to the PR that replaced it.
-const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at,
+// A closed PR's work counts for the session's PR that was open then or came later; with none, it never
+// shipped.
+const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, state,
     COALESCE(CASE WHEN LAG(merged_at) OVER opened <= created_at THEN LAG(merged_at) OVER opened
       ELSE LAG(created_at) OVER opened END, 0) AS share_from
-    FROM prs WHERE session IS NOT NULL AND (merged_at IS NOT NULL OR state = 'open')
+    FROM prs p WHERE session IS NOT NULL AND (state <> 'closed' OR NOT EXISTS (SELECT 1 FROM prs q
+      WHERE q.session = p.session AND q.state <> 'closed'
+        AND COALESCE(q.merged_at, ${Number.MAX_SAFE_INTEGER}) > p.created_at))
     WINDOW opened AS (PARTITION BY session ORDER BY created_at, repo, number)),
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
@@ -80,15 +83,16 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
     .prepare(
       `WITH ${SHARES}
-      SELECT p.*,
-        (SELECT MIN(ts) FROM events e WHERE e.session = s.session AND e.ts > s.share_from) AS started_at,
+      SELECT p.*, s.share_from, s.share_to,
+        (SELECT MIN(ts) FROM events e WHERE e.session = s.session
+          AND e.ts > s.share_from AND e.ts <= s.share_to) AS started_at,
         ${ACTIVE} AS active,
         (SELECT SUM(value) FROM points pt WHERE pt.session = s.session AND pt.metric = '${COST}'
           AND pt.ts > s.share_from AND pt.ts <= s.share_to) AS cost,
         (SELECT SUM(e.name = 'user_prompt') FROM events e WHERE e.session = s.session
           AND e.ts > s.share_from AND e.ts <= s.share_to) AS prompts
       FROM prs p LEFT JOIN shares s USING (repo, number)
-      WHERE p.merged_at >= :from ${repo ? "AND p.repo = :repo" : ""} ORDER BY p.merged_at DESC`,
+      WHERE p.merged_at >= :from ${repoClause(repo)} ORDER BY p.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
   return rows.map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));
@@ -104,14 +108,12 @@ function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
   return rows.filter((row) => !repo || row.repo === repo);
 }
 
-/** Spend in range by project and by what it went to: a merged PR, an open one, or neither. */
 export function spend(db: DatabaseSync, from: number) {
   return db
     .prepare(
       `WITH ${SHARES}
-      SELECT ${SESSION_REPO} AS repo,
-        CASE WHEN s.number IS NULL THEN 'unshipped' WHEN s.merged_at IS NULL THEN 'open'
-          ELSE 'merged' END AS went, SUM(t.value) AS cost
+      SELECT COALESCE(t.repo, s.repo, ${SESSION_REPO}) AS repo,
+        CASE WHEN s.state IN ('merged', 'open') THEN s.state ELSE 'unshipped' END AS went, SUM(t.value) AS cost
       FROM points t LEFT JOIN shares s
         ON s.session = t.session AND t.ts > s.share_from AND t.ts <= s.share_to
       WHERE t.metric = '${COST}' AND t.ts >= ? GROUP BY 1, 2`,
@@ -183,7 +185,11 @@ export function weeklyCostPerPr(
   });
 }
 
-export function timeline(db: DatabaseSync, session: string) {
+export function timeline(
+  db: DatabaseSync,
+  { session, share_from, share_to }: Pick<PrRecord, "session" | "share_from" | "share_to">,
+) {
+  const share = [session, share_from!, share_to!];
   const spans = db
     .prepare(
       `SELECT name, start, end, attrs FROM spans WHERE session = ?
@@ -196,21 +202,21 @@ export function timeline(db: DatabaseSync, session: string) {
     .prepare(
       `SELECT tool, COUNT(*) AS runs,
          SUM(json_extract(attrs, '$.duration_ms')) AS ms
-       FROM events WHERE session = ? AND name = 'tool_result' GROUP BY tool ORDER BY ms DESC LIMIT 1`,
+       FROM events WHERE session = ? AND ts > ? AND ts <= ? AND name = 'tool_result' GROUP BY tool ORDER BY ms DESC LIMIT 1`,
     )
-    .get(session) as { tool: string; runs: number; ms: number } | undefined;
+    .get(...share) as { tool: string; runs: number; ms: number } | undefined;
   const hooks = db
     .prepare(
       `SELECT COUNT(*) AS runs, SUM(json_extract(attrs, '$.duration_ms')) AS ms
-       FROM events WHERE session = ? AND name = 'hook_execution_complete'`,
+       FROM events WHERE session = ? AND ts > ? AND ts <= ? AND name = 'hook_execution_complete'`,
     )
-    .get(session) as { runs: number; ms: number | null };
+    .get(...share) as { runs: number; ms: number | null };
   const asks = db
     .prepare(
-      `SELECT COUNT(*) AS n FROM events WHERE session = ? AND name = 'tool_decision'
+      `SELECT COUNT(*) AS n FROM events WHERE session = ? AND ts > ? AND ts <= ? AND name = 'tool_decision'
          AND json_extract(attrs, '$.source') LIKE 'user%'`,
     )
-    .get(session) as { n: number };
+    .get(...share) as { n: number };
   return {
     working: spans.filter((s) => s.name === "claude_code.interaction"),
     waiting: spans.filter((s) => s.name === "claude_code.tool.blocked_on_user"),
@@ -268,7 +274,7 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
   return db
     .prepare(
       `WITH ${SHARES} SELECT p.*, ${ACTIVE} AS active FROM prs p LEFT JOIN shares s USING (repo, number)
-        WHERE true ${repo ? "AND p.repo = :repo" : ""} ORDER BY p.updated_at DESC LIMIT :limit`,
+        WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
 }
