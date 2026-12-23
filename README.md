@@ -99,11 +99,11 @@ sign-in, dark only. Its pages: Overview (what waits on you, the headline numbers
 went, where sessions fail, recent runs); Waiting on you (open PRs labeled ready-to-ship or sent
 back); Self-improvement (failure sessions by blueprint stage, the loop's fix PRs, found by their
 label and `Tag:` line, and repeated failures); Metrics (cost per merged PR, lead time by stage and
-tier, send-backs, cost by skill and by who did the work); and Runs (each merged PR, newest or
-costliest first, with a timeline). Every page takes `?days=` and `?repo=`. It only reads: actions
-link to the PR on GitHub. Off until you set it up; nothing in this repo names your collector. No
-runtime dependencies: Node 24 with `node:sqlite` (its tests also run on Node 22.18 and later), one
-machine, SQLite on a volume.
+tier with waiting shown apart, send-backs, cost by skill and by who did the work); and Runs (each
+merged PR, newest or costliest first, with a timeline). Every page takes `?days=` and `?repo=`. It
+only reads: actions link to the PR on GitHub. Off until you set it up; nothing in this repo names
+your collector. No runtime dependencies: Node 24 with `node:sqlite` (its tests also run on Node
+22.18 and later), one machine, SQLite on a volume.
 
 What it keeps, in every table including the raw payloads: tool inputs only as commands, file paths
 and skill or subagent names (file contents and subagent prompts are dropped); no prompt or response

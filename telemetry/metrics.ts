@@ -18,18 +18,24 @@ export type PrRecord = {
   state: string;
   updated_at: number;
   started_at: number | null;
-  active: number | null;
+  working_idle: number | null;
+  review_idle: number | null;
   cost: number | null;
   prompts: number | null;
   share_from: number | null;
   share_to: number | null;
 };
-export type MergedPr = PrRecord & { stages: ReturnType<typeof stagesOf>; lead: number | null };
+export type MergedPr = PrRecord & {
+  stages: ReturnType<typeof stagesOf>;
+  waiting: ReturnType<typeof waitingOf>;
+  lead: number | null;
+  active: number | null;
+};
 type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
 const DAY = 86_400_000;
-/** A gap between a session's events longer than this counts as idle, not working. */
+/** A gap between a session's events longer than this counts as waiting, not active. */
 export const IDLE = 15 * 60_000;
 const COST = "claude_code.cost.usage";
 
@@ -45,7 +51,7 @@ const gap = (from: number | null | undefined, to: number | null | undefined) =>
 
 export function stagesOf(pr: Partial<PrRecord>) {
   return {
-    working: pr.active ?? null,
+    working: gap(pr.started_at, pr.created_at),
     review: gap(pr.created_at, pr.ready_at),
     queue: gap(pr.ready_at, pr.merged_at),
     deploy: gap(pr.merged_at, pr.deployed_at),
@@ -53,8 +59,19 @@ export function stagesOf(pr: Partial<PrRecord>) {
 }
 
 export function leadOf(pr: Partial<PrRecord>) {
-  const shipping = gap(pr.created_at, pr.deployed_at ?? pr.merged_at);
-  return shipping == null ? null : (pr.active ?? 0) + shipping;
+  return gap(pr.started_at ?? pr.created_at, pr.deployed_at ?? pr.merged_at);
+}
+
+/** The part of a stage its session sat idle. The captain queue and deploy aren't the session's. */
+export function waitingOf(pr: Partial<PrRecord>) {
+  return { working: pr.working_idle ?? null, review: pr.review_idle ?? null };
+}
+
+export function activeOf(pr: Partial<PrRecord>) {
+  if (pr.started_at == null) return null;
+  const { working, review } = stagesOf(pr);
+  const waiting = waitingOf(pr);
+  return (working ?? 0) - (waiting.working ?? 0) + (review ?? 0) - (waiting.review ?? 0);
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -71,27 +88,42 @@ const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, 
     WINDOW opened AS (PARTITION BY session ORDER BY created_at, repo, number)),
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
-const ACTIVE = `(SELECT SUM(CASE WHEN ts - prev > ${IDLE} THEN 0 ELSE ts - prev END)
-  FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) AS prev FROM events e
-    WHERE e.session = s.session AND e.ts > s.share_from AND e.ts <= s.created_at))`;
+const SESSION_END = "MAX(s.created_at, COALESCE(s.ready_at, s.created_at))";
+const idleWithin = (from: string, to: string) =>
+  `(SELECT SUM(MAX(0, MIN(next, ${to}) - MAX(ts, ${from})))
+  FROM (SELECT ts, LEAD(ts, 1, ${SESSION_END}) OVER (ORDER BY ts) AS next FROM events e
+    WHERE e.session = s.session AND e.ts >= s.started_at AND e.ts <= ${SESSION_END})
+  WHERE next - ts > ${IDLE})`;
+/** Adds to the `picked` PRs their work's start (its first prompt, else its first event) and idle time. */
+const TIMED = `started AS MATERIALIZED (SELECT s.*,
+    (SELECT COALESCE(MIN(CASE WHEN e.name = 'user_prompt' THEN ts END), MIN(ts)) FROM events e
+      WHERE e.session = s.session AND e.ts > s.share_from AND e.ts <= s.created_at) AS started_at
+    FROM picked s),
+  timed AS (SELECT s.*, ${idleWithin("s.started_at", "s.created_at")} AS working_idle,
+    ${idleWithin("s.created_at", SESSION_END)} AS review_idle FROM started s)`;
 
 export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
     .prepare(
-      `WITH ${SHARES}
-      SELECT p.*, s.share_from, s.share_to,
-        (SELECT MIN(ts) FROM events e WHERE e.session = s.session
-          AND e.ts > s.share_from AND e.ts <= s.created_at) AS started_at,
-        ${ACTIVE} AS active,
+      `WITH ${SHARES},
+      picked AS (SELECT p.*, share_from, share_to FROM prs p LEFT JOIN shares USING (repo, number)
+        WHERE p.merged_at >= :from ${repoClause(repo)}),
+      ${TIMED}
+      SELECT s.*,
         (SELECT SUM(value) FROM points pt WHERE pt.session = s.session AND pt.metric = '${COST}'
           AND pt.ts > s.share_from AND pt.ts <= s.share_to) AS cost,
         (SELECT SUM(e.name = 'user_prompt') FROM events e WHERE e.session = s.session
           AND e.ts > s.share_from AND e.ts <= s.share_to) AS prompts
-      FROM prs p LEFT JOIN shares s USING (repo, number)
-      WHERE p.merged_at >= :from ${repoClause(repo)} ORDER BY p.merged_at DESC`,
+      FROM timed s ORDER BY s.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
-  return rows.map((pr) => ({ ...pr, stages: stagesOf(pr), lead: leadOf(pr) }));
+  return rows.map((pr) => ({
+    ...pr,
+    stages: stagesOf(pr),
+    waiting: waitingOf(pr),
+    lead: leadOf(pr),
+    active: activeOf(pr),
+  }));
 }
 
 function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
@@ -138,6 +170,10 @@ export function summary(
       review: median(prs.map((p) => p.stages.review)),
       queue: median(prs.map((p) => p.stages.queue)),
       deploy: median(prs.map((p) => p.stages.deploy)),
+    },
+    waiting: {
+      working: median(prs.map((p) => p.stages.working && (p.waiting.working ?? 0))),
+      review: median(prs.map((p) => p.stages.review && (p.waiting.review ?? 0))),
     },
     tiers: countBy(prs, (p) => p.tier ?? "none"),
   };
@@ -271,11 +307,11 @@ export function inbox(db: DatabaseSync, repo?: string | null) {
 export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
   return db
     .prepare(
-      `WITH ${SHARES}
-      SELECT s.*, ${ACTIVE} AS active FROM (
-        SELECT p.*, share_from FROM prs p LEFT JOIN shares USING (repo, number)
-        WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit) s
-      ORDER BY s.updated_at DESC`,
+      `WITH ${SHARES},
+      picked AS (SELECT p.*, share_from FROM prs p LEFT JOIN shares USING (repo, number)
+        WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit),
+      ${TIMED}
+      SELECT * FROM timed ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
 }
