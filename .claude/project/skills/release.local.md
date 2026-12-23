@@ -33,13 +33,15 @@ else needs none.
 git diff --name-only origin/main...HEAD | grep -qE '^(files/|hooks\.json$|sync\.ts$|action\.yml$)' && echo "owes a bump"
 git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version'
 node -p 'require("./package.json").version'
+git diff "$(git merge-base origin/main <oid>)" <oid> -- package.json | grep -q '^+ *"version"' && echo "the author bumped it"
 ```
 
-- **Owes a bump and has none** (the same version as `main`): send it back, naming the files.
-- **A bump that `main` already reached** (another PR landed the same version first): renumber it,
-  keeping its kind. A minor (`0.x.0`) becomes `main`'s next minor, a patch `main`'s next patch: set
-  it with `npm version <new> --no-git-tag-version` (it updates `package-lock.json` too), name the
-  new version in the PR body's **Version** line, and commit "Bump to <new> after #<landed PR>".
+- **Owes a bump and has none** (the author didn't bump it): send it back, naming the files.
+- **A bump that `main` already reached** (the author bumped it, but another PR landed the same
+  version first): renumber it, keeping its kind. A minor (`0.x.0`) becomes `main`'s next minor, a
+  patch `main`'s next patch: set it with `npm version <new> --no-git-tag-version` (it updates
+  `package-lock.json` too), name the new version in the PR body's **Version** line, and commit "Bump
+  to <new> after #<landed PR>".
 - **A bump with nothing synced** changed: send it back; it would tag a release that ships nothing.
 
 ## Confirm prod
