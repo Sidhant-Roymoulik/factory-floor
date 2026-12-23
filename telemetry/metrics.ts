@@ -18,13 +18,14 @@ export type PrRecord = {
   state: string;
   updated_at: number;
   started_at: number | null;
+  ended_at: number;
   idle: string | null;
   cost: number | null;
   prompts: number | null;
   share_from: number | null;
   share_to: number | null;
 };
-export type MergedPr = PrRecord & ReturnType<typeof timesOf>;
+export type MergedPr = PrRecord & ReturnType<typeof activeTimesOf>;
 type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
@@ -40,16 +41,15 @@ export function median(values: (number | null | undefined)[]) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** The session's time on a merged PR, idle gaps left out: null where the session wasn't seen. */
-function timesOf(pr: PrRecord): {
+function activeTimesOf(pr: PrRecord): {
   stages: { working: number | null; review: number | null };
   active: number | null;
 } {
   if (pr.started_at == null || pr.state !== "merged")
     return { stages: { working: null, review: null }, active: null };
-  const [idleWorking, idleReview]: (number | null)[] = JSON.parse(pr.idle ?? "[null,null]");
+  const [idleWorking, idleReview]: (number | null)[] = JSON.parse(pr.idle!);
   const working = pr.created_at - pr.started_at - (idleWorking ?? 0);
-  const review = Math.max(0, (pr.ready_at ?? pr.merged_at) - pr.created_at) - (idleReview ?? 0);
+  const review = pr.ended_at - pr.created_at - (idleReview ?? 0);
   return { stages: { working, review }, active: working + review };
 }
 
@@ -67,7 +67,9 @@ const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, 
     WINDOW opened AS (PARTITION BY session ORDER BY created_at, repo, number)),
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
-const SESSION_END = "MAX(s.created_at, COALESCE(s.ready_at, s.merged_at, s.created_at))";
+// An unlabeled PR's review ends at its merge, or where the session's next PR takes over the work.
+const SESSION_END = `MAX(s.created_at,
+    COALESCE(s.ready_at, MIN(s.merged_at, s.share_to), s.created_at))`;
 const STARTED = `started AS MATERIALIZED (SELECT s.*, COALESCE(
     (SELECT MIN(ts) FROM events e WHERE e.session = s.session AND e.name = 'user_prompt'
       AND e.ts > s.share_from AND e.ts <= s.created_at),
@@ -88,7 +90,7 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       picked AS (SELECT p.*, share_from, share_to FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE p.merged_at >= :from ${repoClause(repo)}),
       ${STARTED}
-      SELECT s.*, ${IDLE_BY_STAGE} AS idle,
+      SELECT s.*, ${SESSION_END} AS ended_at, ${IDLE_BY_STAGE} AS idle,
         (SELECT SUM(value) FROM points pt WHERE pt.session = s.session AND pt.metric = '${COST}'
           AND pt.ts > s.share_from AND pt.ts <= s.share_to) AS cost,
         (SELECT SUM(e.name = 'user_prompt') FROM events e WHERE e.session = s.session
@@ -96,7 +98,7 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       FROM started s ORDER BY s.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
-  return rows.map((pr) => ({ ...pr, ...timesOf(pr) }));
+  return rows.map((pr) => ({ ...pr, ...activeTimesOf(pr) }));
 }
 
 function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
@@ -275,13 +277,15 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
   const rows = db
     .prepare(
       `WITH ${SHARES},
-      picked AS (SELECT p.*, share_from FROM prs p LEFT JOIN shares USING (repo, number)
+      picked AS (SELECT p.*, share_from, share_to FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit),
       ${STARTED}
-      SELECT s.*, ${IDLE_BY_STAGE} AS idle FROM started s ORDER BY updated_at DESC`,
+      SELECT s.*, ${SESSION_END} AS ended_at,
+        CASE WHEN s.state = 'merged' THEN ${IDLE_BY_STAGE} END AS idle
+      FROM started s ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
-  return rows.map((pr) => ({ ...pr, ...timesOf(pr) }));
+  return rows.map((pr) => ({ ...pr, ...activeTimesOf(pr) }));
 }
 
 export function loopPrs(db: DatabaseSync) {
