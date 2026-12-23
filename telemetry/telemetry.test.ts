@@ -752,14 +752,14 @@ describe("GitHub", () => {
 
 describe("metrics", () => {
   it("gives null stages and lead where a time is missing or out of order", () => {
-    const pr = { active: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
+    const pr = { started_at: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
     assert.deepEqual(stagesOf(pr), { working: null, review: null, queue: 15, deploy: null });
-    assert.equal(leadOf({ active: 3, created_at: 5, merged_at: 9, deployed_at: 11 }), 9);
-    assert.equal(leadOf({ active: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
-    assert.equal(leadOf({ active: 3, created_at: 5 }), null);
+    assert.equal(leadOf({ started_at: 2, created_at: 5, merged_at: 9, deployed_at: 11 }), 9);
+    assert.equal(leadOf({ started_at: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
+    assert.equal(leadOf({ started_at: 2, created_at: 5 }), null);
   });
 
-  it("counts working as active time since the session's previous PR merged, idle gaps left out", () => {
+  it("counts working from the first prompt since the session's previous PR merged, and its idle gaps as waiting", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     const at = (minutes: number) => t0 - 1000 - minutes * MIN;
@@ -769,6 +769,7 @@ describe("metrics", () => {
       `INSERT INTO prs (repo, number, title, url, session, created_at, merged_at, state, updated_at)
        VALUES (?, 1, 'PR 1', 'u', 's1', ?, ?, 'merged', ?)`,
     ).run(REPO, at(400), at(390), at(390));
+    addEvent(db, { name: "tool_result", ts: at(389.5) }); // before the first prompt: not PR 2's
     // PR 1 merges at 390. After it: a near 6-hour idle gap, then 34 active minutes, one gap exactly IDLE.
     for (const m of [399, 390, 389, 44, 29, 25, 20, 10])
       addEvent(db, { name: "user_prompt", ts: at(m) });
@@ -777,18 +778,61 @@ describe("metrics", () => {
     const prs = mergedPrs(db, { from: t0 - DAY });
     const two = prs.find((p) => p.number === 2)!;
     assert.equal(two.started_at, at(389));
-    assert.equal(two.stages.working, 34 * MIN);
-    assert.equal(two.lead, two.stages.working! + 1000);
+    assert.equal(two.stages.working, 389 * MIN);
+    assert.equal(two.waiting.working, 345 * MIN);
+    assert.equal(two.active, 44 * MIN);
+    assert.equal(two.lead, 389 * MIN + 1000);
     assert.equal(two.prompts, 7); // after PR 1's merge at 390, the one after PR 2 opened included
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
-    assert.equal(one.stages.working, 10 * MIN);
+    assert.equal(one.stages.working, 60 * MIN);
+    assert.equal(one.waiting.working, 50 * MIN); // the gap to its opening included
     assert.equal(one.prompts, 5); // up to its merge, the one at that instant included
     addPr(db, { number: 3 }); // no session: no working time, lead from the PR alone
     const three = mergedPrs(db, { from: t0 - DAY }).find((p) => p.number === 3)!;
     assert.equal(three.stages.working, null);
     assert.equal(three.lead, 1000);
+    assert.equal(three.active, null);
     assert.equal(three.prompts, null);
+    cleanup();
+  });
+
+  it("splits idle time between the stages it falls in, up to the ready label", () => {
+    const { db, cleanup } = tempDb();
+    const MIN = 60_000;
+    addPr(db, { number: 1, session: "s1" });
+    const opened = t0 - 1000;
+    db.prepare("UPDATE prs SET ready_at = ?, merged_at = ?, deployed_at = ?").run(
+      opened + 100 * MIN,
+      opened + 130 * MIN,
+      opened + 135 * MIN,
+    );
+    // Active 5m, idle 60m across the opening, active 10m, then idle until the label.
+    for (const m of [-25, -20, 40, 50]) addEvent(db, { name: "user_prompt", ts: opened + m * MIN });
+    addEvent(db, { name: "user_prompt", ts: opened + 120 * MIN }); // in the queue: not the session's
+    const [pr] = mergedPrs(db, { from: 0 });
+    const minutes = (o: object) =>
+      Object.fromEntries(Object.entries(o).map(([k, ms]) => [k, ms / MIN]));
+    assert.deepEqual(minutes(pr.stages), { working: 25, review: 100, queue: 30, deploy: 5 });
+    assert.deepEqual(minutes(pr.waiting), { working: 20, review: 90 });
+    assert.deepEqual([pr.active! / MIN, pr.lead! / MIN], [15, 160]);
+    assert.deepEqual(minutes(summary(db, { from: 0 }).waiting), { working: 20, review: 90 });
+
+    const pages = (["/", "/metrics", "/runs"] as const).map((path) =>
+      render(db, path, { login: "me", days: 7, now: t0 + DAY }),
+    );
+    for (const html of pages)
+      for (const title of [
+        "Working: 5m",
+        "Working, waiting: 20m",
+        "Review and proof: 10m",
+        "Review and proof, waiting: 1h 30m",
+        "Captain queue: 30m",
+        "Deploy: 5m",
+      ])
+        assert.ok(html.includes(`title="${title}"`), title);
+    assert.match(pages[0], /Review and proof, 1h 30m waiting</);
+    assert.match(pages[2], />2h 40m<\/span><span class="info"> · 15m active</);
     cleanup();
   });
 
@@ -978,7 +1022,7 @@ describe("metrics", () => {
     addPr(db, { number: 1, session: "s1" });
     for (const ago of [600_000, 300_000]) addEvent(db, { name: "user_prompt", ts: t0 - ago });
     const [run] = mergedPrs(db, { from: 0 });
-    assert.equal(run.lead, 301_000);
+    assert.equal(run.lead, 600_000);
     assert.equal(leadOf(recentPrs(db)[0]), run.lead);
     // An earlier PR in the session takes the work up to its merge.
     addPr(db, { number: 2, session: "s1" });
@@ -986,7 +1030,10 @@ describe("metrics", () => {
       `UPDATE prs SET created_at = ${t0 - 400_000}, merged_at = ${t0 - 310_000} WHERE number = 2`,
     );
     const second = (prs: PrRecord[]) => leadOf(prs.find((p) => p.number === 1)!);
-    assert.deepEqual([second(mergedPrs(db, { from: 0 })), second(recentPrs(db))], [1000, 1000]);
+    assert.deepEqual(
+      [second(mergedPrs(db, { from: 0 })), second(recentPrs(db))],
+      [300_000, 300_000],
+    );
     cleanup();
   });
 
@@ -1151,7 +1198,7 @@ describe("metrics", () => {
     mergedPrs(spy, { from: 0 });
     assert.equal(ran.length, 1);
     const eventReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) e\b/.test(d));
-    assert.equal(eventReads.length, 3);
+    assert.equal(eventReads.length, 4);
     for (const d of eventReads) assert.match(d, /USING COVERING INDEX events_share \(session=\?/);
     const costReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) pt\b/.test(d));
     assert.equal(costReads.length, 1);
