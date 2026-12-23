@@ -107,9 +107,8 @@ the next PR and take it when it is relabeled.
 ### 3. The project's steps before landing
 
 Run the project's `## Before landing`, if it has one, on `ship/<N>` after the rebase. What it can't
-do mechanically sends the PR back. It only sees what rebased cleanly, such as two PRs that made the
-same version bump; two that conflict, such as migrations that both wrote one file, stopped at
-step 2.
+do mechanically sends the PR back. It is for collisions that rebase cleanly, such as two PRs that
+made the same version bump; a conflict already went back at step 2.
 
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
 so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed or
