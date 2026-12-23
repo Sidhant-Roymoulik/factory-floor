@@ -267,12 +267,14 @@ function tableCard(title: string, inner: string, note = "", headExtra = "") {
   return `<section class="card">${title ? `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>` : ""}${inner}${note ? `<p class="note">${note}</p>` : ""}</section>`;
 }
 
-function stageTimes(stages: Stages) {
-  return `<div class="legend">${STAGES.map(([key, name], i) =>
-    stages[key]
-      ? `<span><span class="sw" style="background:var(--s${i + 1})"></span><span class="num" style="color:var(--ink)">${duration(stages[key])}</span>${esc(name)}</span>`
-      : "",
-  ).join("")}</div>`;
+function stageLegend(stages?: Stages) {
+  return `<div class="legend">${STAGES.map(([key, name], i) => {
+    if (stages && !stages[key]) return "";
+    const time = stages
+      ? `<span class="num" style="color:var(--ink)">${duration(stages[key])}</span>`
+      : "";
+    return `<span><span class="sw" style="background:var(--s${i + 1})"></span>${time}${esc(name)}</span>`;
+  }).join("")}</div>`;
 }
 
 function stageFlow(db: DatabaseSync, detail: boolean) {
@@ -320,8 +322,8 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/", "Overview", `${scope(ctx)}, last ${ctx.days} days.`)}
 <section class="card" style="gap:4px">${waitingHead}${waiting.length ? `<div class="rows${ctx.repo ? "" : " four"}">${waitingRows}</div>` : `<p class="note" style="font-size:14px">Nothing is waiting on you.</p>`}</section>
 ${kpis(headline(s))}
-<section class="card">${head(s.active == null ? "Where active time went" : `Where the ${duration(s.active)} went`, link("/metrics", ctx), "Metrics")}
-${stackBar(s.stages, 28)}${stageTimes(s.stages)}</section>
+<section class="card">${head("Active time by stage, median per merged PR", link("/metrics", ctx), "Metrics")}
+${stackBar(s.stages, 28)}${stageLegend(s.stages)}</section>
 <section class="card">${head("Where sessions fail", link("/improve", ctx), "Self-improvement")}
 ${stageFlow(db, false)}${topTags(patterns(db))}</section>
 <section class="card" style="gap:4px">${head("Recent runs", link("/runs", ctx), "Runs")}
@@ -413,9 +415,6 @@ ${tableCard(
 )}`;
 }
 
-const legend = () =>
-  `<div class="legend">${STAGES.map(([, name], i) => `<span><span class="sw" style="background:var(--s${i + 1})"></span>${name}</span>`).join("")}</div>`;
-
 function stackBar(stages: Stages, height = 22) {
   const total = STAGES.reduce((sum, [key]) => sum + (stages[key] ?? 0), 0);
   const segments = STAGES.map(([key, name], i) => {
@@ -499,7 +498,7 @@ ${kpis([
       : "no spend yet",
   ],
 ])}
-<div class="row2"><section class="card wide"><h2>Active time by stage, median per merged PR</h2>${legend()}
+<div class="row2"><section class="card wide"><h2>Active time by stage, median per merged PR</h2>${stageLegend()}
 ${activeRows
   .map(
     ([name, r]) =>
@@ -507,7 +506,7 @@ ${activeRows
   )
   .join(
     "",
-  )}<p class="note">The session's time from the first prompt to the ready-to-ship label (or the merge, without one), leaving out gaps of over ${duration(IDLE)}. Working ends when the PR opens. Hover a segment for its time.</p>
+  )}<p class="note">The session's time from the first prompt to the ready-to-ship label (without one, the merge or the session's next PR), leaving out gaps of over ${duration(IDLE)}. Working ends when the PR opens. Hover a segment for its time.</p>
 ${tierLine(s.prs)}</section>
 ${meters(
   "Cost by skill",
@@ -708,7 +707,7 @@ ${tableCard(
       detail,
     },
   ),
-  legend(),
+  stageLegend(),
   `<nav aria-label="Sort" class="ranges">${sorts}</nav>`,
 )}
 ${missing}${KEEP_ROW_IN_PLACE}`;

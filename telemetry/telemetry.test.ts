@@ -801,6 +801,7 @@ describe("metrics", () => {
       Object.fromEntries(Object.entries(o).map(([k, ms]) => [k, ms / MIN]));
     assert.deepEqual(minutes(pr.stages), { working: 5, review: 10 });
     assert.equal(pr.active! / MIN, 15);
+    assert.equal(recentPrs(db)[0].active, pr.active);
     assert.deepEqual(summary(db, { from: 0 }).stages, pr.stages);
 
     const pages = (["/", "/metrics", "/runs"] as const).map((path) =>
@@ -830,6 +831,32 @@ describe("metrics", () => {
     pr(4, "unseen", []);
     const { active, stages } = summary(db, { from: 0 });
     assert.deepEqual([active! / MIN, stages.working! / MIN, stages.review! / MIN], [22, 10, 12]);
+    cleanup();
+  });
+
+  it("counts a session's time once when it opens a PR before its last, unlabeled one merges", () => {
+    const { db, cleanup } = tempDb();
+    const MIN = 60_000;
+    for (let m = 0; m <= 70; m += 5) addEvent(db, { name: "user_prompt", ts: t0 + m * MIN });
+    for (const [number, opened, merged] of [
+      [1, 10, 60],
+      [2, 30, 70],
+    ]) {
+      addPr(db, { number, session: "s1" });
+      db.prepare("UPDATE prs SET created_at = ?, merged_at = ? WHERE number = ?").run(
+        t0 + opened * MIN,
+        t0 + merged * MIN,
+        number,
+      );
+    }
+    const prs = mergedPrs(db, { from: 0 });
+    assert.deepEqual(
+      prs.map((p) => [p.number, p.active! / MIN]),
+      [
+        [2, 55],
+        [1, 10],
+      ],
+    );
     cleanup();
   });
 
@@ -1540,7 +1567,7 @@ describe("dashboard", () => {
     assert.match(pages["/improve"], /The loop has opened no PRs yet\./);
     for (const path of ["/", "/improve"])
       assert.match(pages[path], /No sessions scored yet\./, path);
-    assert.match(pages["/"], /<h2>Where active time went<\/h2>/);
+    assert.match(pages["/"], /<h2>Active time by stage, median per merged PR<\/h2>/);
     assert.doesNotMatch(pages["/metrics"], /By tier:/);
     cleanup();
   });
@@ -1584,7 +1611,7 @@ describe("dashboard", () => {
     );
     assert.match(
       pages["/"],
-      /<h2>Where the \d+m went<\/h2>(?:(?!<\/section>).)*<div class="legend"><span><span class="sw"[^>]*><\/span><span class="num"[^>]*>[^<]+<\/span>Working<\/span>/s,
+      /<h2>Active time by stage, median per merged PR<\/h2>(?:(?!<\/section>).)*<div class="legend"><span><span class="sw"[^>]*><\/span><span class="num"[^>]*>[^<]+<\/span>Working<\/span>/s,
     );
     assert.match(
       pages["/"],
