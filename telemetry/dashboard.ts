@@ -21,10 +21,9 @@ import {
   weeklyCostPerPr,
 } from "./metrics.ts";
 import type { DatabaseSync } from "node:sqlite";
-import type { MergedPr, Pattern, PrRecord, Span, Stage, stagesOf, waitingOf } from "./metrics.ts";
+import type { MergedPr, Pattern, PrRecord, Span, Stage, stagesOf } from "./metrics.ts";
 
 type Stages = ReturnType<typeof stagesOf>;
-type Waiting = ReturnType<typeof waitingOf>;
 type Summary = ReturnType<typeof summary>;
 export type View = {
   login: string;
@@ -95,7 +94,7 @@ main{min-width:0;box-sizing:border-box;padding:28px 40px 48px;display:flex;flex-
 .chip{font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;background:var(--card);border:1px solid var(--rule-strong);color:var(--muted);white-space:nowrap}
 .btn{font:600 13px Inter,sans-serif;padding:8px 14px;border-radius:10px;border:1px solid var(--rule-strong);background:var(--card);color:var(--ink);white-space:nowrap;cursor:pointer}
 .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--card)}a.btn:hover{text-decoration:none}
-.stack{display:flex;gap:2px;height:22px}.stack span{display:block;height:100%;min-width:2px;border-radius:4px}
+.stack{display:flex;gap:2px;height:22px}.stack span{display:block;height:100%;min-width:4px;border-radius:4px}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}.sw{width:10px;height:10px;border-radius:3px}
 .meter{height:8px;background:var(--inner);border-radius:4px}.meter div{height:8px;background:var(--bar);border-radius:4px}.meter.warn div{background:var(--live)}
@@ -225,7 +224,7 @@ function kpis(tiles: [string, string, string][]) {
 
 const headline = (s: Summary): [string, string, string][] => [
   ["Cost per merged PR", usd(s.costPerPr), "median, estimated, split by PR"],
-  ["Lead time", duration(s.lead), "median, first prompt → deployed"],
+  ["Lead time", duration(s.lead), "median, prompt → deployed"],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -271,15 +270,13 @@ function tableCard(title: string, inner: string, note = "", headExtra = "") {
   return `<section class="card">${title ? `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>` : ""}${inner}${note ? `<p class="note">${note}</p>` : ""}</section>`;
 }
 
-const waitingIn = (waiting: Waiting, key: keyof Stages) =>
-  (key === "working" || key === "review" ? waiting[key] : null) ?? 0;
 const hatch = (i: number) =>
   `repeating-linear-gradient(135deg,var(--s${i + 1}) 0 2px,var(--card) 2px 5px)`;
 
-function stageTimes(stages: Stages, waiting: Waiting) {
+function stageTimes(stages: Stages, waiting: Stages) {
   return `<div class="legend">${STAGES.map(([key, name], i) =>
     stages[key]
-      ? `<span><span class="sw" style="background:var(--s${i + 1})"></span><span class="num" style="color:var(--ink)">${duration(stages[key])}</span>${esc(name)}${waitingIn(waiting, key) ? `, ${duration(waitingIn(waiting, key))} waiting` : ""}</span>`
+      ? `<span><span class="sw" style="background:var(--s${i + 1})"></span><span class="num" style="color:var(--ink)">${duration(stages[key])}</span>${esc(name)}${waiting[key] ? `, <span class="sw" style="background:${hatch(i)}"></span>${duration(waiting[key])} waiting` : ""}</span>`
       : "",
   ).join("")}</div>`;
 }
@@ -425,7 +422,7 @@ ${tableCard(
 const legend = () =>
   `<div class="legend">${STAGES.map(([, name], i) => `<span><span class="sw" style="background:var(--s${i + 1})"></span>${name}</span>`).join("")}<span><span class="sw" style="width:24px;background:${hatch(0)}"></span>Waiting: session idle over ${duration(IDLE)}, in its stage's shade</span></div>`;
 
-function stackBar(stages: Stages, waiting: Waiting, height = 22) {
+function stackBar(stages: Stages, waiting: Stages, height = 22) {
   const total = STAGES.reduce((sum, [key]) => sum + (stages[key] ?? 0), 0);
   if (!total) return `<div class="stack" style="height:${height}px"></div>`;
   const segment = (label: string, ms: number, background: string) =>
@@ -433,7 +430,7 @@ function stackBar(stages: Stages, waiting: Waiting, height = 22) {
       ? `<span title="${esc(label)}: ${duration(ms)}" style="width:${((ms / total) * 100).toFixed(1)}%;background:${background}"></span>`
       : "";
   return `<div class="stack" style="height:${height}px">${STAGES.map(([key, name], i) => {
-    const idle = waitingIn(waiting, key);
+    const idle = waiting[key] ?? 0;
     return (
       segment(name, (stages[key] ?? 0) - idle, `var(--s${i + 1})`) +
       segment(`${name}, waiting`, idle, hatch(i))

@@ -18,19 +18,13 @@ export type PrRecord = {
   state: string;
   updated_at: number;
   started_at: number | null;
-  working_idle: number | null;
-  review_idle: number | null;
+  idle: string | null;
   cost: number | null;
   prompts: number | null;
   share_from: number | null;
   share_to: number | null;
 };
-export type MergedPr = PrRecord & {
-  stages: ReturnType<typeof stagesOf>;
-  waiting: ReturnType<typeof waitingOf>;
-  lead: number | null;
-  active: number | null;
-};
+export type MergedPr = PrRecord & ReturnType<typeof timesOf>;
 type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
@@ -62,16 +56,30 @@ export function leadOf(pr: Partial<PrRecord>) {
   return gap(pr.started_at ?? pr.created_at, pr.deployed_at ?? pr.merged_at);
 }
 
-/** The part of a stage its session sat idle. The captain queue and deploy aren't the session's. */
-export function waitingOf(pr: Partial<PrRecord>) {
-  return { working: pr.working_idle ?? null, review: pr.review_idle ?? null };
+type Stages = ReturnType<typeof stagesOf>;
+
+function waitingOf(pr: Partial<PrRecord>, stages: Stages): Stages {
+  const [working, review]: (number | null)[] = JSON.parse(pr.idle ?? "[null,null]");
+  const inSession = (stage: number | null, idle: number | null) =>
+    stage == null || pr.started_at == null ? null : (idle ?? 0);
+  return {
+    working: inSession(stages.working, working),
+    review: inSession(stages.review, review),
+    queue: stages.queue && 0,
+    deploy: stages.deploy && 0,
+  };
 }
 
-export function activeOf(pr: Partial<PrRecord>) {
-  if (pr.started_at == null) return null;
-  const { working, review } = stagesOf(pr);
-  const waiting = waitingOf(pr);
-  return (working ?? 0) - (waiting.working ?? 0) + (review ?? 0) - (waiting.review ?? 0);
+function timesOf(pr: PrRecord) {
+  const stages = stagesOf(pr);
+  const waiting = waitingOf(pr, stages);
+  const active = (key: "working" | "review") => (stages[key] ?? 0) - (waiting[key] ?? 0);
+  return {
+    stages,
+    waiting,
+    lead: leadOf(pr),
+    active: pr.started_at == null ? null : active("working") + active("review"),
+  };
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -89,18 +97,18 @@ const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, 
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
 const SESSION_END = "MAX(s.created_at, COALESCE(s.ready_at, s.created_at))";
-const idleWithin = (from: string, to: string) =>
-  `(SELECT SUM(MAX(0, MIN(next, ${to}) - MAX(ts, ${from})))
+const STARTED = `started AS MATERIALIZED (SELECT s.*, COALESCE(
+    (SELECT MIN(ts) FROM events e WHERE e.session = s.session AND e.name = 'user_prompt'
+      AND e.ts > s.share_from AND e.ts <= s.created_at),
+    (SELECT MIN(ts) FROM events e WHERE e.session = s.session
+      AND e.ts > s.share_from AND e.ts <= s.created_at)) AS started_at
+    FROM picked s)`;
+const idleWithin = (from: string, to: string) => `SUM(MAX(0, MIN(next, ${to}) - MAX(ts, ${from})))`;
+const IDLE_BY_STAGE = `(SELECT json_array(${idleWithin("s.started_at", "s.created_at")},
+    ${idleWithin("s.created_at", SESSION_END)})
   FROM (SELECT ts, LEAD(ts, 1, ${SESSION_END}) OVER (ORDER BY ts) AS next FROM events e
     WHERE e.session = s.session AND e.ts >= s.started_at AND e.ts <= ${SESSION_END})
   WHERE next - ts > ${IDLE})`;
-/** Adds to the `picked` PRs their work's start (its first prompt, else its first event) and idle time. */
-const TIMED = `started AS MATERIALIZED (SELECT s.*,
-    (SELECT COALESCE(MIN(CASE WHEN e.name = 'user_prompt' THEN ts END), MIN(ts)) FROM events e
-      WHERE e.session = s.session AND e.ts > s.share_from AND e.ts <= s.created_at) AS started_at
-    FROM picked s),
-  timed AS (SELECT s.*, ${idleWithin("s.started_at", "s.created_at")} AS working_idle,
-    ${idleWithin("s.created_at", SESSION_END)} AS review_idle FROM started s)`;
 
 export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
@@ -108,22 +116,16 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       `WITH ${SHARES},
       picked AS (SELECT p.*, share_from, share_to FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE p.merged_at >= :from ${repoClause(repo)}),
-      ${TIMED}
-      SELECT s.*,
+      ${STARTED}
+      SELECT s.*, ${IDLE_BY_STAGE} AS idle,
         (SELECT SUM(value) FROM points pt WHERE pt.session = s.session AND pt.metric = '${COST}'
           AND pt.ts > s.share_from AND pt.ts <= s.share_to) AS cost,
         (SELECT SUM(e.name = 'user_prompt') FROM events e WHERE e.session = s.session
           AND e.ts > s.share_from AND e.ts <= s.share_to) AS prompts
-      FROM timed s ORDER BY s.merged_at DESC`,
+      FROM started s ORDER BY s.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
-  return rows.map((pr) => ({
-    ...pr,
-    stages: stagesOf(pr),
-    waiting: waitingOf(pr),
-    lead: leadOf(pr),
-    active: activeOf(pr),
-  }));
+  return rows.map((pr) => ({ ...pr, ...timesOf(pr) }));
 }
 
 function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
@@ -155,6 +157,16 @@ export function summary(
   allSpend = spend(db, from),
 ) {
   const spent = allSpend.filter((r) => !repo || r.repo === repo);
+  const stages = {
+    working: median(prs.map((p) => p.stages.working)),
+    review: median(prs.map((p) => p.stages.review)),
+    queue: median(prs.map((p) => p.stages.queue)),
+    deploy: median(prs.map((p) => p.stages.deploy)),
+  };
+  const waiting = (key: keyof typeof stages) => {
+    const idle = median(prs.map((p) => p.waiting[key]));
+    return idle && Math.min(idle, stages[key] ?? 0);
+  };
   return {
     prs,
     merged: prs.length,
@@ -165,15 +177,12 @@ export function summary(
     total: costOf(spent),
     unshipped: costOf(spent.filter((r) => r.key === "unshipped")),
     inOpenPrs: costOf(spent.filter((r) => r.key === "open")),
-    stages: {
-      working: median(prs.map((p) => p.stages.working)),
-      review: median(prs.map((p) => p.stages.review)),
-      queue: median(prs.map((p) => p.stages.queue)),
-      deploy: median(prs.map((p) => p.stages.deploy)),
-    },
+    stages,
     waiting: {
-      working: median(prs.map((p) => p.stages.working && (p.waiting.working ?? 0))),
-      review: median(prs.map((p) => p.stages.review && (p.waiting.review ?? 0))),
+      working: waiting("working"),
+      review: waiting("review"),
+      queue: waiting("queue"),
+      deploy: waiting("deploy"),
     },
     tiers: countBy(prs, (p) => p.tier ?? "none"),
   };
@@ -310,8 +319,8 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
       `WITH ${SHARES},
       picked AS (SELECT p.*, share_from FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit),
-      ${TIMED}
-      SELECT * FROM timed ORDER BY updated_at DESC`,
+      ${STARTED}
+      SELECT * FROM started ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
 }
