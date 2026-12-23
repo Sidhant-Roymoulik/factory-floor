@@ -29,7 +29,7 @@ type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
 const DAY = 86_400_000;
-/** A gap between a session's events longer than this counts as waiting, not active. */
+/** A gap between a session's events longer than this counts as idle, not active. */
 export const IDLE = 15 * 60_000;
 const COST = "claude_code.cost.usage";
 
@@ -40,46 +40,17 @@ export function median(values: (number | null | undefined)[]) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-const gap = (from: number | null | undefined, to: number | null | undefined) =>
-  from != null && to != null && to >= from ? to - from : null;
-
-export function stagesOf(pr: Partial<PrRecord>) {
-  return {
-    working: gap(pr.started_at, pr.created_at),
-    review: gap(pr.created_at, pr.ready_at),
-    queue: gap(pr.ready_at, pr.merged_at),
-    deploy: gap(pr.merged_at, pr.deployed_at),
-  };
-}
-
-export function leadOf(pr: Partial<PrRecord>) {
-  return gap(pr.started_at ?? pr.created_at, pr.deployed_at ?? pr.merged_at);
-}
-
-type Stages = ReturnType<typeof stagesOf>;
-
-function waitingOf(pr: Partial<PrRecord>, stages: Stages): Stages {
-  const [working, review]: (number | null)[] = JSON.parse(pr.idle ?? "[null,null]");
-  const inSession = (stage: number | null, idle: number | null) =>
-    stage == null || pr.started_at == null ? null : (idle ?? 0);
-  return {
-    working: inSession(stages.working, working),
-    review: inSession(stages.review, review),
-    queue: stages.queue && 0,
-    deploy: stages.deploy && 0,
-  };
-}
-
-function timesOf(pr: PrRecord) {
-  const stages = stagesOf(pr);
-  const waiting = waitingOf(pr, stages);
-  const active = (key: "working" | "review") => (stages[key] ?? 0) - (waiting[key] ?? 0);
-  return {
-    stages,
-    waiting,
-    lead: leadOf(pr),
-    active: pr.started_at == null ? null : active("working") + active("review"),
-  };
+/** The session's time on a merged PR, idle gaps left out: null where the session wasn't seen. */
+function timesOf(pr: PrRecord): {
+  stages: { working: number | null; review: number | null };
+  active: number | null;
+} {
+  if (pr.started_at == null || pr.state !== "merged")
+    return { stages: { working: null, review: null }, active: null };
+  const [idleWorking, idleReview]: (number | null)[] = JSON.parse(pr.idle ?? "[null,null]");
+  const working = pr.created_at - pr.started_at - (idleWorking ?? 0);
+  const review = Math.max(0, (pr.ready_at ?? pr.merged_at) - pr.created_at) - (idleReview ?? 0);
+  return { stages: { working, review }, active: working + review };
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -96,7 +67,7 @@ const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, 
     WINDOW opened AS (PARTITION BY session ORDER BY created_at, repo, number)),
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
-const SESSION_END = "MAX(s.created_at, COALESCE(s.ready_at, s.created_at))";
+const SESSION_END = "MAX(s.created_at, COALESCE(s.ready_at, s.merged_at, s.created_at))";
 const STARTED = `started AS MATERIALIZED (SELECT s.*, COALESCE(
     (SELECT MIN(ts) FROM events e WHERE e.session = s.session AND e.name = 'user_prompt'
       AND e.ts > s.share_from AND e.ts <= s.created_at),
@@ -157,32 +128,19 @@ export function summary(
   allSpend = spend(db, from),
 ) {
   const spent = allSpend.filter((r) => !repo || r.repo === repo);
-  const stages = {
-    working: median(prs.map((p) => p.stages.working)),
-    review: median(prs.map((p) => p.stages.review)),
-    queue: median(prs.map((p) => p.stages.queue)),
-    deploy: median(prs.map((p) => p.stages.deploy)),
-  };
-  const waiting = (key: keyof typeof stages) => {
-    const idle = median(prs.map((p) => p.waiting[key]));
-    return idle && Math.min(idle, stages[key] ?? 0);
-  };
   return {
     prs,
     merged: prs.length,
     costPerPr: median(prs.map((p) => p.cost)),
-    lead: median(prs.map((p) => p.lead)),
+    active: median(prs.map((p) => p.active)),
     sendBackRate: prs.length ? prs.filter((p) => p.send_backs > 0).length / prs.length : null,
     promptsPerPr: median(prs.map((p) => p.prompts)),
     total: costOf(spent),
     unshipped: costOf(spent.filter((r) => r.key === "unshipped")),
     inOpenPrs: costOf(spent.filter((r) => r.key === "open")),
-    stages,
-    waiting: {
-      working: waiting("working"),
-      review: waiting("review"),
-      queue: waiting("queue"),
-      deploy: waiting("deploy"),
+    stages: {
+      working: median(prs.map((p) => p.stages.working)),
+      review: median(prs.map((p) => p.stages.review)),
     },
     tiers: countBy(prs, (p) => p.tier ?? "none"),
   };
@@ -314,15 +272,16 @@ export function inbox(db: DatabaseSync, repo?: string | null) {
 }
 
 export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
-  return db
+  const rows = db
     .prepare(
       `WITH ${SHARES},
       picked AS (SELECT p.*, share_from FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit),
       ${STARTED}
-      SELECT * FROM started ORDER BY updated_at DESC`,
+      SELECT s.*, ${IDLE_BY_STAGE} AS idle FROM started s ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
+  return rows.map((pr) => ({ ...pr, ...timesOf(pr) }));
 }
 
 export function loopPrs(db: DatabaseSync) {

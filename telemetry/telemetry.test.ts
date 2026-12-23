@@ -28,7 +28,6 @@ import {
   costBy,
   IDLE,
   inbox,
-  leadOf,
   loopPrs,
   MEASURED,
   median,
@@ -37,7 +36,6 @@ import {
   recentPrs,
   scoring,
   stageOfTag,
-  stagesOf,
   summary,
   timeline,
   weeklyCostPerPr,
@@ -49,7 +47,7 @@ import type { Server } from "node:http";
 import type { SQLInputValue } from "node:sqlite";
 import type { Otlp } from "./ingest.ts";
 import type { Run, Signal } from "./db.ts";
-import type { PrRecord } from "./metrics.ts";
+import type { MergedPr, PrRecord } from "./metrics.ts";
 
 type Row = Record<string, any>;
 const asFetch = (fake: (url: string | URL | Request) => Promise<unknown>) =>
@@ -751,15 +749,7 @@ describe("GitHub", () => {
 });
 
 describe("metrics", () => {
-  it("gives null stages and lead where a time is missing or out of order", () => {
-    const pr = { started_at: null, created_at: 10, ready_at: 5, merged_at: 20, deployed_at: null };
-    assert.deepEqual(stagesOf(pr), { working: null, review: null, queue: 15, deploy: null });
-    assert.equal(leadOf({ started_at: 2, created_at: 5, merged_at: 9, deployed_at: 11 }), 9);
-    assert.equal(leadOf({ started_at: null, created_at: 5, merged_at: 9, deployed_at: null }), 4);
-    assert.equal(leadOf({ started_at: 2, created_at: 5 }), null);
-  });
-
-  it("counts working from the first prompt since the session's previous PR merged, and its idle gaps as waiting", () => {
+  it("counts working from the first prompt since the session's previous PR merged, without its idle gaps", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     const at = (minutes: number) => t0 - 1000 - minutes * MIN;
@@ -778,26 +768,22 @@ describe("metrics", () => {
     const prs = mergedPrs(db, { from: t0 - DAY });
     const two = prs.find((p) => p.number === 2)!;
     assert.equal(two.started_at, at(389));
-    assert.equal(two.stages.working, 389 * MIN);
-    assert.equal(two.waiting.working, 345 * MIN);
-    assert.equal(two.active, 44 * MIN);
-    assert.equal(two.lead, 389 * MIN + 1000);
+    assert.equal(two.stages.working, 44 * MIN);
+    assert.equal(two.active, 44 * MIN + two.stages.review!);
     assert.equal(two.prompts, 7); // after PR 1's merge at 390, the one after PR 2 opened included
     const one = prs.find((p) => p.number === 1)!;
     assert.equal(one.started_at, at(460));
-    assert.equal(one.stages.working, 60 * MIN);
-    assert.equal(one.waiting.working, 50 * MIN); // the gap to its opening included
+    assert.equal(one.stages.working, 10 * MIN); // the gap to its opening left out
     assert.equal(one.prompts, 5); // up to its merge, the one at that instant included
-    addPr(db, { number: 3 }); // no session: no working time, lead from the PR alone
+    addPr(db, { number: 3 }); // no session: no active time
     const three = mergedPrs(db, { from: t0 - DAY }).find((p) => p.number === 3)!;
     assert.equal(three.stages.working, null);
-    assert.equal(three.lead, 1000);
     assert.equal(three.active, null);
     assert.equal(three.prompts, null);
     cleanup();
   });
 
-  it("splits idle time between the stages it falls in, up to the ready label", () => {
+  it("leaves idle time out of the stage it falls in, up to the ready label", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     addPr(db, { number: 1, session: "s1" });
@@ -813,66 +799,49 @@ describe("metrics", () => {
     const [pr] = mergedPrs(db, { from: 0 });
     const minutes = (o: object) =>
       Object.fromEntries(Object.entries(o).map(([k, ms]) => [k, ms / MIN]));
-    assert.deepEqual(minutes(pr.stages), { working: 25, review: 100, queue: 30, deploy: 5 });
-    assert.deepEqual(minutes(pr.waiting), { working: 20, review: 90, queue: 0, deploy: 0 });
-    assert.deepEqual([pr.active! / MIN, pr.lead! / MIN], [15, 160]);
-    assert.deepEqual(summary(db, { from: 0 }).waiting, pr.waiting);
+    assert.deepEqual(minutes(pr.stages), { working: 5, review: 10 });
+    assert.equal(pr.active! / MIN, 15);
+    assert.deepEqual(summary(db, { from: 0 }).stages, pr.stages);
 
     const pages = (["/", "/metrics", "/runs"] as const).map((path) =>
       render(db, path, { login: "me", days: 7, now: t0 + DAY }),
     );
-    for (const html of pages)
-      for (const title of [
-        "Working: 5m",
-        "Working, waiting: 20m",
-        "Review and proof: 10m",
-        "Review and proof, waiting: 1h 30m",
-        "Captain queue: 30m",
-        "Deploy: 5m",
-      ])
+    for (const html of pages) {
+      for (const title of ["Working: 5m", "Review and proof: 10m"])
         assert.ok(html.includes(`title="${title}"`), title);
-    assert.match(pages[0], /Review and proof, <span[^>]*><\/span>1h 30m waiting</);
-    assert.match(pages[2], />2h 40m<\/span><span class="info"> · 15m active</);
+      assert.doesNotMatch(html, /lead time|captain queue|, waiting/i);
+      assert.match(html, />15m</);
+    }
     cleanup();
   });
 
-  it("takes the median wait over the PRs whose session was seen, never past the stage", () => {
+  it("takes medians over the PRs whose session was seen, and ends an unlabeled PR's review at its merge", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     const opened = t0 - 1000;
-    const prompt = (session: string, minute: number) =>
-      addEvent(db, { session, name: "user_prompt", ts: opened + minute * MIN });
-    const review = (number: number, session: string | undefined, minutes: number) => {
+    const pr = (number: number, session: string | undefined, prompts: number[]) => {
       addPr(db, { number, session });
-      db.prepare("UPDATE prs SET ready_at = ?, merged_at = ? WHERE number = ?").run(
-        opened + minutes * MIN,
-        opened + minutes * MIN,
-        number,
-      );
+      db.prepare("UPDATE prs SET merged_at = ? WHERE number = ?").run(opened + 100 * MIN, number);
+      for (const m of prompts) addEvent(db, { session, name: "user_prompt", ts: opened + m * MIN });
     };
-    review(1, "idle", 100);
-    for (const m of [-40, -10, 0, 10]) prompt("idle", m);
-    review(2, "busy", 10);
-    for (const m of [-10, 0]) prompt("busy", m);
-    const waits = () => {
-      const { working, review } = summary(db, { from: 0 }).waiting;
-      return [working! / MIN, review! / MIN];
-    };
-    assert.deepEqual(waits(), [15, 45]);
-    review(3, undefined, 10);
-    review(4, "unseen", 10);
-    assert.deepEqual(waits(), [15, 10]);
+    pr(1, "a", [-10, 0, 10]);
+    pr(2, "b", [-30, -20, 0, 14]); // a 20m gap before it opens
+    pr(3, undefined, []);
+    pr(4, "unseen", []);
+    const { active, stages } = summary(db, { from: 0 });
+    assert.deepEqual([active! / MIN, stages.working! / MIN, stages.review! / MIN], [22, 10, 12]);
     cleanup();
   });
 
-  it("keeps the working wait whole when the ready label came before the opening", () => {
+  it("counts no review when the ready label came before the opening", () => {
     const { db, cleanup } = tempDb();
     addPr(db, { number: 1, session: "s1" });
     const opened = t0 - 1000;
     db.prepare("UPDATE prs SET ready_at = ?").run(opened - 50 * 60_000);
     for (const m of [60, 20, 10]) addEvent(db, { name: "user_prompt", ts: opened - m * 60_000 });
     const [pr] = mergedPrs(db, { from: 0 });
-    assert.deepEqual([pr.waiting.working, pr.waiting.review], [40 * 60_000, null]);
+    assert.deepEqual(pr.stages, { working: 20 * 60_000, review: 0 });
+    assert.equal(pr.active, 20 * 60_000);
     cleanup();
   });
 
@@ -1057,19 +1026,22 @@ describe("metrics", () => {
     cleanup();
   });
 
-  it("gives the Overview's recent PRs the lead time the Runs page shows", () => {
+  it("gives the Overview's recent PRs the active time the Runs page shows", () => {
     const { db, cleanup } = tempDb();
     addPr(db, { number: 1, session: "s1" });
     for (const ago of [600_000, 300_000]) addEvent(db, { name: "user_prompt", ts: t0 - ago });
     const [run] = mergedPrs(db, { from: 0 });
-    assert.equal(run.lead, 600_000);
-    assert.equal(leadOf(recentPrs(db)[0]), run.lead);
+    assert.equal(run.active, 600_000);
+    assert.equal(recentPrs(db)[0].active, run.active);
+    db.exec("UPDATE prs SET merged_at = NULL, state = 'open'");
+    assert.equal(recentPrs(db)[0].active, null); // still open: its time isn't settled
+    db.exec(`UPDATE prs SET merged_at = ${t0}, state = 'merged'`);
     // An earlier PR in the session takes the work up to its merge.
     addPr(db, { number: 2, session: "s1" });
     db.exec(
       `UPDATE prs SET created_at = ${t0 - 400_000}, merged_at = ${t0 - 310_000} WHERE number = 2`,
     );
-    const second = (prs: PrRecord[]) => leadOf(prs.find((p) => p.number === 1)!);
+    const second = (prs: MergedPr[]) => prs.find((p) => p.number === 1)!.active;
     assert.deepEqual(
       [second(mergedPrs(db, { from: 0 })), second(recentPrs(db))],
       [300_000, 300_000],
@@ -1568,7 +1540,7 @@ describe("dashboard", () => {
     assert.match(pages["/improve"], /The loop has opened no PRs yet\./);
     for (const path of ["/", "/improve"])
       assert.match(pages[path], /No sessions scored yet\./, path);
-    assert.match(pages["/"], /<h2>Where lead time went<\/h2>/);
+    assert.match(pages["/"], /<h2>Where active time went<\/h2>/);
     assert.doesNotMatch(pages["/metrics"], /By tier:/);
     cleanup();
   });
@@ -1642,7 +1614,7 @@ describe("dashboard", () => {
       pages["/metrics"],
       /By tier: [\w -]+ \d+ PRs? <span class="num">[^<]+<\/span>(?: · [\w -]+ \d+ PRs? <span class="num">[^<]+<\/span>)*<\/p>/,
     );
-    assert.match(pages["/metrics"], /data-label="Lead time"/);
+    assert.match(pages["/metrics"], /data-label="Active time"/);
     assert.doesNotMatch(render(db, "/metrics", view("example/demo")), /<h2>Projects<\/h2>/);
     assert.match(pages["/runs"], /<td data-label="Tier" class="ph"><span class="pill info">/);
     assert.match(

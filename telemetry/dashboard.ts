@@ -4,7 +4,6 @@ import {
   costOf,
   IDLE,
   inbox,
-  leadOf,
   MEASURED,
   loopPrs,
   median,
@@ -21,9 +20,9 @@ import {
   weeklyCostPerPr,
 } from "./metrics.ts";
 import type { DatabaseSync } from "node:sqlite";
-import type { MergedPr, Pattern, PrRecord, Span, Stage, stagesOf } from "./metrics.ts";
+import type { MergedPr, Pattern, PrRecord, Span, Stage } from "./metrics.ts";
 
-type Stages = ReturnType<typeof stagesOf>;
+type Stages = MergedPr["stages"];
 type Summary = ReturnType<typeof summary>;
 export type View = {
   login: string;
@@ -47,8 +46,6 @@ export const RANGES = [7, 30, 90];
 const STAGES: [keyof Stages, string][] = [
   ["working", "Working"],
   ["review", "Review and proof"],
-  ["queue", "Captain queue"],
-  ["deploy", "Deploy"],
 ];
 
 const esc = (value: unknown) =>
@@ -114,7 +111,7 @@ tr.detail td{white-space:normal;padding:4px 0 16px;border-top:0}tr.detail .card{
 .detailhead{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.detailhead .facts{flex:1 1 400px}
 .lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
 .stagecell{min-width:140px}
-.leadrow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
+.activerow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
 .cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
 @media (max-width:640px){
 .shell{grid-template-columns:minmax(0,1fr);background:none}
@@ -123,7 +120,7 @@ tr.detail td{white-space:normal;padding:4px 0 16px;border-top:0}tr.detail .card{
 main{padding:20px 16px}.kpi+.kpi{border-left:0;padding-left:0}.kpi{padding-block:12px}.rows{display:block}.rows>div{display:flex;flex-wrap:wrap;gap:4px 16px}.rows>div>a:first-child{flex-basis:100%}.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.flow>div::after{content:none!important}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
-.leadrow{grid-template-columns:minmax(0,1fr) auto}.leadrow .stack{grid-column:1/-1;grid-row:2}
+.activerow{grid-template-columns:minmax(0,1fr) auto}.activerow .stack{grid-column:1/-1;grid-row:2}
 .cols{gap:2px}.cols span{font-size:9px}
 table,tbody,tr,td{display:block}thead{display:none}
 tr{border-top:1px solid var(--inner);padding:8px 0}td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;white-space:normal}
@@ -224,7 +221,7 @@ function kpis(tiles: [string, string, string][]) {
 
 const headline = (s: Summary): [string, string, string][] => [
   ["Cost per merged PR", usd(s.costPerPr), "median, estimated, split by PR"],
-  ["Lead time", duration(s.lead), "median, prompt → deployed"],
+  ["Active time", duration(s.active), "median, idle left out"],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -247,7 +244,7 @@ function byTier(prs: MergedPr[]) {
     return {
       tier: tier ?? "no tier",
       prs: inTier,
-      lead: median(inTier.map((p) => p.lead)),
+      active: median(inTier.map((p) => p.active)),
       sendBacks: inTier.reduce((sum, p) => sum + p.send_backs, 0),
     };
   });
@@ -270,13 +267,10 @@ function tableCard(title: string, inner: string, note = "", headExtra = "") {
   return `<section class="card">${title ? `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px"><h2>${esc(title)}</h2>${headExtra}</div>` : ""}${inner}${note ? `<p class="note">${note}</p>` : ""}</section>`;
 }
 
-const hatch = (i: number) =>
-  `repeating-linear-gradient(135deg,var(--s${i + 1}) 0 2px,var(--card) 2px 5px)`;
-
-function stageTimes(stages: Stages, waiting: Stages) {
+function stageTimes(stages: Stages) {
   return `<div class="legend">${STAGES.map(([key, name], i) =>
     stages[key]
-      ? `<span><span class="sw" style="background:var(--s${i + 1})"></span><span class="num" style="color:var(--ink)">${duration(stages[key])}</span>${esc(name)}${waiting[key] ? `, <span class="sw" style="background:${hatch(i)}"></span>${duration(waiting[key])} waiting` : ""}</span>`
+      ? `<span><span class="sw" style="background:var(--s${i + 1})"></span><span class="num" style="color:var(--ink)">${duration(stages[key])}</span>${esc(name)}</span>`
       : "",
   ).join("")}</div>`;
 }
@@ -319,15 +313,15 @@ function overviewBody(db: DatabaseSync, ctx: Ctx) {
   const recent = recentPrs(db, ctx.repo)
     .map((p) => {
       const href = p.state === "merged" && p.merged_at >= ctx.from ? runHref(ctx, p) : esc(p.url);
-      return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(kindOf(p))}<span class="num">${duration(leadOf(p))}</span></div>`;
+      return `<div><a href="${href}">#${p.number} ${esc(p.title)}</a>${projectCell(p.repo)}${kindPill(kindOf(p))}<span class="num">${duration(p.active)}</span></div>`;
     })
     .join("");
   const waitingHead = `<div class="head"><h2>Waiting on you${waiting.length ? ` <span class="num" style="color:var(--live)">${waiting.length}</span>` : ""}</h2><a class="more" href="${link("/inbox", ctx)}">All →</a></div>`;
   return `${titleRow(ctx, "/", "Overview", `${scope(ctx)}, last ${ctx.days} days.`)}
 <section class="card" style="gap:4px">${waitingHead}${waiting.length ? `<div class="rows${ctx.repo ? "" : " four"}">${waitingRows}</div>` : `<p class="note" style="font-size:14px">Nothing is waiting on you.</p>`}</section>
 ${kpis(headline(s))}
-<section class="card">${head(s.lead == null ? "Where lead time went" : `Where the ${duration(s.lead)} went`, link("/metrics", ctx), "Metrics")}
-${stackBar(s.stages, s.waiting, 28)}${stageTimes(s.stages, s.waiting)}</section>
+<section class="card">${head(s.active == null ? "Where active time went" : `Where the ${duration(s.active)} went`, link("/metrics", ctx), "Metrics")}
+${stackBar(s.stages, 28)}${stageTimes(s.stages)}</section>
 <section class="card">${head("Where sessions fail", link("/improve", ctx), "Self-improvement")}
 ${stageFlow(db, false)}${topTags(patterns(db))}</section>
 <section class="card" style="gap:4px">${head("Recent runs", link("/runs", ctx), "Runs")}
@@ -420,22 +414,17 @@ ${tableCard(
 }
 
 const legend = () =>
-  `<div class="legend">${STAGES.map(([, name], i) => `<span><span class="sw" style="background:var(--s${i + 1})"></span>${name}</span>`).join("")}<span><span class="sw" style="width:24px;background:${hatch(0)}"></span>Waiting: session idle over ${duration(IDLE)}, in its stage's shade</span></div>`;
+  `<div class="legend">${STAGES.map(([, name], i) => `<span><span class="sw" style="background:var(--s${i + 1})"></span>${name}</span>`).join("")}</div>`;
 
-function stackBar(stages: Stages, waiting: Stages, height = 22) {
+function stackBar(stages: Stages, height = 22) {
   const total = STAGES.reduce((sum, [key]) => sum + (stages[key] ?? 0), 0);
-  if (!total) return `<div class="stack" style="height:${height}px"></div>`;
-  const segment = (label: string, ms: number, background: string) =>
-    ms
-      ? `<span title="${esc(label)}: ${duration(ms)}" style="width:${((ms / total) * 100).toFixed(1)}%;background:${background}"></span>`
+  const segments = STAGES.map(([key, name], i) => {
+    const ms = stages[key];
+    return ms
+      ? `<span title="${esc(name)}: ${duration(ms)}" style="width:${((ms / total) * 100).toFixed(1)}%;background:var(--s${i + 1})"></span>`
       : "";
-  return `<div class="stack" style="height:${height}px">${STAGES.map(([key, name], i) => {
-    const idle = waiting[key] ?? 0;
-    return (
-      segment(name, (stages[key] ?? 0) - idle, `var(--s${i + 1})`) +
-      segment(`${name}, waiting`, idle, hatch(i))
-    );
-  }).join("")}</div>`;
+  });
+  return `<div class="stack" style="height:${height}px">${segments.join("")}</div>`;
 }
 
 function meters(title: string, entries: [string, number][], note: string) {
@@ -465,7 +454,7 @@ function tierLine(prs: Summary["prs"]) {
   return `<p class="note" style="font-size:13px">By tier: ${tiers
     .map(
       (t) =>
-        `${esc(t.tier)} ${plural(t.prs.length, "PR")} <span class="num">${duration(t.lead)}</span>`,
+        `${esc(t.tier)} ${plural(t.prs.length, "PR")} <span class="num">${duration(t.active)}</span>`,
     )
     .join(" · ")}</p>`;
 }
@@ -483,7 +472,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
     ),
   }));
   const noProject = costOf(allSpend.filter((r) => !r.repo && r.key === "unshipped"));
-  const leadRows: [string, Summary][] = [
+  const activeRows: [string, Summary][] = [
     [scope(ctx), s],
     ...(ctx.repo
       ? []
@@ -510,15 +499,15 @@ ${kpis([
       : "no spend yet",
   ],
 ])}
-<div class="row2"><section class="card wide"><h2>Lead time by stage, median per merged PR</h2>${legend()}
-${leadRows
+<div class="row2"><section class="card wide"><h2>Active time by stage, median per merged PR</h2>${legend()}
+${activeRows
   .map(
     ([name, r]) =>
-      `<div class="leadrow"><span style="font-size:13px;font-weight:600">${esc(name)}</span>${stackBar(r.stages, r.waiting)}<span class="num" style="text-align:right;font-weight:700">${duration(r.lead)}</span></div>`,
+      `<div class="activerow"><span style="font-size:13px;font-weight:600">${esc(name)}</span>${stackBar(r.stages)}<span class="num" style="text-align:right;font-weight:700">${duration(r.active)}</span></div>`,
   )
   .join(
     "",
-  )}<p class="note">Working runs from the first prompt to the PR opening. Captain queue is the wait from the ready-to-ship label to the merge. Hover a segment for its time.</p>
+  )}<p class="note">The session's time from the first prompt to the ready-to-ship label (or the merge, without one), leaving out gaps of over ${duration(IDLE)}. Working ends when the PR opens. Hover a segment for its time.</p>
 ${tierLine(s.prs)}</section>
 ${meters(
   "Cost by skill",
@@ -552,7 +541,7 @@ ${
             "Project",
             "Merged PRs",
             "Cost / PR",
-            "Lead time",
+            "Active time",
             "Send-backs",
             "Tiers auto · look · go-ahead",
             "Prompts / PR",
@@ -562,7 +551,7 @@ ${
             `<a href="${link("/metrics", { ...ctx, repo })}" style="font-weight:600">${project(repo)}</a>`,
             `<span class="num">${r.merged}</span>`,
             `<span class="num">${usd(r.costPerPr)}</span>`,
-            duration(r.lead),
+            duration(r.active),
             pct(r.sendBackRate),
             `${r.tiers.auto ?? 0} · ${r.tiers.look ?? 0} · ${r.tiers["go-ahead"] ?? 0}`,
             num(r.promptsPerPr),
@@ -701,14 +690,14 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
 ${tableCard(
   "Merged PRs",
   table(
-    ["PR", "Project", "Status", "Tier", "Stages", "Lead time", "Cost", "Prompts", "Sent back"],
+    ["PR", "Project", "Status", "Tier", "Stages", "Active time", "Cost", "Prompts", "Sent back"],
     prs.map((p) => [
       `<a href="${runHref(ctx, p)}" style="font-weight:600;white-space:normal">#${p.number} ${esc(p.title)}</a>`,
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),
-      `<div class="stagecell">${stackBar(p.stages, p.waiting, 12)}</div>`,
-      `<span><span style="font-weight:600">${duration(p.lead)}</span>${p.active == null ? "" : `<span class="info"> · ${duration(p.active)} active</span>`}</span>`,
+      `<div class="stagecell">${stackBar(p.stages, 12)}</div>`,
+      `<span style="font-weight:600">${duration(p.active)}</span>`,
       `<span class="num">${usd(p.cost)}</span>`,
       num(p.prompts),
       p.send_backs ? String(p.send_backs) : "—",
