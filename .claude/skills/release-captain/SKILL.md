@@ -1,6 +1,6 @@
 ---
 name: release-captain
-description: 'Ship the release queue from the one persistent cloud session per project, titled "Release Captain (<project>)": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as renumbering a colliding migration), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
+description: 'Ship the release queue from the one persistent cloud session per project, titled "Release Captain (<project>)": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as moving a version bump past one main already took), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
 allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
 ---
 
@@ -107,7 +107,9 @@ the next PR and take it when it is relabeled.
 ### 3. The project's steps before landing
 
 Run the project's `## Before landing`, if it has one, on `ship/<N>` after the rebase. What it can't
-do mechanically sends the PR back.
+do mechanically sends the PR back. It only sees what rebased cleanly, such as two PRs that made the
+same version bump; two that conflict, such as migrations that both wrote one file, stopped at
+step 2.
 
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
 so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed or
