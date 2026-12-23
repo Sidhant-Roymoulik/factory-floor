@@ -834,7 +834,7 @@ describe("metrics", () => {
     cleanup();
   });
 
-  it("counts a session's time once when it opens a PR before its last, unlabeled one merges", () => {
+  it("counts a session's time once when it opens a PR before its last one is done", () => {
     const { db, cleanup } = tempDb();
     const MIN = 60_000;
     for (let m = 0; m <= 70; m += 5) addEvent(db, { name: "user_prompt", ts: t0 + m * MIN });
@@ -849,14 +849,10 @@ describe("metrics", () => {
         number,
       );
     }
-    const prs = mergedPrs(db, { from: 0 });
-    assert.deepEqual(
-      prs.map((p) => [p.number, p.active! / MIN]),
-      [
-        [2, 55],
-        [1, 10],
-      ],
-    );
+    const active = () => mergedPrs(db, { from: 0 }).map((p) => p.active! / MIN);
+    assert.deepEqual(active(), [55, 10]);
+    db.prepare("UPDATE prs SET ready_at = ? WHERE number = 1").run(t0 + 40 * MIN);
+    assert.deepEqual(active(), [55, 10]); // labeled after the next PR opened
     cleanup();
   });
 

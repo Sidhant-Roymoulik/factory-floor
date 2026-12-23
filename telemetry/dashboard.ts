@@ -506,7 +506,7 @@ ${activeRows
   )
   .join(
     "",
-  )}<p class="note">The session's time from the first prompt to the ready-to-ship label (without one, the merge or the session's next PR), leaving out gaps of over ${duration(IDLE)}. Working ends when the PR opens. Hover a segment for its time.</p>
+  )}<p class="note">The session's time from the first prompt to the ready-to-ship label, or the merge without one, leaving out gaps of over ${duration(IDLE)}. Working ends when the PR opens; if the session opens another PR before this one merges, the rest counts as that PR's. Hover a segment for its time.</p>
 ${tierLine(s.prs)}</section>
 ${meters(
   "Cost by skill",

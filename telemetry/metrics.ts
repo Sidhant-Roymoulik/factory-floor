@@ -67,9 +67,8 @@ const SHARES = `starts AS (SELECT repo, number, session, created_at, merged_at, 
     WINDOW opened AS (PARTITION BY session ORDER BY created_at, repo, number)),
   shares AS (SELECT *, LEAD(share_from, 1, ${Number.MAX_SAFE_INTEGER}) OVER
     (PARTITION BY session ORDER BY created_at, repo, number) AS share_to FROM starts)`;
-// An unlabeled PR's review ends at its merge, or where the session's next PR takes over the work.
 const SESSION_END = `MAX(s.created_at,
-    COALESCE(s.ready_at, MIN(s.merged_at, s.share_to), s.created_at))`;
+    COALESCE(MIN(COALESCE(s.ready_at, s.merged_at), s.share_to), s.created_at))`;
 const STARTED = `started AS MATERIALIZED (SELECT s.*, COALESCE(
     (SELECT MIN(ts) FROM events e WHERE e.session = s.session AND e.name = 'user_prompt'
       AND e.ts > s.share_from AND e.ts <= s.created_at),
