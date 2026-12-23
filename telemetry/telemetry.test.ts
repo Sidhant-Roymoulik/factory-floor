@@ -814,9 +814,9 @@ describe("metrics", () => {
     const minutes = (o: object) =>
       Object.fromEntries(Object.entries(o).map(([k, ms]) => [k, ms / MIN]));
     assert.deepEqual(minutes(pr.stages), { working: 25, review: 100, queue: 30, deploy: 5 });
-    assert.deepEqual(minutes(pr.waiting), { working: 20, review: 90 });
+    assert.deepEqual(minutes(pr.waiting), { working: 20, review: 90, queue: 0, deploy: 0 });
     assert.deepEqual([pr.active! / MIN, pr.lead! / MIN], [15, 160]);
-    assert.deepEqual(minutes(summary(db, { from: 0 }).waiting), { working: 20, review: 90 });
+    assert.deepEqual(summary(db, { from: 0 }).waiting, pr.waiting);
 
     const pages = (["/", "/metrics", "/runs"] as const).map((path) =>
       render(db, path, { login: "me", days: 7, now: t0 + DAY }),
@@ -831,8 +831,48 @@ describe("metrics", () => {
         "Deploy: 5m",
       ])
         assert.ok(html.includes(`title="${title}"`), title);
-    assert.match(pages[0], /Review and proof, 1h 30m waiting</);
+    assert.match(pages[0], /Review and proof, <span[^>]*><\/span>1h 30m waiting</);
     assert.match(pages[2], />2h 40m<\/span><span class="info"> · 15m active</);
+    cleanup();
+  });
+
+  it("takes the median wait over the PRs whose session was seen, never past the stage", () => {
+    const { db, cleanup } = tempDb();
+    const MIN = 60_000;
+    const opened = t0 - 1000;
+    const prompt = (session: string, minute: number) =>
+      addEvent(db, { session, name: "user_prompt", ts: opened + minute * MIN });
+    const review = (number: number, session: string | undefined, minutes: number) => {
+      addPr(db, { number, session });
+      db.prepare("UPDATE prs SET ready_at = ?, merged_at = ? WHERE number = ?").run(
+        opened + minutes * MIN,
+        opened + minutes * MIN,
+        number,
+      );
+    };
+    review(1, "idle", 100);
+    for (const m of [-40, -10, 0, 10]) prompt("idle", m);
+    review(2, "busy", 10);
+    for (const m of [-10, 0]) prompt("busy", m);
+    const waits = () => {
+      const { working, review } = summary(db, { from: 0 }).waiting;
+      return [working! / MIN, review! / MIN];
+    };
+    assert.deepEqual(waits(), [15, 45]);
+    review(3, undefined, 10);
+    review(4, "unseen", 10);
+    assert.deepEqual(waits(), [15, 10]);
+    cleanup();
+  });
+
+  it("keeps the working wait whole when the ready label came before the opening", () => {
+    const { db, cleanup } = tempDb();
+    addPr(db, { number: 1, session: "s1" });
+    const opened = t0 - 1000;
+    db.prepare("UPDATE prs SET ready_at = ?").run(opened - 50 * 60_000);
+    for (const m of [60, 20, 10]) addEvent(db, { name: "user_prompt", ts: opened - m * 60_000 });
+    const [pr] = mergedPrs(db, { from: 0 });
+    assert.deepEqual([pr.waiting.working, pr.waiting.review], [40 * 60_000, null]);
     cleanup();
   });
 
@@ -1199,7 +1239,8 @@ describe("metrics", () => {
     assert.equal(ran.length, 1);
     const eventReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) e\b/.test(d));
     assert.equal(eventReads.length, 4);
-    for (const d of eventReads) assert.match(d, /USING COVERING INDEX events_share \(session=\?/);
+    for (const d of eventReads)
+      assert.match(d, /USING COVERING INDEX events_share(_facts)? \(session=\?/);
     const costReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) pt\b/.test(d));
     assert.equal(costReads.length, 1);
     assert.match(
