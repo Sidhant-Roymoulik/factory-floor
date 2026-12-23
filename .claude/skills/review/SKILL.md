@@ -43,14 +43,15 @@ changed.
 
 A picked reviewer with nothing in scope says so in a line and passes. Name the reviewers you skipped
 above the summary. The value is in fresh contexts that each start from one concern, so the main
-conversation, which wrote the diff, doesn't review it itself.
+conversation, whose change this is, doesn't review it itself.
 
 ## 2. Verify every finding
 
-You wrote the diff, so you don't judge the serious findings against it. Give every **blocking** and
-**should fix** finding of the pass to one `verifier` subagent: the project's `verifier.local.md`
-verbatim, if it has one, the findings unedited, the checkout, the range and a scratch directory. It
-settles each by a run and returns the evidence. Delete any `zz-verify-*` file it left.
+The change is yours, whoever typed it, so you don't judge the serious findings against it. Give
+every **blocking** and **should fix** finding of the pass to one `verifier` subagent: the project's
+`verifier.local.md` verbatim, if it has one, the findings unedited, the checkout, the range and a
+scratch directory. It settles each by a run and returns the evidence. Delete any `zz-verify-*` file
+it left.
 
 You check the **minor** ones, and the visual reviewer's of any severity: open the cited line or
 screenshot. Either way, the mark is one of:
