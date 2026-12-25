@@ -14,7 +14,9 @@ suite that restates the code slows every later change and guards nothing more.
 - **It is the only one.** One test per rule, at the level that proves it best. A property or table
   test replaces the hand-picked examples it covers.
 
-Leave untested: constants, layout numbers, exact copy, and anything types or lint already hold.
+Leave untested: presentation, constants, layout numbers and exact copy that no rule depends on, and
+anything types or lint already hold. A change to a set of values (`.claude/rules/factory.md`, "Prove
+it") still gets one table test over the full set: that each member is handled, not how it is worded.
 
 ## What to look for
 
@@ -27,10 +29,10 @@ Leave untested: constants, layout numbers, exact copy, and anything types or lin
 - **Missing coverage.** For each behavior the diff changes, find the test that would fail without
   the change. If there is none and the behavior is a rule, a boundary, a state transition or an
   error a user could hit, say which test to add and where: an existing test that can take the case
-  comes before a new one. Pure presentation doesn't need one.
-- **Too many tests.** A test the diff adds or changes that falls short of the bar above: a rule
-  another test already proves, or an internal a refactor would move. It has the same severity as
-  missing coverage. Name the test to delete or merge, and what still guards the behavior.
+  comes before a new one.
+- **Too many tests.** A test the diff adds or changes that falls short of "What a good test is". It
+  has the same severity as missing coverage. Name the test to delete or merge, and what still guards
+  the behavior.
 - **Tests that prove nothing.** Tests of wiring, of a mock echoing its setup, of source text, or of
   incidental defaults. Tautologies, assertions that something merely didn't throw, and "length grew"
   checks.
