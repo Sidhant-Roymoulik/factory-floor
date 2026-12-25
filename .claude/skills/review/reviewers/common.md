@@ -40,13 +40,14 @@ Each finding opens with the kind of bug it is (an N+1 query, a check-then-write 
 gate) and names every `path:line` in the diff with that bug, not only the first (the visual reviewer
 names a screen and width instead). It says what goes wrong, the input, sequence or viewer that
 triggers it, and the fix. If you traced the problem by reading but didn't run it, say so. Mark a
-defect that was there before this diff as pre-existing; it is fixed in this change all the same.
+defect that was there before this diff as pre-existing; its severity decides what happens to it, as
+for any other.
 
 | Severity       | Meaning                                                                                                                                                                           |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **blocking**   | Breaks behavior in prod, loses or corrupts data, exposes data or an action to someone who shouldn't have it, or breaks an invariant the specs state. The diff can't land with it. |
 | **should fix** | A real defect or real debt that this diff introduces, or a real defect already in code it touches. The diff can't land with it either.                                            |
-| **minor**      | Worth fixing, but small. It gets fixed too, without holding the diff back.                                                                                                        |
+| **minor**      | Small. The author fixes it or declines it with a reason, and it doesn't hold the diff back.                                                                                       |
 
 ## Output
 
