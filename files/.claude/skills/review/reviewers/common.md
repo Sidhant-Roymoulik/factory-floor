@@ -8,7 +8,8 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
 - **security:** who may do it, who may see it, what an attacker controls.
 - **conventions:** does it follow the project's conventions and patterns, and are specs and skills
   current?
-- **tests:** do the tests still guard behavior, and do they cover the change?
+- **tests:** do the tests still guard behavior, do they cover the change, and is each new one worth
+  keeping?
 - **simplification:** does it add code flows it doesn't need, or leave two where one would do?
 - **documentation:** do the docs read as the current state of the system, each fact in one place?
 - **visual:** in the screenshots at each of the project's widths, is there blank space, misalignment

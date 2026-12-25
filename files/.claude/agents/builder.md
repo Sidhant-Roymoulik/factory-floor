@@ -14,8 +14,8 @@ change (reviews, the PR and anything the user decides) belongs to the main sessi
 - If the plan doesn't fit the code, or a choice comes up that the brief doesn't settle and the user
   would care about, stop and report it with what you found. Don't pick for them.
 - Write the tests with the code, to the bar in `.claude/skills/review/reviewers/tests.md`, "What a
-  good test is". Run the check the brief names and fix what fails; never weaken a test or a check to
-  pass.
+  good test is", and the project's `.claude/project/reviewers/tests.local.md` if it has one. Run the
+  check the brief names and fix what fails; never weaken a test or a check to pass.
 - Commit on the current branch as `.claude/skills/stage-release/SKILL.md` steps 2, 4 and 5 say:
   specs and docs in the same commit (`## Specs` in `.claude/project/skills/release.local.md`), and
   only the paths you changed. Write the message file in your scratch directory.
