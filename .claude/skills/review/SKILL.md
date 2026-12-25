@@ -10,7 +10,7 @@ A change owes a review of its diff since the default branch, by the reviewers `o
 lists. Show it in the chat before the PR is labeled `ready-to-ship` (`stage-release` step 7). Run it
 on the draft PR once every commit is pushed: `git status --short` is clean, and `git rev-parse HEAD`
 equals the PR's head commit. The release captain instead runs it on its unpushed `ship/<N>`, and
-sends a confirmed or unverified blocking or should fix finding back rather than fixing it
+fixes nothing: it sends the PR back on a blocking verdict and only lists minor findings
 (`release-captain` step 3). Each reviewer covers one concern the checks can't judge.
 
 ## 1. Run the reviewers
@@ -79,23 +79,25 @@ On every pass, not only the last, show the chat a summary that has:
 
 ## 4. Act on it
 
-Fix every confirmed and unverified blocking or should fix finding, on every pass. Rejected ones need
-nothing unless the user disagrees. When they are big enough to hand off (`.claude/rules/factory.md`,
-"Handing work to the builder"), give a pass's fixes to a new `builder` as one batch: the findings
-unedited with their marks, and how to fix any that leaves a choice. Then read the diff and push;
-`stage-release` step 3 says when its quick check counts.
+Act on every confirmed and unverified finding, on every pass, by its severity below. Rejected ones
+need nothing unless the user disagrees. When the fixes are big enough to hand off
+(`.claude/rules/factory.md`, "Handing work to the builder"), give a pass's fixes to a new `builder`
+as one batch: the findings unedited with their marks, and how to fix any that leaves a choice. Then
+read the diff and push; `stage-release` step 3 says when its quick check counts.
 
 - **Blocking or should fix:** these hold the `ready-to-ship` label. Fix them, run the quick check
   (`stage-release` step 3), commit, push to the PR branch, and review the new diff again with each
-  reviewer that raised one of them, `correctness` when the fix changed a path that picks it, and any
-  reviewer a newly changed path now picks. Give each its previous section so it can confirm the fix.
-  Repeat until a pass has none left. If a finding comes back unchanged after you fixed it, or an
-  unverified one can't be settled, stop and ask the user rather than running another pass.
+  reviewer that raised one of them, any reviewer a newly changed path now picks, and `correctness`
+  and `security` when the fix changed a path that picks them, since a fix for any concern can break
+  behavior or open access. Give each its previous section so it can confirm the fix. Repeat until a
+  pass has none left. If a finding comes back unchanged after you fixed it, or an unverified one
+  can't be settled, stop and ask the user rather than running another pass.
 - **Minor:** fix it in the same commit when that leaves the code better. Decline it when the fix
   costs more than the problem, such as an abstraction with one caller or a guard for an input that
-  can't occur; lack of time is no reason. It doesn't hold the label. A pass whose only findings are
-  minor ends the review: fix the ones you didn't decline, run the quick check, commit, push, and go
-  on to `stage-release` step 8 without another round.
+  can't occur; lack of time is no reason, and one you'd grade higher than minor is never declined.
+  It doesn't hold the label. A pass whose only findings are minor ends the review: fix the ones you
+  didn't decline, run the quick check, commit, push, and go on to `stage-release` step 8 without
+  another round.
 - **A rebase** that needed conflict fixes changes the diff, so it owes a review again.
 
 # The project's reviewer prompts

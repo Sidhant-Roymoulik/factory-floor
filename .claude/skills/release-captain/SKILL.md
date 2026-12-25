@@ -111,10 +111,10 @@ do mechanically sends the PR back. It is for collisions that rebase cleanly, suc
 made the same version bump; a conflict already went back at step 2.
 
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
-so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a confirmed or
-unverified blocking or should fix finding sends the PR back. Then put the commit on the PR's own
-branch, on top of a merge of `main` (without the merge, GitHub sees a conflict with the number
-`main` took):
+so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a blocking
+verdict sends the PR back. On a pass, fix nothing: the summary lists any minor finding, and the PR
+goes on. Then put the commit on the PR's own branch, on top of a merge of `main` (without the merge,
+GitHub sees a conflict with the number `main` took):
 
 ```sh
 git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>
