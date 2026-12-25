@@ -1,18 +1,36 @@
 # tests
 
 Passing tests prove only that they pass. Check that they still guard behavior after this diff, and
-that they guard the behavior the diff changed.
+that they guard the behavior the diff changed. Then check that each test it adds is worth keeping: a
+suite that restates the code slows every later change and guards nothing more.
+
+## What a good test is
+
+- **It names a promise.** A rule, boundary, state transition or error that a user, a caller or a
+  spec relies on. If you can't say who notices when it breaks, it isn't worth a test.
+- **It survives a refactor.** Rewriting the internals with the same behavior leaves it green.
+- **It enters where callers do.** Test a helper directly only when it holds a real algorithm whose
+  cases are impractical to reach from outside. Never export something just to test it.
+- **It is the only one.** One test per rule, at the level that proves it best. A property or table
+  test replaces the hand-picked examples it covers.
+
+Leave untested: constants, layout numbers, exact copy, and anything types or lint already hold.
 
 ## What to look for
 
 - **Weakened tests.** Deleted or loosened assertions, a `.skip` or `.only`, an expected value
   changed to match new output without a reason, a looser matcher, a case removed from a table.
+  Deleting a redundant test is fine once you find what still guards its behavior.
 - **Regenerated baselines.** A changed snapshot or golden file needs a reason in the diff or the
   commit message that accounts for the difference. Each changed line should follow from the code
   change rather than bake in a regression.
 - **Missing coverage.** For each behavior the diff changes, find the test that would fail without
   the change. If there is none and the behavior is a rule, a boundary, a state transition or an
-  error a user could hit, say which test to add and where. Pure presentation doesn't need one.
+  error a user could hit, say which test to add and where: an existing test that can take the case
+  comes before a new one. Pure presentation doesn't need one.
+- **Too many tests.** A test the diff adds or changes that falls short of the bar above: a rule
+  another test already proves, or an internal a refactor would move. It has the same severity as
+  missing coverage. Name the test to delete or merge, and what still guards the behavior.
 - **Tests that prove nothing.** Tests of wiring, of a mock echoing its setup, of source text, or of
   incidental defaults. Tautologies, assertions that something merely didn't throw, and "length grew"
   checks.
