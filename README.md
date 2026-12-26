@@ -66,6 +66,10 @@ A project that runs Prettier needs the same `*.md` override as this repo's `.pre
 (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced Markdown and
 the check reports drift.
 
+For cloud sessions, add `cloud-setup.sh` to the environment's setup script, after the line that
+installs Node. A session with several repositories starts in the folder above them, where Claude
+Code reads no repository's hooks; this makes that folder run them (`CLAUDE.md`, "Cloud sessions").
+
 ### Checking a project in CI
 
 Pin a release and run the check on every pull request, `.md` changes included:

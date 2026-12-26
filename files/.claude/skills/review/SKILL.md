@@ -1,7 +1,7 @@
 ---
 name: review
 description: "Reviews a change's diff before it lands: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and a summary in the chat lists every finding with its mark. Use when the owed hook says a change owes a review (stage-release step 7)."
-allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 ---
 
 # Review
@@ -102,4 +102,4 @@ read the diff and push; `stage-release` step 3 says when its quick check counts.
 
 # The project's reviewer prompts
 
-!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" .claude/project/reviewers`
+!`node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" .claude/project/reviewers`

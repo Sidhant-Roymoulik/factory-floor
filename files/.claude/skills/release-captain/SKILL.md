@@ -1,7 +1,7 @@
 ---
 name: release-captain
 description: 'Ship the release queue from the one persistent cloud session per project, titled "Release Captain (<project>)": every open PR labeled ready-to-ship, oldest first, one at a time. Rebase each onto main, run the project steps due before landing (such as moving a version bump past one main already took), rerun the checks, land it on main with a rebase merge (one deploy per PR), watch the deploy, confirm prod, comment on the PR, then tell its author session to archive. A failure, before the merge or in its deploy, goes back to the author as a PR comment and a direct message to its session.'
-allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 ---
 
 # Release captain
@@ -202,4 +202,4 @@ why, and any still labeled. Then end the turn and wait for the next message.
 
 # The project's steps
 
-!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" .claude/project/skills/release.local.md`
+!`node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" .claude/project/skills/release.local.md`

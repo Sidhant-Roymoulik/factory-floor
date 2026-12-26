@@ -17,6 +17,7 @@ copies the factory into it.
 | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
 | `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
+| `cloud-setup.sh`               | The hook wiring for a cloud environment's setup script ("Cloud sessions").                                |
 | `sync.ts`                      | Copies `files/` into a project, merges the hooks and sets `autoCompactWindow`.                            |
 | `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                         |
 | `*.test.ts`                    | `npm test`: Node's test runner.                                                                           |
@@ -69,6 +70,27 @@ needs, are in the README's "Getting started".
 - **Sync only writes under `.claude/`,** never through a symlink, and refuses a lock entry outside
   it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
+
+## Cloud sessions
+
+A cloud session starts in its repository, and Claude Code reads the project's settings there. It
+starts in the folder above instead when it has several repositories, or when the case of the
+repository's name in its URL differs from the checkout's folder. No repository's hooks load there.
+
+- **`cloud-setup.sh`** in the environment's setup script writes that folder's
+  `.claude/settings.json`, which only a session starting there reads, so no hook runs twice. Its
+  result is cached for sessions with other repositories, so it names none.
+- **`files/.claude/hooks/parent.mts`** is what those settings call. It finds the repositories with a
+  `.claude/factory.lock` and runs each one's own `settings.json` hooks, project hooks included, as
+  if the session had started in that repository. The shell guard keeps the session's real folder,
+  and the strictest guard's answer wins.
+- A change to the events, matchers, timeouts or `onFailure` in `hooks.json` changes `cloud-setup.sh`
+  too (`parent.test.ts` checks), and each environment needs the new copy.
+- **Not covered:** a project hook on an event or tool that `hooks.json` has no hook for; the other
+  keys of a project's `settings.json` (`permissions`, `autoCompactWindow`); a repository added to a
+  session that started in another one. A session whose URL has the wrong case also never gets the
+  project's agents, and gets its skills and rules only once it reads a file in the repository, so
+  spell a `source_url` as GitHub does.
 
 ## A project's side
 

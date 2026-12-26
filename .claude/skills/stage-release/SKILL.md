@@ -1,7 +1,7 @@
 ---
 name: stage-release
 description: "Stage, check and commit the current task's changes, open them as a draft PR, pay what it owes on the pushed branch, then mark the PR ready and hand it off: labeled ready-to-ship for the release captain, or, in a project with no captain, to its owner to merge. Every session ends here; no session pushes to main. Works on Windows Git Bash and Linux."
-allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" *)
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 ---
 
 # Stage a release
@@ -202,4 +202,4 @@ gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the la
 
 # The project's steps
 
-!`node "${CLAUDE_PROJECT_DIR}/.claude/hooks/local.mts" .claude/project/skills/release.local.md`
+!`node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" .claude/project/skills/release.local.md`
