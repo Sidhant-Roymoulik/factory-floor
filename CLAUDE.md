@@ -84,7 +84,9 @@ repository's name in its URL differs from the checkout's folder. No repository's
   clone's hooks never run and checking out an older commit doesn't drop the guard.
 - **`files/.claude/hooks/parent.mts`** runs each recorded repository's own `settings.json` hooks,
   project hooks included, as if the session had started in that repository. The shell guard keeps
-  the session's real folder, and the strictest guard's answer wins.
+  the session's real folder, and the strictest guard's answer wins. While a recorded repository's
+  `settings.json` can't be read, even because its folder moved, every command is blocked: recreate
+  the file with the Write tool.
 - A change to the events, matchers, timeouts or `onFailure` in `hooks.json` changes `cloud-setup.sh`
   too (`parent.test.ts` checks), and each environment needs the new copy.
 - **Not covered:** a project hook on an event or tool that `hooks.json` has no hook for, of a type

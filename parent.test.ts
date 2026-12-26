@@ -186,7 +186,13 @@ test("a hook that blocks or stops the session keeps the other hooks' messages", 
   repo(parent, "one", {
     PostToolUse: [{ hooks: [{ command: "echo no >&2; exit 2" }, say({ systemMessage: "owed" })] }],
     Stop: [
-      { hooks: [say({ continue: false, reason: "a" }), say({ continue: true, reason: "b" })] },
+      {
+        hooks: [
+          { command: "echo {oops" },
+          say({ continue: false, reason: "a" }),
+          say({ continue: true, reason: "b" }),
+        ],
+      },
     ],
   });
   const blocked = fire(parent, { hook_event_name: "PostToolUse", tool_name: "Edit" });
