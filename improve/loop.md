@@ -280,7 +280,10 @@ run, over a short transcript and by a session that didn't write it.
 
 Start it with `create_session`: `source_url` `https://github.com/<repo>` (the repo the PR is for; a
 session inherits this one's environment, model and permission mode but no repository), `title` the
-PR's title, and `prompt`. It can't see this transcript, so the prompt holds all it needs:
+PR's title, and `prompt`. Spell `<repo>` as `gh api repos/<repo> --jq .full_name` prints it: the
+telemetry's names are lowercase, and a session whose URL has the wrong case can start in the folder
+above its checkout, without the project's agents. It can't see this transcript, so the prompt holds
+all it needs:
 
 - **The change:** the branch to make from the default branch, the file and what to change in it, and
   why.

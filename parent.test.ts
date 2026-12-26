@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const FACTORY = JSON.parse(readFileSync(at("hooks.json"), "utf8")).hooks;
+
+type Hook = { type?: string; command: string; onFailure?: string; timeout?: number };
+type Hooks = Record<string, { matcher?: string; hooks: Hook[] }[]>;
+
+// The folder a cloud session's checkouts sit in, after the setup script ran there.
+function parentFolder() {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), "parent-")));
+  execFileSync("bash", [at("cloud-setup.sh")], { cwd: parent });
+  return parent;
+}
+
+function repo(parent: string, name: string, hooks: Hooks | null) {
+  const root = join(parent, name);
+  mkdirSync(join(root, ".claude"), { recursive: true });
+  execFileSync("git", ["init", "-q", "-b", "main", root]);
+  if (!hooks) return root;
+  cpSync(at("files/.claude/hooks"), join(root, ".claude/hooks"), { recursive: true });
+  for (const groups of Object.values(hooks))
+    for (const g of groups) for (const h of g.hooks) h.type ??= "command";
+  writeFileSync(join(root, ".claude/settings.json"), JSON.stringify({ hooks }));
+  writeFileSync(join(root, ".claude/factory.lock"), "{}");
+  return root;
+}
+
+function commit(root: string) {
+  execFileSync("git", ["-C", root, "add", "-A"]);
+  const who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+  execFileSync("git", ["-C", root, ...who, "commit", "-q", "-m", "x"]);
+}
+
+function fire(parent: string, input: Record<string, unknown>) {
+  const settings = JSON.parse(readFileSync(join(parent, ".claude/settings.json"), "utf8"));
+  const [group] = settings.hooks[input.hook_event_name as string];
+  const r = spawnSync("bash", ["-c", group.hooks[0].command], {
+    cwd: parent,
+    encoding: "utf8",
+    env: { ...process.env, CLAUDE_PROJECT_DIR: parent },
+    input: JSON.stringify({ cwd: parent, ...input }),
+  });
+  return { ...r, output: r.stdout ? JSON.parse(r.stdout) : null };
+}
+
+const bash = (command: string, cwd?: string) => ({
+  hook_event_name: "PreToolUse",
+  tool_name: "Bash",
+  tool_input: { command },
+  ...(cwd && { cwd }),
+});
+const report = 'echo "$(basename "$CLAUDE_PROJECT_DIR") in $(basename "$PWD")"';
+const config = (project: string) =>
+  JSON.stringify({
+    ...JSON.parse(readFileSync(at(".claude/factory.json"), "utf8")),
+    project,
+    repo: `owner/${project}`,
+  });
+
+test("the setup script wires every event, matcher and failure rule in hooks.json", () => {
+  const { hooks } = JSON.parse(
+    readFileSync(join(parentFolder(), ".claude/settings.json"), "utf8"),
+  ) as { hooks: Hooks };
+  const shape = (all: Hooks) =>
+    Object.entries(all).map(([event, groups]) => [
+      event,
+      groups.map((g) => ({
+        matcher: g.matcher,
+        blocks: g.hooks.some((h) => h.onFailure === "block"),
+        timeout: Math.max(...g.hooks.map((h) => h.timeout ?? 0)),
+      })),
+    ]);
+  assert.deepEqual(shape(hooks), shape(FACTORY));
+});
+
+test("does nothing with no factory repo beside it", () => {
+  const parent = parentFolder();
+  repo(parent, "plain", null);
+  for (const event of Object.keys(FACTORY)) {
+    const r = fire(parent, { hook_event_name: event });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], event);
+  }
+});
+
+test("runs each factory repo's own hooks once, in that repo, and skips a plain one", () => {
+  const parent = parentFolder();
+  const hooks = () => ({ SessionStart: [{ matcher: "startup", hooks: [{ command: report }] }] });
+  repo(parent, "one", hooks());
+  const start = { hook_event_name: "SessionStart", source: "startup" };
+  assert.equal(fire(parent, start).output.hookSpecificOutput.additionalContext, "one in one");
+  repo(parent, "two", hooks());
+  repo(parent, "plain", null);
+  assert.equal(
+    fire(parent, start).output.hookSpecificOutput.additionalContext,
+    "one in one\ntwo in two",
+  );
+});
+
+test("a hook runs only for the tools its own matcher names", () => {
+  const parent = parentFolder();
+  const root = repo(parent, "one", {
+    PostToolUse: [
+      { matcher: "Edit|Write", hooks: [{ command: "touch edited" }] },
+      { matcher: "Bash", hooks: [{ command: "touch ran" }] },
+      { hooks: [{ command: "touch any" }] },
+    ],
+  });
+  fire(parent, { hook_event_name: "PostToolUse", tool_name: "NotebookEdit" });
+  assert.deepEqual(readdirSync(root).sort(), [".claude", ".git", "any"]);
+  fire(parent, { hook_event_name: "PostToolUse", tool_name: "Edit" });
+  assert.deepEqual(readdirSync(root).sort(), [".claude", ".git", "any", "edited"]);
+});
+
+test("a repo's hook keeps the session's folder when that is the repo or its worktree", () => {
+  const parent = parentFolder();
+  const hooks = () => ({ Stop: [{ hooks: [{ command: `${report} >&2; exit 2` }] }] });
+  const one = repo(parent, "one", hooks());
+  repo(parent, "two", hooks());
+  commit(one);
+  execFileSync("git", ["-C", one, "worktree", "add", "-q", join(parent, "tree")]);
+  mkdirSync(join(one, "src"));
+  for (const [cwd, folder] of [
+    [parent, "one"],
+    [join(one, "src"), "src"],
+    [join(parent, "tree"), "tree"],
+  ]) {
+    const r = fire(parent, { hook_event_name: "Stop", cwd });
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr, `one in ${folder}\ntwo in two\n`);
+  }
+});
+
+test("a hook that must not fail blocks, and any other failure only leaves a note", () => {
+  const parent = parentFolder();
+  const guard = (onFailure?: string) => ({
+    PreToolUse: [{ matcher: "Bash", hooks: [{ command: "echo broke >&2; exit 1", onFailure }] }],
+  });
+  repo(parent, "one", guard());
+  const note = fire(parent, bash("ls"));
+  assert.equal(note.status, 0);
+  assert.match(note.output.systemMessage, /broke/);
+  repo(parent, "two", guard("block"));
+  const blocked = fire(parent, bash("ls"));
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /broke/);
+});
+
+test("the strictest answer to a command wins", () => {
+  const parent = parentFolder();
+  const answer = (permissionDecision: string) => ({
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [
+          {
+            command: `echo '${JSON.stringify({
+              hookSpecificOutput: {
+                permissionDecision,
+                permissionDecisionReason: permissionDecision,
+              },
+            })}'`,
+          },
+        ],
+      },
+    ],
+  });
+  for (const [name, expected] of [
+    ["allow", "allow"],
+    ["ask", "ask"],
+    ["deny", "deny"],
+    ["later-ask", "deny"],
+  ]) {
+    repo(parent, name, answer(name.replace("later-", "")));
+    const { hookSpecificOutput: out } = fire(parent, bash("ls")).output;
+    assert.equal(out.permissionDecision, expected);
+    assert.equal(out.permissionDecisionReason, expected);
+  }
+});
+
+test("the factory's own hooks work for two repos from the folder above", () => {
+  const parent = parentFolder();
+  for (const name of ["one", "two"]) {
+    const root = repo(parent, name, structuredClone(FACTORY));
+    mkdirSync(join(root, ".claude/project"));
+    writeFileSync(join(root, ".claude/factory.json"), config(name));
+    cpSync(at(".claude/project/owed.json"), join(root, ".claude/project/owed.json"));
+    commit(root);
+  }
+  assert.equal(fire(parent, bash("ls")).output, null);
+  assert.equal(fire(parent, bash("cd one && git push -u origin claude/x")).output, null);
+  const push = fire(parent, bash("cd one && git push origin main")).output.hookSpecificOutput;
+  assert.equal(push.permissionDecision, "ask");
+  assert.match(push.permissionDecisionReason, /one gate[^]*two gate/);
+
+  writeFileSync(join(parent, "two/new.ts"), "export {};\n");
+  const edit = { hook_event_name: "PostToolUse", tool_name: "Write", session_id: "s" };
+  const owed = fire(parent, edit).output.systemMessage;
+  assert.match(owed, /^two: newly owed .*correctness/);
+  assert.doesNotMatch(owed, /one: newly owed/);
+
+  rmSync(join(parent, "two/.claude/hooks/shell-guard.mts"));
+  assert.equal(fire(parent, bash("ls")).status, 1);
+});
+
+test("each skill's load command runs from the folder above its repo", () => {
+  const parent = parentFolder();
+  const root = repo(parent, "one", {});
+  cpSync(at("files/.claude/skills"), join(root, ".claude/skills"), { recursive: true });
+  mkdirSync(join(root, ".claude/project/skills"), { recursive: true });
+  writeFileSync(join(root, ".claude/project/skills/release.local.md"), "## Checks of one\n");
+  let loaded = 0;
+  for (const name of readdirSync(join(root, ".claude/skills"))) {
+    const dir = join(root, ".claude/skills", name);
+    const text = readFileSync(join(dir, "SKILL.md"), "utf8");
+    const command = text.match(/^!`(.+)`$/m)?.[1];
+    if (!command) continue;
+    loaded++;
+    const allowed = text.match(/^allowed-tools: Bash\((.+) \*\)$/m)?.[1];
+    assert.ok(allowed && command.startsWith(`${allowed} `), name);
+    const out = execFileSync("bash", ["-c", command.replaceAll("${CLAUDE_SKILL_DIR}", dir)], {
+      cwd: parent,
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_PROJECT_DIR: parent },
+    });
+    assert.match(out, name === "review" ? /adds nothing here/ : /## Checks of one/, name);
+  }
+  assert.equal(loaded, 3);
+});
