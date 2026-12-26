@@ -25,6 +25,7 @@
       "paths": [
         "files/.claude/**",
         "hooks.json",
+        "cloud-setup.sh",
         "sync.ts",
         "action.yml",
         ".claude/hooks/**",

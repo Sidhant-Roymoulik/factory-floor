@@ -156,10 +156,10 @@ change for the user's look, never skip one the tier asks for.
      to its `session_id` with `priority: "later"`. If none is listed, start it: `list_environments`,
      take the `environment_id` of the one named by `captain.environment` in `.claude/factory.json`,
      then `create_session` with that `environment_id`, that title, `source_url`
-     `https://github.com/<repo>` (`repo` in `factory.json`) and prompt `/release-captain`. Never let
-     it inherit this session's environment, which may lack the deploy token. If no environment has
-     that name, start nothing: tell the user the PR is queued and the captain's environment is
-     missing.
+     `https://github.com/<repo>` (`repo` in `factory.json`, in the case GitHub shows, or the captain
+     can start without the project's agents) and prompt `/release-captain`. Never let it inherit
+     this session's environment, which may lack the deploy token. If no environment has that name,
+     start nothing: tell the user the PR is queued and the captain's environment is missing.
    - **Local:** `SendMessage` to that title's row of `ListAgents`. If it isn't listed, tell the user
      the PR is queued and no captain is running.
 

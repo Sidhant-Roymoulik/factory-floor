@@ -79,18 +79,21 @@ repository's name in its URL differs from the checkout's folder. No repository's
 
 - **`cloud-setup.sh`** in the environment's setup script writes that folder's
   `.claude/settings.json`, which only a session starting there reads, so no hook runs twice. Its
-  result is cached for sessions with other repositories, so it names none.
-- **`files/.claude/hooks/parent.mts`** is what those settings call. It finds the repositories with a
-  `.claude/factory.lock` and runs each one's own `settings.json` hooks, project hooks included, as
-  if the session had started in that repository. The shell guard keeps the session's real folder,
-  and the strictest guard's answer wins.
+  result is cached for sessions with other repositories, so it names none. The session's first hook
+  records the repositories with a `.claude/factory.lock` and copies `parent.mts` there, so a later
+  clone's hooks never run and checking out an older commit doesn't drop the guard.
+- **`files/.claude/hooks/parent.mts`** runs each recorded repository's own `settings.json` hooks,
+  project hooks included, as if the session had started in that repository. The shell guard keeps
+  the session's real folder, and the strictest guard's answer wins.
 - A change to the events, matchers, timeouts or `onFailure` in `hooks.json` changes `cloud-setup.sh`
   too (`parent.test.ts` checks), and each environment needs the new copy.
-- **Not covered:** a project hook on an event or tool that `hooks.json` has no hook for; the other
-  keys of a project's `settings.json` (`permissions`, `autoCompactWindow`); a repository added to a
-  session that started in another one. A session whose URL has the wrong case also never gets the
-  project's agents, and gets its skills and rules only once it reads a file in the repository, so
-  spell a `source_url` as GitHub does.
+- **Not covered:** a project hook on an event or tool that `hooks.json` has no hook for, of a type
+  other than `command`, or that runs past `hooks.json`'s timeout for its event; a hook's `if`, which
+  is ignored; the other keys of a project's `settings.json` (`permissions`, `autoCompactWindow`); a
+  repository added after the session started; a session in which no repository had `parent.mts` at
+  the start. A session whose URL has the wrong case also never gets the project's agents, and gets
+  its skills and rules only once it reads a file in the repository, so spell a `source_url` as
+  GitHub does.
 
 ## A project's side
 
