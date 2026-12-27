@@ -144,10 +144,10 @@ Then run this until it says the PR is handed off, and do what it prints:
 node .claude/skills/stage-release/hand-off.mts <N>
 ```
 
-It stops at the first thing missing: the pushed head, the body, CI, then the ready mark and the
-label. While CI runs, wait for it (`gh pr checks <N> --watch`; in a cloud container the PR
-subscription brings the result). Red: fix it, commit, push, and pay again what the fix owes (step
-7). For a PR CI skips (the project's `## Deploy`), run the full step 3, then add `--ci-skipped`.
+It checks the pushed head, the body and CI, then marks the PR ready and, with a captain, labels it.
+While CI runs, wait for it (`gh pr checks <N> --watch`; in a cloud container the PR subscription
+brings the result). Red: fix it, commit, push, and pay again what the fix owes (step 7). For a PR CI
+skips (the project's `## Deploy`), run the full step 3, then add `--ci-skipped`.
 
 Then stop and report the PR link. Never push to `main` or watch a deploy.
 

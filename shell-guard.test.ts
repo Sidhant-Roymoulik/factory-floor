@@ -102,6 +102,10 @@ test("a push after anything but reading is refused", () => {
       "(cd /elsewhere/t && ls) && npm test && git push",
       "git branch -f main HEAD~3 && git push origin HEAD",
       "git branch topic; git push",
+      "for f in a b; do npx tsx $f; done; git push",
+      "dotnet test; git push",
+      "timeout 60 npm test; git push",
+      "git remote add up x; git push",
       "git remote set-url origin x; git push",
       "for k in a b; do npx tsx b.ts $k; done; git push",
     ],
@@ -133,9 +137,14 @@ test("a push on its own, beside reads, or before other work is allowed", () => {
 });
 
 test("every command that only reads may come before a push", () => {
-  const reads = `cd x|echo x|printf x|true|:|sleep 1|set -e|tail f|head f|grep x f|cat f|wc -l f|ls|pwd|test -f f|[ -f f ]|git fetch -q origin main|git status --short|git log -1|git rev-parse HEAD|git rev-list -1 HEAD|git diff --stat|git show HEAD|git ls-remote origin|git merge-base origin/main HEAD|git branch|git branch --show-current|git branch -vv 2>&1|git branch --list|export A=b|A=b|if true; then echo x; fi|(ls)`;
+  const words = `cd x|echo x|printf x|true|:|sleep 1|for i in 1; do ls; break; done|if true; then ls; else pwd; fi|while sleep 1; do ls; done|until ls; do pwd; done|time ls|! ls|{ ls; }|(ls)|(ls\n)|set -e|tail f|head f|grep x f|cat f|wc -l f|ls|pwd|test -f f|[ -f f ]|export A=b|A=b|H=$(git rev-parse HEAD)`;
+  const git = `fetch -q origin main|status --short|log -1|rev-parse HEAD|rev-list -1 HEAD|diff --stat|show HEAD|ls-remote origin|merge-base origin/main HEAD|branch|branch --show-current|branch -a|branch -r|branch -vv 2>&1|branch --list|branch -r --contains HEAD|remote|remote -v|remote show origin|remote get-url origin`;
+  const reads = [
+    ...words.split("|"),
+    ...git.split("|").flatMap((sub) => [`git ${sub}`, `b=$(git ${sub})`, `(git -C x ${sub})`]),
+  ];
   each(
-    reads.split("|").map((read) => `${read}; git push origin HEAD`),
+    reads.map((read) => `${read}; git push origin HEAD`),
     null,
   );
 });
@@ -143,6 +152,7 @@ test("every command that only reads may come before a push", () => {
 const OPENS = [
   "gh pr create --draft --title 'x y' --body-file b",
   `gh pr create -R ${config.repo}`,
+  `gh pr create -R github.com/${config.repo}`,
   "gh pr new --fill",
   "cd /home/me/repos/work/app && gh pr create --fill",
   "gh pr create --body-file /home/me/repos/work/app/.git/PR_BODY_TMP",

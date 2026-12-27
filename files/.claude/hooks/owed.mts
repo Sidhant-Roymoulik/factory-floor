@@ -86,7 +86,8 @@ export const TIERS = ["auto", "look", "go-ahead"] as const;
 export const tier = (owed: Owed[], config = loadConfig()): (typeof TIERS)[number] =>
   owed.some((o) => o.kind === "yes") ? "go-ahead" : looks(owed, config) ? "look" : "auto";
 
-export const NO_YES = "An auto tier needs no yes from the user: hand it off without asking.";
+export const NO_YES =
+  "An auto tier needs no yes from the user, unless your task says to ask for one.";
 
 export function describe(owed: Owed[], config = loadConfig()) {
   const widths = new Intl.ListFormat("en").format(config.owed.proofWidths.map(String));
