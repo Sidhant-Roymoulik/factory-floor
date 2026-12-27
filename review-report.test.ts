@@ -261,19 +261,38 @@ test("the PR body holds back only an open or older security finding, and every t
     ["another reviewer's", "tests", "(security) LEAK", { F1: { declined: "x" } }, true],
     ["tagged further on", "tests", "x (also security) LEAK", { F1: { declined: "x" } }, true],
     ["one of several", "tests", "x (correctness, security) LEAK", { F1: { declined: "x" } }, true],
-    ["named in a phrase", "tests", "x (a security issue) LEAK", { F1: { declined: "x" } }, true],
+    ["named in a phrase", "tests", "x (a security leak) LEAK", { F1: { declined: "x" } }, true],
     [
       "tagged after pre-existing",
       "tests",
-      "pre-existing** (security, no gate) LEAK",
+      "pre-existing** (security no gate) LEAK",
       { F1: { fixed: "abc" } },
       true,
     ],
+    ...[
+      "also the security reviewer's",
+      "`security.md` and security",
+      "security - no gate",
+      "a pre-existing security one",
+    ].map((tag): [string, string, string, Record<string, Note>, boolean] => [
+      tag,
+      "tests",
+      `x (${tag}) LEAK`,
+      { F1: { declined: "x" } },
+      true,
+    ]),
     ["not security", "tests", "LEAK", { F1: { declined: "x" } }, false],
     [
       "about the security reviewer's prompt",
       "documentation",
       "Stale line (the security reviewer's prompt) LEAK, pre-existing",
+      { F1: { fixed: "abc" } },
+      false,
+    ],
+    [
+      "about the withholding rule",
+      "documentation",
+      "Says a held one (any unfixed or pre-existing security finding) is LEAK",
       { F1: { fixed: "abc" } },
       false,
     ],
@@ -324,12 +343,36 @@ test("a twin takes its root's outcome, so its own can't publish what the root wi
   assert.doesNotMatch(render(before, "k"), /OWN|declined/);
   assert.equal(render(before, "k").match(/Outcome: fixed: abc/g)?.length, 2);
 
+  addNotes(before, { F1: { mark: "Confirmed", evidence: "LEAK" } }, config);
+  assert.match(missingBeforeHandOff(before, []).join(), /F1 .*no outcome/);
+
   const after = twins();
   assert.match(
     addNotes(after, { F1: { same: "F2", accepted: "OWN" } }, config).join(),
     /F1: it takes F2's outcome, so record it there/,
   );
   assert.equal(after.findings[0].outcome, undefined);
+});
+
+test("a fixed security finding is held back when any twin says it is pre-existing", () => {
+  for (const [first, second] of [
+    ["LEAK", "LEAK, pre-existing"],
+    ["LEAK, pre-existing", "LEAK"],
+  ])
+    for (const [twin, root] of [
+      ["F1", "F2"],
+      ["F2", "F1"],
+    ]) {
+      const r = review();
+      addReports(r, "a", [
+        from(section("security", "pass", `**minor** ${first}`)),
+        from(section("tests", "pass", `**minor** ${second}`)),
+      ]);
+      const seen = { mark: "Confirmed", evidence: "LEAK", fixed: "abc" };
+      assert.deepEqual(addNotes(r, { [root]: seen }, config), []);
+      assert.deepEqual(addNotes(r, { [twin]: { same: root } }, config), []);
+      assert.doesNotMatch(render(r, "k"), /LEAK/, `${first} / ${second}, ${twin} same as ${root}`);
+    }
 });
 
 test("a chain of twins is held back whole, whatever order it was noted in", () => {
@@ -697,7 +740,7 @@ test("a pass taken in before the fix was committed doesn't let the report throug
   assert.equal(run("note", file(JSON.stringify(fixed))).status, 0);
   assert.match(
     run("report", file(FIELDS)).out,
-    /tests has not reviewed the fix\. If a rebase replaced [0-9a-f]{40}, `note` its new hash/,
+    /tests has not reviewed the fix\. If a rebase replaced [0-9a-f]{40}, `note` the new hash on F1/,
   );
   const recap = section("tests", "pass").replace("Verdict", "F1 — **Rejected**: fixed.\n\nVerdict");
   assert.match(run("collect", "--from", file(recap)).out, /Review pass 3: pass/);

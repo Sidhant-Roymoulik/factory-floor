@@ -213,26 +213,25 @@ function rootOf(review: Review, f: Finding): Finding {
 
 function resolved(review: Review): Review {
   const root = (f: Finding) => rootOf(review, f);
-  const secret = new Set(
-    review.findings.filter((f) => isSecret(f, root(f))).map((f) => root(f).id),
-  );
   const findings = review.findings.map((f) => {
     const { mark, outcome } = root(f);
+    const twins = review.findings.filter((x) => root(x) === root(f));
     const evidence = f.same ? `same as ${root(f).id}` : f.evidence;
-    return { ...f, mark, evidence, outcome, private: secret.has(root(f).id) };
+    return { ...f, mark, evidence, outcome, private: isSecret(twins, root(f)) };
   });
   return { ...review, findings };
 }
 
-// rule: a miss publishes a hole, so match any tag that opens the finding, and further on any that
-// names the reviewer or a kind of problem, but not `security.md` or "the security reviewer's prompt"
+// rule: a miss publishes a hole, so only a mention of the reviewer's own files, or of this rule for
+// open or pre-existing findings, is no tag
 const TAGGED =
-  /^\W*(?:pre-?existing\W*)?\([^)]*\bsecurity\b|\([^)]*\bsecurity\b[*_`]*(?:[- ](?:reviewer|finding|issue|concern|problem|risk|hole|gap|flaw|vulnerability|bug|related|relevant|sensitive)s?)?[*_`]*\s*(?:[),;:/&+—–]|(?:and|or)\b)/i;
+  /\([^)]*(?<!\b(?:open|unfixed) or pre-?existing )\bsecurity\b(?!\.md\b|\s+reviewer['’]s\s+(?:prompt|file)\b)[^)]*\)/i;
 
-function isSecret(f: Finding, { mark, evidence, outcome }: Finding) {
-  const security = f.reviewer === "security" || TAGGED.test(f.text);
-  const live = outcome?.kind !== "fixed" || /pre-?existing/i.test(`${f.text} ${evidence}`);
-  return f.private || (security && mark !== "Rejected" && live);
+function isSecret(twins: Finding[], { mark, evidence, outcome }: Finding) {
+  const security = twins.some((f) => f.reviewer === "security" || TAGGED.test(f.text));
+  const said = [evidence, ...twins.map((f) => f.text)].join(" ");
+  const live = outcome?.kind !== "fixed" || /pre-?existing/i.test(said);
+  return twins.some((f) => f.private) || (security && mark !== "Rejected" && live);
 }
 
 export type Note = {
@@ -272,7 +271,10 @@ export function addNotes(
       if (!twin?.mark || twin === f) no("same names a finding that has its own mark");
       else if (!bySession && (twin.by !== "verifier" || twin.mark === "Rejected"))
         no(`the verifier settles it, since ${twin.id} isn't a finding it stood behind`);
-      else f.same = twin.id;
+      else {
+        f.same = twin.id;
+        delete f.outcome;
+      }
     } else if (note.mark !== undefined || note.evidence !== undefined) {
       if (!bySession) no("the verifier settles it, not this session");
       else if (!isOneOf(MARKS, note.mark)) no(`mark is one of ${MARKS.join(", ")}`);
@@ -283,7 +285,8 @@ export function addNotes(
       }
     }
     const given = OUTCOMES.filter((k) => note[k] !== undefined);
-    if (given.length && f.same) no(`it takes ${f.same}'s outcome, so record it there`);
+    if (given.length && f.same)
+      no(`it takes ${rootOf(review, f).id}'s outcome, so record it there`);
     else if (given.length > 1) no(`more than one of ${given.join(", ")}`);
     else if (given.length) {
       const [kind] = given;
@@ -335,7 +338,9 @@ export function missingBeforeHandOff(
     if (kind !== "fixed" || !serious(f.severity)) return null;
     const later = review.passes.slice(f.pass).filter((p) => f.reviewer in p.verdicts);
     if (later.some((p) => note === "PR body" || sees(p.commit, note))) return null;
-    const rebased = later.length ? `. If a rebase replaced ${note}, \`note\` its new hash` : "";
+    const rebased = later.length
+      ? `. If a rebase replaced ${note}, \`note\` the new hash on ${rootOf(review, f).id}`
+      : "";
     return `fixed, but ${f.reviewer} has not reviewed the fix${rebased}`;
   };
   return [
