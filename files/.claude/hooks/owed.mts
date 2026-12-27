@@ -150,7 +150,7 @@ export function changedFiles(cwd: string, branch = loadConfig().defaultBranch) {
 
 const untracked = (cwd: string) => lines(git(cwd, "ls-files", "--others", "--exclude-standard"));
 const uncommitted = (cwd: string) => [
-  ...lines(git(cwd, "diff", "--name-only", "--find-renames", "HEAD")),
+  ...lines(git(cwd, "diff", "--name-only", "--diff-filter=d", "HEAD")),
   ...untracked(cwd),
 ];
 
