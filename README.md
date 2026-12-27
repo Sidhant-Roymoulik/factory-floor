@@ -35,10 +35,9 @@ change's tier says so.
 - **A builder for the long stretches.** The main session plans with you and hands a settled plan, or
   a batch of review fixes, to a `builder` subagent on a cheaper model, which codes, tests, proves
   and commits.
-- **Review by concern.** Correctness, security, performance and visual (from screenshots) each get a
-  reviewer of their own; one more takes tests, conventions, simplification and documentation in
-  turn. The paths a change touches pick them. A fresh verifier proves the serious findings by
-  running code.
+- **Review by concern.** Reviewers for correctness, security, performance, tests, conventions,
+  simplification, documentation and visual (from screenshots), picked by the paths a change touches.
+  A fresh verifier proves the serious findings by running code.
 - **You decide only what's yours.** Each change gets a tier from the paths it touches: _auto_ ships
   on its own, _look_ shows you proof, _go-ahead_ waits for your yes.
 - **One deploy per PR.** The `release-captain` session lands the queue oldest first: rebase, rerun

@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Reviews a change's diff before it lands: reviewers by concern (performance, correctness, security, and visual, which reads screenshots at each of the project's widths, plus any the project adds, each in its own subagent; tests, conventions, simplification and documentation in one shared subagent), picked by the paths changed, run in parallel, a fresh verifier proves the serious findings by running code, and a script builds the report of every finding for the PR body. Use when the owed hook says a change owes a review (stage-release step 7)."
+description: "Reviews a change's diff before it lands: reviewers by concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, run in parallel subagents, a fresh verifier proves the serious findings by running code, and a script builds the report of every finding for the PR body. Use when the owed hook says a change owes a review (stage-release step 7)."
 allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 ---
 
@@ -23,7 +23,9 @@ node .claude/hooks/owed.mts --print
 
 Spawn the `reviewer` subagents all in one message so they run in parallel. Whichever of `tests`,
 `conventions`, `simplification` and `documentation` are picked share one subagent, which returns a
-section for each; every other reviewer gets its own. A subagent's prompt is, in order:
+section for each: one context for all four costs less than half as much and, replayed on merged PRs,
+found as much. Every other reviewer gets its own, since sharing one found less. A subagent's prompt
+is, in order:
 
 1. `.claude/skills/review/reviewers/common.md` (the shared rules and output format), then the
    project's `common.local.md`;

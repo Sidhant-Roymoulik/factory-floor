@@ -25,7 +25,7 @@ problem is fine. The session that runs the review decides what to fix.
 Take them one at a time, in the order the task gives. For each, go back over the whole diff with
 only that reviewer's file in mind and finish its checklist before you start the next. A finding for
 one never excuses skipping another. Return one section per reviewer, each with its own heading and
-its own `Verdict:` line, also for one with nothing to report.
+its own `Verdict:` line, also for one with nothing to report, and nothing between sections.
 
 ## What you get
 
