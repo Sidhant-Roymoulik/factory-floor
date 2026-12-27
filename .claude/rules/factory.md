@@ -17,8 +17,9 @@ own.
 
 ## Handing work to the builder
 
-- Once the plan is settled, give a build that will change four or more source files to a `builder`
-  subagent. Make a smaller edit yourself: the hand-off costs more than it saves.
+- Once the plan is settled, give a build that will change four or more source files (`BUILDER_AT` in
+  `.claude/hooks/owed.mts`) to a `builder` subagent. Make a smaller edit yourself: the hand-off
+  costs more than it saves.
 - Run one at a time, in the foreground (`run_in_background: false`), and leave the checkout alone
   until it returns: two writers would commit each other's work, and the stop check would fail on its
   half-built files.
