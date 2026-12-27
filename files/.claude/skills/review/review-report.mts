@@ -77,7 +77,7 @@ export function parseSections(text: string): Section[] | string {
     else (parts.at(-1)?.lines ?? before).push(line);
   }
   if (before.some(givesVerdict)) return "A report has a verdict under no reviewer's heading";
-  if (parts.length && before.some((line) => FINDING.test(line)))
+  if (parts.length && before.some((line) => FINDING.test(line) || UNCLEAR.test(line)))
     return "A report has a finding under no reviewer's heading";
   const held = parts.map((p) => p.reviewer);
   const twice = held.find((name, i) => held.indexOf(name) < i);

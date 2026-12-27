@@ -142,6 +142,7 @@ test("a severity followed by any punctuation is a finding, and one that runs int
 
 test("a section with no verdict, or one its findings contradict, is refused", () => {
   assert.deepEqual(parseSections("Nothing to see"), []);
+  assert.deepEqual(parseSections("- **minor** Renamed it, as asked."), []);
   assert.match(String(parseSections("## tests\n\nAll fine.")), /not a verdict/);
   assert.match(String(parseSections(section("tests", "blocking"))), /don't match/);
   assert.match(String(parseSections(section("tests", "pass", "**blocking** x"))), /don't match/);
@@ -200,6 +201,7 @@ test("findings are filed under the reviewer that raised them, or not at all", ()
     [`## security\n\n${section("correctness", "pass")}`, /security: .* another/],
     [`## tests\n\n${hole}`, /security: .* another/],
     [`## Summary\n\n- **blocking** B\n\n${hole}`, /a finding under no reviewer's heading/],
+    [`- should fix the gate\n\n${hole}`, /a finding under no reviewer's heading/],
     [section("Summary", "blocking", "**should fix** A."), /a verdict under no reviewer's heading/],
     [`On it.${section("tests", "pass")}\n\n${section("conventions", "pass")}`, /under no/],
   ] as const) {
