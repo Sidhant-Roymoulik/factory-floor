@@ -71,17 +71,16 @@ The relabeled PR rejoins the queue at its original place (oldest `created_at`), 
 ### 1. Read what the author left
 
 The PR body records what it owes, the review verdict, screenshots, its tier and the user's yes
-(`stage-release` steps 6–8). Send back a draft, or a PR missing a verdict, or the user's yes for a
-look or go-ahead tier that `node .claude/hooks/owed.mts --print` gives from its checked-out branch:
-the body's **Owes** and **Tier** are the author's copy, not the check.
+(`stage-release` steps 6–8). Send back a draft. Step 2 checks the body.
 
 ```sh
 gh api $R/pulls/<N> --jq '{ref: .head.ref, oid: .head.sha, draft, mergeable, body}'
 gh api "$R/pulls/<N>/files?per_page=100" --jq '.[].filename'
-gh api "$R/commits/<oid>/check-runs" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
+gh api "$R/commits/<oid>/check-runs" --jq '.check_runs | group_by(.name)[] | max_by(.id) | "\(.name)\t\(.status)\t\(.conclusion)"'
 ```
 
-- **Red:** send it back.
+- **Red:** send it back. The line above lists only each check's newest run: a body fixed after a red
+  `Review report` leaves the old run on the commit.
 - **Pending:** skip it; it keeps its place. If every PR left is pending, wait on the oldest's checks
   in one background loop (`until` every run is `completed`, `sleep 30`) instead of polling turn by
   turn, then read the queue again.
@@ -96,7 +95,13 @@ Note `oid`: it is what this run ships.
 git fetch origin main <ref>
 git switch -C ship/<N> <oid>     # a local branch of its own, never the author's
 git rebase origin/main
+gh api $R/pulls/<N> --jq .body > "$(git rev-parse --git-dir)/BODY_TMP"
+node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/BODY_TMP"
 ```
+
+A body that lacks something goes back, with what the check printed. A PR whose `<oid>` has no
+`review-report.mts` predates the check: send it back only for a missing review verdict, or a missing
+yes that `node .claude/hooks/owed.mts --print` says it needs.
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
 already landed), goes back to its author, who rebases it: GitHub's rebase merge can't repeat a fix
@@ -111,10 +116,10 @@ do mechanically sends the PR back. It is for collisions that rebase cleanly, suc
 made the same version bump; a conflict already went back at step 2.
 
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
-so run `review` on `origin/main..HEAD` now, before any push, and show it in the chat; a blocking
-verdict sends the PR back. On a pass, fix nothing: the summary lists any minor finding, and the PR
-goes on. Then put the commit on the PR's own branch, on top of a merge of `main` (without the merge,
-GitHub sees a conflict with the number `main` took):
+so run `review` on `origin/main..HEAD` now, before any push; a blocking verdict sends the PR back.
+On a pass, fix nothing: decline each minor finding as the author's to fix, add the report to the PR
+body beside the author's (`review` step 5), and go on. Then put the commit on the PR's own branch,
+on top of a merge of `main` (without the merge, GitHub sees a conflict with the number `main` took):
 
 ```sh
 git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>

@@ -16,8 +16,8 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
   or wrapping that looks off? It reads the screenshots, not the diff.
 
 Report every problem you find, including ones outside your concern. Name the reviewer an outside
-finding belongs to. Two reviewers reporting the same problem is fine. The person who reads the
-summary decides what to fix.
+finding belongs to. Two reviewers reporting the same problem is fine. The session that runs the
+review decides what to fix.
 
 ## What you get
 
@@ -52,8 +52,7 @@ for any other.
 
 ## Output
 
-The user reads a summary of every reviewer's findings, drawn from your section, so the shape
-matters:
+A script reads your section into the PR's report, so the shape matters:
 
 - One `## <your reviewer name>` heading. Use `###` for any subheadings, because a second `##` reads
   as another reviewer's section.

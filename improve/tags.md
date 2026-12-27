@@ -40,7 +40,7 @@ it, so it stays the same when the step moves or its heading is reworded.
 | --------------- | ----------------- | ---------------------------------------------------- |
 | `review`        | `run-reviewers`   | Running the picked reviewers                         |
 | `review`        | `verify-findings` | Marking each finding by evidence                     |
-| `review`        | `show-reports`    | Summarizing every finding with its mark in the chat  |
+| `review`        | `show-reports`    | Sending each pass's note, and the report in the PR   |
 | `review`        | `fix-and-rerun`   | Fixing findings and reviewing the fixes              |
 | `stage-release` | `sort-changes`    | Telling this task's changes from other sessions'     |
 | `stage-release` | `update-docs`     | Updating specs and docs with the change              |
@@ -54,8 +54,9 @@ it, so it stays the same when the step moves or its heading is reworded.
 | `stage-release` | `hand-off`        | Completing the PR, waiting for CI and queueing it    |
 | `stage-release` | `after-hand-off`  | Handling a send-back, or archiving after the landing |
 
-`show-reports` is broken only by a pass whose summary in the chat lacks something that "Show a
-summary" in the `review` skill lists.
+`show-reports` is broken only by a pass whose printed note ("Record your marks" in the `review`
+skill) never reached the chat before its fixes, or by a hand-off whose PR body lacks the script's
+report. A run whose project last synced before the script existed is scored by the skill it had.
 
 For a step with no name here, such as one in `release-captain` or a project's own skill, use a short
 slug of what the step does, e.g. `skipped-step:release-captain:confirm-prod`, never a number. When

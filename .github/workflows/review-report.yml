@@ -1,0 +1,26 @@
+name: Review report
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # a PR opened before the project synced the script has nothing to run
+      - if: hashFiles('.claude/skills/review/review-report.mts') != ''
+        run: node .claude/skills/review/review-report.mts ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
