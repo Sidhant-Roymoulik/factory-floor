@@ -104,6 +104,7 @@ test("a push after anything but reading is refused", () => {
       "git branch topic; git push",
       "for f in a b; do npx tsx $f; done; git push",
       "dotnet test; git push",
+      "cdk deploy && git push",
       "timeout 60 npm test; git push",
       "git remote add up x; git push",
       "git remote set-url origin x; git push",
@@ -137,7 +138,7 @@ test("a push on its own, beside reads, or before other work is allowed", () => {
 });
 
 test("every command that only reads may come before a push", () => {
-  const words = `cd x|echo x|printf x|true|:|sleep 1|for i in 1; do ls; break; done|if true; then ls; else pwd; fi|while sleep 1; do ls; done|until ls; do pwd; done|time ls|! ls|{ ls; }|(ls)|(ls\n)|set -e|tail f|head f|grep x f|cat f|wc -l f|ls|pwd|test -f f|[ -f f ]|export A=b|A=b|H=$(git rev-parse HEAD)`;
+  const words = `cd x|echo x|printf x|true|:|sleep 1|for i in 1; do ls; break; done|if true; then ls; else pwd; fi|while sleep 1; do ls; done|until ls; do pwd; done|time ls|! ls|{ ls; }|(ls)|(ls\n)|set -e|tail f|head f|grep x f|cat f|wc -l f|ls|pwd|test -f f|[ -f f ]|export A=b|A=b|H=$(git rev-parse HEAD)|export H=$(git rev-parse HEAD)|if ls a; then pwd; elif ls b; then pwd; fi|if [ -f a ]; then\n  cat a\nfi|for f in a b\ndo\n  cat $f\ndone|{\n  ls\n}|(\n  ls\n)`;
   const git = `fetch -q origin main|status --short|log -1|rev-parse HEAD|rev-list -1 HEAD|diff --stat|show HEAD|ls-remote origin|merge-base origin/main HEAD|branch|branch --show-current|branch -a|branch -r|branch -vv 2>&1|branch --list|branch -r --contains HEAD|remote|remote -v|remote show origin|remote get-url origin`;
   const reads = [
     ...words.split("|"),
@@ -178,6 +179,7 @@ test("reading or editing PRs, and another repository's PRs, need no skill", () =
       `gh api -X PATCH ${REPO}/pulls/5 -F body=@b`,
       "gh pr view 5; gh pr edit 5 --body-file b",
       "gh pr create -R someone/else",
+      "gh pr create --repo someone/else",
       "gh api repos/someone/else/pulls -f head=x",
       "R=repos/someone/else; gh api $R/pulls -f head=x",
       "cd /elsewhere/t && gh pr create",
@@ -196,6 +198,7 @@ test("only the hand-off command adds ready-to-ship, where there is a captain", (
     "gh issue edit 5 --add-label ready-to-ship",
     "gh pr create --label ready-to-ship",
     "gh pr create -l ready-to-ship",
+    "gh pr new --label ready-to-ship",
   ];
   each(adds, /hand-off\.mts <N>[^]*add the label on GitHub/, true);
   for (const command of adds)

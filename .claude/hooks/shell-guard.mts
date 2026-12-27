@@ -20,7 +20,7 @@ const COMMIT = git_("commit");
 const ADDS_ALL = /^(?:-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update|\.\/?|:\/?|\*)$/;
 const COMMITS_ALL = /^(?:-[qvnsepio]*a\S*|--all)$/;
 const KEYWORDS =
-  /^(?:(?:(?:do|then|else|if|while|until|time)(?=\s|$)|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
+  /^(?:(?:(?:do|then|else|elif|if|while|until|time)(?=\s|$)|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
 const READ_WORDS =
   "cd|echo|printf|true|:|sleep|for|done|break|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[";
 const READ_GIT = "fetch|status|log|rev-parse|rev-list|diff|show|ls-remote|merge-base";
@@ -30,7 +30,7 @@ const READS = new RegExp(
   [
     `^(?:${READ_WORDS})(?=[\\s)]|$)`,
     "^(?:export\\s+)?\\w+=\\S*$",
-    "^[)}]",
+    "^(?:[)}]|$)",
     `^${git_(READ_GIT).source}`,
     `^${git_("branch").source}${LISTS_BRANCHES}`,
     `^${git_("remote").source}(?=[\\s)]*$|\\s+(?:-v|show|get-url)\\b)`,
@@ -241,8 +241,8 @@ const stagesAll = (step: Step) => {
 
 const opensPr = (part: string) => OPENS_PR.test(part) || (PULLS.test(part) && writes(part));
 
-// rule: these catch a session's habits, not a deliberate workaround, so a folder or a repository
-// the guard can't read is let through
+// rule: these catch a session's habits, not a deliberate workaround, so a folder the guard can't
+// read is let through
 function shipping(command: string, { ours, loaded, config }: Session) {
   const isOurs = (dir: Dir) => dir !== UNKNOWN && ours(dir ?? ".");
   const all = steps(command).filter(({ part }) => part && !part.startsWith("#"));
