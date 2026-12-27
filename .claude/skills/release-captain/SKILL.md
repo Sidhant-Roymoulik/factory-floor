@@ -76,14 +76,14 @@ The PR body records what it owes, the review verdict, screenshots, its tier and 
 ```sh
 gh api $R/pulls/<N> --jq '{ref: .head.ref, oid: .head.sha, draft, mergeable, body}'
 gh api "$R/pulls/<N>/files?per_page=100" --jq '.[].filename'
-gh api "$R/commits/<oid>/check-runs" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
-gh api "$R/commits/<oid>/status" --jq '.statuses[] | "\(.context)\t\(.state)"'     # checks too
+gh api "$R/commits/<oid>/check-runs?per_page=100" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
+gh api "$R/commits/<oid>/status?per_page=100" --jq '.statuses[] | "\(.context)\t\(.state)"'     # checks too
 ```
 
 - **Red:** send it back.
 - **Pending:** skip it; it keeps its place. If every PR left is pending, wait on the oldest's checks
-  in one background loop (`until` every run is `completed`, `sleep 30`) instead of polling turn by
-  turn, then read the queue again.
+  in one background loop (`until` every run is `completed` and no status `pending`, `sleep 30`)
+  instead of polling turn by turn, then read the queue again.
 - **No checks:** green if the project's `## Deploy` says CI skips every path it changes (step 4
   checks locally), else pending.
 

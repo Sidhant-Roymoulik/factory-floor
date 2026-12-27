@@ -76,8 +76,8 @@ needs, are in the README's "Getting started".
 `shell-guard.mts` refuses the shipping mistakes sessions make by habit: staging everything, a push
 after other work in the same command, opening a PR before `stage-release` has loaded, and, where the
 project has a captain, adding `ready-to-ship` by hand. These refusals catch mistakes, not deliberate
-workarounds: they let through a command whose folder or repository they can't tell. The gate on
-pushes to the default branch and deploys is the opposite, and asks when it can't tell.
+workarounds: they let through a command whose folder they can't tell. The gate on pushes to the
+default branch and deploys is the opposite, and asks when it can't tell.
 
 - **Loaded:** `stage-release`'s load command (`local.mts --loaded`) writes
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user
