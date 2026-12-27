@@ -101,8 +101,8 @@ node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/B
 
 The check proves the body complete, not the review honest. A body that lacks something goes back,
 with what it printed. In a look or go-ahead tier, read the words quoted in **Tier** yourself: unless
-they approve this change, and its screens for look, send it back. If `ship/<N>` has no
-`review-report.mts`, the PR deletes it: send it back.
+they approve this change, with its screens (look) or each go-ahead listed, send it back. If
+`ship/<N>` has no `review-report.mts`, the PR deletes it: send it back.
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
 already landed), goes back to its author, who rebases it: GitHub's rebase merge can't repeat a fix
