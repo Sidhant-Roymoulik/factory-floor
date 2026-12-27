@@ -2,19 +2,19 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../../hooks/config.mts";
+import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { changedFiles, git, loadRules, owedFor, tier } from "../../hooks/owed.mts";
+import { changedFiles, git, loadRules, owedFor, reader, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
 const MARKS = ["Confirmed", "Rejected", "Unverified"] as const;
-const TIERS = ["auto", "look", "go-ahead"];
 const OUTCOMES = ["fixed", "declined", "accepted"] as const;
 type Severity = (typeof SEVERITIES)[number];
 type Mark = (typeof MARKS)[number];
 type Outcome = (typeof OUTCOMES)[number];
 type Verdict = "blocking" | "pass";
+type Kind = "reviewer" | "verifier";
 
 export type Finding = {
   id: string;
@@ -38,21 +38,25 @@ export type Section = {
   findings: { severity: Severity; text: string }[];
 };
 export type Settled = { id: string; mark: Mark; evidence: string };
-type Said = { file: string; prompt: string; texts: string[] };
+export type Report = { kind: Kind; texts: string[] };
+type Said = Report & { file: string; prompt: string };
 type Store = { read: Record<string, number>; reviews: Record<string, Review> };
 
-const serious = (s: Severity) => s !== "minor";
+const serious = (s: Severity = "minor") => s !== "minor";
 const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
-// --- What the reviewers and the verifier wrote
-
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
-const FINDING = /^(?:[-*]|\d+\.|#{3,})\s+\**(blocking|should fix|minor)\b\**:?\s*/i;
+const FINDING = new RegExp(
+  `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})\\b\\**:?\\s*`,
+  "i",
+);
+const SETTLED = new RegExp(
+  `^[-*#\\s]*\\**(F\\d+)\\b\\**\\s*(?:—|–|-|:)+\\s*\\*\\*(${MARKS.join("|")}):?\\*\\*[\\s:.,—–-]*`,
+);
 const VERDICT = /^\W*Verdict:\W*(blocking|pass)\W*$/i;
 
-/** A reviewer's section, `null` when the text holds none, or a string saying what is wrong with it. */
 export function parseSection(text: string): Section | string | null {
   const heading = text.match(SECTION);
   if (!heading) return null;
@@ -82,13 +86,10 @@ export function parseSection(text: string): Section | string | null {
   return { reviewer, verdict, findings };
 }
 
-/** The findings a verifier settled: `F3 — **Confirmed**: why`, then the run. */
 export function parseSettled(text: string): Settled[] {
-  const start =
-    /^[-*#\s]*\**(F\d+)\b\**\s*(?:—|–|-|:)+\s*\*\*(Confirmed|Rejected|Unverified):?\*\*[\s:.,—–-]*/;
   const settled: Settled[] = [];
   for (const line of text.split("\n")) {
-    const m = line.match(start);
+    const m = line.match(SETTLED);
     if (m) settled.push({ id: m[1], mark: m[2] as Mark, evidence: line.slice(m[0].length).trim() });
     else if (settled.length && !settled.at(-1)!.evidence) settled.at(-1)!.evidence = line.trim();
   }
@@ -97,7 +98,7 @@ export function parseSettled(text: string): Settled[] {
 
 // quirk(Claude Code): a subagent's report is the message of its SubagentHandback call, or its last
 // text on versions without that tool. The transcript format is internal, so `--from` takes a file.
-function saidIn(file: string): Said {
+function saidIn(file: string): Said | null {
   let prompt = "";
   const texts: string[] = [];
   for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -121,53 +122,101 @@ function saidIn(file: string): Said {
       if (typeof text === "string") texts.push(text);
     }
   }
-  return { file, prompt, texts };
+  let type = "";
+  try {
+    type = JSON.parse(readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")).agentType;
+  } catch {}
+  // quirk(Claude Code): a session outside the project has no project agents, so a general one is told
+  // to read the agent's file
+  if (type !== "reviewer" && type !== "verifier")
+    type = prompt.match(/agents\/(\w+)\.md/)?.[1] ?? "";
+  return type === "reviewer" || type === "verifier" ? { file, prompt, kind: type, texts } : null;
 }
 
-export function subagents(session: string | undefined, home = join(homedir(), ".claude")) {
-  const projects = join(process.env.CLAUDE_CONFIG_DIR || home, "projects");
+function subagents(session: string | undefined) {
+  const home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const projects = join(home, "projects");
   if (!session || !existsSync(projects)) return [];
   return readdirSync(projects).flatMap((project) => {
     const dir = join(projects, project, session, "subagents");
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
       .filter((name) => name.endsWith(".jsonl"))
-      .map((name) => saidIn(join(dir, name)));
+      .map((name) => saidIn(join(dir, name)))
+      .filter((s) => s !== null);
   });
 }
 
-// --- The review so far
+export function names(prompt: string, root: string) {
+  const slashes = (s: string) => s.replace(/\\+/g, "/");
+  const path = slashes(root).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${path}(?![\\w-])`, "i").test(slashes(prompt));
+}
 
-export function addReports(review: Review, commit: string, said: string[][]) {
+export function addReports(review: Review, commit: string, reports: Report[]) {
   const problems: string[] = [];
-  const sections: Section[] = [];
-  const settled: Settled[] = [];
-  for (const texts of said) {
+  for (const { kind, texts } of reports) {
+    if (kind === "verifier") {
+      for (const { id, mark, evidence } of texts.flatMap(parseSettled)) {
+        const f = review.findings.find((x) => x.id === id);
+        if (!f) problems.push(`The verifier settled ${id}, which is not a finding here.`);
+        else {
+          Object.assign(f, { mark, evidence, by: "verifier" });
+          delete f.same;
+        }
+      }
+      continue;
+    }
     const parsed = texts.map(parseSection).filter((s) => s !== null);
-    const whole = parsed.findLast((s) => typeof s !== "string");
-    if (whole) sections.push(whole);
-    else if (parsed.length) problems.push(`${parsed.at(-1)}. Ask it for the section again.`);
-    else settled.push(...(texts.map(parseSettled).findLast((s) => s.length) ?? []));
-  }
-  for (const s of sections) {
-    let pass = review.passes.at(-1);
-    if (!pass || pass.commit !== commit || s.reviewer in pass.verdicts)
-      review.passes.push((pass = { commit, verdicts: {} }));
-    pass.verdicts[s.reviewer] = s.verdict;
-    for (const f of s.findings)
-      review.findings.push({
-        id: `F${review.findings.length + 1}`,
-        pass: review.passes.length,
-        reviewer: s.reviewer,
-        ...f,
-      });
-  }
-  for (const { id, mark, evidence } of settled) {
-    const f = review.findings.find((x) => x.id === id);
-    if (!f) problems.push(`The verifier settled ${id}, which is not a finding here.`);
-    else Object.assign(f, { mark, evidence, by: "verifier" });
+    const last = parsed.at(-1);
+    if (typeof last === "string") problems.push(`${last}. Ask it for the section again.`);
+    for (const s of parsed) if (typeof s !== "string") addSection(review, commit, s);
   }
   return problems;
+}
+
+function addSection(review: Review, commit: string, { reviewer, verdict, findings }: Section) {
+  const texts = (all: { severity: string; text: string }[]) =>
+    JSON.stringify(all.map((f) => [f.severity, f.text]));
+  const taken = review.passes.some(
+    (p, i) =>
+      p.commit === commit &&
+      p.verdicts[reviewer] === verdict &&
+      texts(findings) ===
+        texts(review.findings.filter((f) => f.pass === i + 1 && f.reviewer === reviewer)),
+  );
+  if (taken) return;
+  let pass = review.passes.at(-1);
+  if (!pass || pass.commit !== commit || reviewer in pass.verdicts)
+    review.passes.push((pass = { commit, verdicts: {} }));
+  pass.verdicts[reviewer] = verdict;
+  for (const f of findings)
+    review.findings.push({
+      id: `F${review.findings.length + 1}`,
+      pass: review.passes.length,
+      reviewer,
+      ...f,
+    });
+}
+
+/** The review with each `same` finding given its twin's mark and outcome, and privacy shared. */
+function resolved(review: Review): Review {
+  const root = (f: Finding) => review.findings.find((x) => x.id === f.same) ?? f;
+  const secret = new Set(
+    review.findings.filter((f) => isSecret(f, root(f))).map((f) => root(f).id),
+  );
+  const findings = review.findings.map((f) => {
+    const { mark, outcome } = root(f);
+    const evidence = f.same ? `same as ${f.same}` : f.evidence;
+    return { ...f, mark, evidence, outcome: f.outcome ?? outcome, private: secret.has(root(f).id) };
+  });
+  return { ...review, findings };
+}
+
+function isSecret(f: Finding, { mark, evidence, outcome }: Finding) {
+  const security = f.reviewer === "security" || /\([^)]*\bsecurity\b[^)]*\)/i.test(f.text);
+  const live = outcome?.kind !== "fixed" || /pre-?existing/i.test(`${f.text} ${evidence}`);
+  return f.private || (security && mark !== "Rejected" && live);
 }
 
 export type Note = {
@@ -178,15 +227,13 @@ export type Note = {
   private?: boolean;
 } & Partial<Record<Outcome, string>>;
 
-/** Merges the session's notes; returns what it refused. */
 export function addNotes(
   review: Review,
   notes: Record<string, Note>,
   config: Pick<Config, "owed">,
-  isCommit: (sha: string) => boolean = () => true,
+  isFix: (sha: string, found: string) => boolean = () => true,
 ) {
   const refused: string[] = [];
-  const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
   for (const [id, note] of Object.entries(notes)) {
     const f = review.findings.find((x) => x.id === id);
     const no = (why: string) => refused.push(`${id}: ${why}`);
@@ -204,19 +251,20 @@ export function addNotes(
     }
     const bySession = !serious(f.severity) || config.owed.lookReviewers.includes(f.reviewer);
     if (note.same !== undefined) {
-      const twin = review.findings.find((x) => x.id === note.same);
-      if (!twin?.mark || twin === f) no(`same names a finding that has its own mark`);
-      else if (serious(f.severity) && !serious(twin.severity))
-        no(`${twin.id} is minor, so the verifier settles this one itself`);
-      else {
-        const evidence = `same as ${twin.id}. ${twin.evidence}`;
-        Object.assign(f, { mark: twin.mark, evidence, by: twin.by, same: twin.id });
-      }
+      const named = review.findings.find((x) => x.id === note.same);
+      const twin = review.findings.find((x) => x.id === named?.same) ?? named;
+      if (!twin?.mark || twin === f) no("same names a finding that has its own mark");
+      else if (!bySession && (twin.by !== "verifier" || twin.mark === "Rejected"))
+        no(`the verifier settles it, since ${twin.id} isn't a finding it stood behind`);
+      else f.same = twin.id;
     } else if (note.mark !== undefined || note.evidence !== undefined) {
       if (!bySession) no("the verifier settles it, not this session");
       else if (!isOneOf(MARKS, note.mark)) no(`mark is one of ${MARKS.join(", ")}`);
       else if (!filled(note.evidence)) no("a mark needs its evidence");
-      else Object.assign(f, { mark: note.mark, evidence: note.evidence, by: "session" });
+      else {
+        Object.assign(f, { mark: note.mark, evidence: note.evidence, by: "session" });
+        delete f.same;
+      }
     }
     const given = OUTCOMES.filter((k) => note[k] !== undefined);
     if (given.length > 1) no(`more than one of ${given.join(", ")}`);
@@ -224,104 +272,112 @@ export function addNotes(
       const [kind] = given;
       const text = note[kind];
       if (!filled(text)) no(`${kind} needs its reason, commit or the user's words`);
-      else if (kind === "fixed" && text !== "PR body" && !isCommit(text))
-        no(`${text} is not a commit on this branch, or "PR body"`);
-      else if (kind === "declined" && (serious(f.severity) || serious(f.grade ?? "minor")))
+      else if (
+        kind === "fixed" &&
+        text !== "PR body" &&
+        !isFix(text, review.passes[f.pass - 1].commit)
+      )
+        no(`${text} is neither "PR body" nor a commit made here after the finding`);
+      else if (kind === "declined" && (serious(f.severity) || serious(f.grade)))
         no("only a minor finding can be declined");
       else f.outcome = { kind, note: text };
     }
-  }
-  for (const f of review.findings) {
-    const twin = review.findings.find((x) => x.id === f.same);
-    if (twin?.outcome) f.outcome ??= twin.outcome;
-    if (twin && isPrivate(twin)) f.private = true;
   }
   return refused;
 }
 
 const label = (f: Finding) => `${f.id} (${f.severity}, ${f.reviewer})`;
 
-/** What the review lacks before its last pass can be acted on. */
-export function unmarked(review: Review, owed: Owed[]) {
-  const has = new Set(review.passes.flatMap((p) => Object.keys(p.verdicts)));
+const missingReviewers = (review: Review, owed: Owed[]) =>
+  owed.filter(
+    (o) => o.kind === "review" && !review.passes.some((p) => Object.hasOwn(p.verdicts, o.name)),
+  );
+
+export function missingBeforeFixes(review: Review, owed: Owed[]) {
   return [
-    ...owed
-      .filter((o) => o.kind === "review" && !has.has(o.name))
-      .map((o) => `${o.name}: no report from this reviewer, owed for ${o.path}`),
-    ...review.findings
-      .filter((f) => !f.mark || !f.evidence)
+    ...missingReviewers(review, owed).map(
+      (o) => `${o.name}: no report from this reviewer, owed for ${o.path}`,
+    ),
+    ...resolved(review)
+      .findings.filter((f) => !f.mark || !f.evidence)
       .map((f) => `${label(f)}: no ${f.mark ? "evidence" : "mark"}`),
   ];
 }
 
-/** What the review lacks before the PR can be handed off. */
-export function unfinished(review: Review, owed: Owed[]) {
-  const later = (f: Finding) => review.passes.slice(f.pass).some((p) => f.reviewer in p.verdicts);
+/** `sees` says whether a pass at one commit covers a fix made in another. */
+export function missingBeforeHandOff(
+  review: Review,
+  owed: Owed[],
+  sees: (pass: string, fix: string) => boolean = () => true,
+) {
+  const wrong = (f: Finding) => {
+    if (!f.outcome) return "no outcome";
+    const { kind, note } = f.outcome;
+    if (kind === "declined" && (serious(f.severity) || serious(f.grade)))
+      return "only a minor finding can be declined";
+    if (kind !== "fixed" || !serious(f.severity)) return null;
+    const again = review.passes
+      .slice(f.pass)
+      .some((p) => f.reviewer in p.verdicts && (note === "PR body" || sees(p.commit, note)));
+    return again ? null : `fixed, but ${f.reviewer} has not reviewed the fix`;
+  };
   return [
-    ...unmarked(review, owed),
-    ...review.findings.filter(open).flatMap((f) => {
-      if (!f.outcome) return [`${label(f)}: no outcome`];
-      return serious(f.severity) && f.outcome.kind === "fixed" && !later(f)
-        ? [`${label(f)}: fixed, but ${f.reviewer} has not reviewed the fix`]
-        : [];
-    }),
+    ...missingBeforeFixes(review, owed),
+    ...resolved(review)
+      .findings.filter(open)
+      .flatMap((f) => (wrong(f) ? [`${label(f)}: ${wrong(f)}`] : [])),
   ];
 }
 
-// --- Showing it
+const short = (text: string, longest: number) =>
+  text.length > longest ? `${text.slice(0, longest)}…` : text;
 
-const passVerdict = (review: Review, pass: number): Verdict =>
-  review.findings.some((f) => f.pass === pass && open(f) && serious(f.severity))
-    ? "blocking"
-    : "pass";
-
-const isPrivate = (f: Finding) =>
-  f.private ||
-  ((f.reviewer === "security" || /^\W*security\b/i.test(f.text)) &&
-    f.mark !== "Rejected" &&
-    (f.outcome?.kind !== "fixed" || /pre-?existing/i.test(f.text)));
-
-/** The short note a pass gets in the chat. */
 export function chatNote(review: Review) {
   const n = review.passes.length;
   const pass = review.passes.at(-1);
   if (!pass) return "No reviewer is owed.";
-  const found = review.findings.filter((f) => f.pass === n);
-  const count = (mark: Mark) => found.filter((f) => f.mark === mark).length;
+  const { findings } = resolved(review);
+  const found = findings.filter((f) => f.pass === n);
+  const holds = found.filter(
+    (f) => open(f) && serious(f.severity) && f.outcome?.kind !== "accepted",
+  );
   const verdicts = Object.entries(pass.verdicts).map(([name, v]) => `${name} ${v}`);
-  const holds = found.filter((f) => open(f) && serious(f.severity));
-  const hidden = review.findings.filter((f) => isPrivate(f));
+  const count = (mark: Mark) => found.filter((f) => f.mark === mark).length;
+  const hidden = findings.filter((f) => f.private && f.outcome);
   return [
-    `**Review pass ${n}: ${passVerdict(review, n)}.** ${verdicts.join(", ")}.`,
+    `**Review pass ${n}: ${holds.length ? "blocking" : "pass"}.** ${verdicts.join(", ")}.`,
     found.length
       ? `${found.length} findings: ${MARKS.map((m) => `${count(m)} ${m.toLowerCase()}`).join(", ")}.`
       : "No findings.",
-    ...holds.map((f) => `- To fix: ${label(f)}: ${f.text}`),
-    ...hidden.map((f) => `- Kept out of the PR body: ${label(f)}: ${f.text} ${f.evidence}`),
+    ...holds.map((f) => `- To fix: ${label(f)}: ${short(f.text, 120)}`),
+    ...hidden.map(
+      (f) =>
+        `- Kept out of the PR body: ${label(f)}: ${f.text} ${f.evidence}. ${f.outcome!.kind}: ${f.outcome!.note}`,
+    ),
   ].join("\n");
 }
 
-const LONGEST = 600;
-// rule: a finding quotes code, so outside code spans nothing in it may link, mention or close
-function quoted(text: string) {
-  let s = oneLine(text);
-  if (s.length > LONGEST) s = `${s.slice(0, LONGEST)}…`;
-  if ((s.match(/`/g)?.length ?? 0) % 2) s += "`";
-  return s
-    .split(/(`+[^`]*`+)/)
-    .map((part, i) =>
-      i % 2
-        ? part.replace(/<!--|-->/g, "")
-        : part.replace(/[<>@#]/g, (c) => `&#${c.charCodeAt(0)};`),
-    )
-    .join("");
+// rule: a finding quotes code from a diff anyone may write, so its text may not link, mention or close.
+// A zero-width space does that where an entity wouldn't: GitHub links names after decoding entities.
+export function quoted(text: string, longest: number) {
+  const plain = (part: string) =>
+    part
+      .replace(/[<>[\]`]/g, (c) => `&#${c.charCodeAt(0)};`)
+      .replace(/(?<!&)[@#]|:(?=\/\/)|\bGH(?=-)|\bwww(?=\.)/gi, "$&\u200b");
+  let out = "";
+  let at = 0;
+  const line = short(oneLine(text), longest);
+  for (const m of line.matchAll(/(?<!`)(`+)(?!`)(.*?[^`])\1(?!`)/g)) {
+    out += plain(line.slice(at, m.index)) + m[0].replace(/<!--|-->/g, "");
+    at = m.index + m[0].length;
+  }
+  return out + plain(line.slice(at));
 }
 
 const WITHHELD = "withheld here, shown to the user in the session";
 
-function entry(f: Finding) {
-  const secret = isPrivate(f);
-  const say = (s: string) => (secret ? WITHHELD : quoted(s));
+function entry(f: Finding, longest: number) {
+  const say = (s: string) => (f.private ? WITHHELD : quoted(s, longest));
   const head = [f.severity, f.reviewer, `pass ${f.pass}`, f.mark].join(" · ");
   return [
     `- **${f.id} · ${head}** ${say(f.text)}`,
@@ -333,15 +389,17 @@ function entry(f: Finding) {
 const START = (key: string) => `<!-- review-report ${key} -->`;
 const END = "<!-- /review-report -->";
 
-export function render(review: Review, key: string) {
+export function render(review: Review, key: string, longest = 600) {
   const n = review.passes.length;
-  const names = [...new Set(review.passes.flatMap((p) => Object.keys(p.verdicts)))];
-  const judged = review.findings.filter((f) => f.outcome?.kind !== "fixed");
-  const fixed = review.findings.filter((f) => f.outcome?.kind === "fixed");
+  const reviewers = [...new Set(review.passes.flatMap((p) => Object.keys(p.verdicts)))];
+  const { findings } = resolved(review);
+  const isFixed = (f: Finding) => f.outcome?.kind === "fixed";
+  const fixed = findings.filter(isFixed).map((f) => entry(f, longest));
+  const judged = findings.filter((f) => !isFixed(f)).map((f) => entry(f, longest));
   const head = n
     ? `**Review:** pass after ${n} ${n === 1 ? "pass" : "passes"}, last at ${review.passes[n - 1].commit.slice(0, 7)}.`
     : "**Review:** no reviewer owed.";
-  const verdicts = names.map((name) => {
+  const verdicts = reviewers.map((name) => {
     const each = review.passes.flatMap((p, i) =>
       name in p.verdicts ? [`pass ${i + 1} ${p.verdicts[name]}`] : [],
     );
@@ -349,12 +407,11 @@ export function render(review: Review, key: string) {
   });
   const parts = [START(key), head];
   if (verdicts.length) parts.push(verdicts.join("\n"));
-  if (judged.length)
-    parts.push(`Rejected, declined or accepted as is:\n\n${judged.map(entry).join("\n")}`);
+  if (judged.length) parts.push(`Rejected, declined or accepted as is:\n\n${judged.join("\n")}`);
   if (fixed.length)
     parts.push(
       `<details><summary>Fixed: ${fixed.length}</summary>`,
-      fixed.map(entry).join("\n"),
+      fixed.join("\n"),
       "</details>",
     );
   return [...parts, END].join("\n\n");
@@ -362,80 +419,87 @@ export function render(review: Review, key: string) {
 
 const BLOCK = /<!-- review-report (\S+) -->[\s\S]*?<!-- \/review-report -->/g;
 
-/** Puts the report in a PR body: over the same branch's last one, else above the session link. */
 export function place(body: string, report: string) {
   const key = report.match(/^<!-- review-report (\S+) -->/)![1];
   const old = [...body.matchAll(BLOCK)].find((m) => m[1] === key);
   if (old) return body.replace(old[0], () => report);
-  const link = [...body.matchAll(/^https:\/\/claude\.ai\/code\/session_\w+/gm)].at(-1);
-  const at = link ? link.index : body.length;
+  const foot = [
+    ...body.matchAll(
+      /^(?:🤖 Generated with [^\n]*\n\s*)?https:\/\/claude\.ai\/code\/session_\w+/gmu,
+    ),
+  ].at(-1);
+  const at = foot?.index ?? body.length;
   return `${body.slice(0, at).trimEnd()}\n\n${report}\n\n${body.slice(at)}`.trimEnd() + "\n";
 }
 
-// --- Checking a PR body
+const MOST = 65_536;
 
-const HEAD =
-  /^- \*\*(F\d+) · (blocking|should fix|minor) · ([\w-]+) · pass (\d+) · (Confirmed|Rejected|Unverified)\*\* (.*)$/;
-
-function checkBlock(block: string) {
-  const problems: string[] = [];
-  const passes = new Map<string, number[]>();
-  const found: { id: string; severity: Severity; by: string; pass: number; body: string[] }[] = [];
-  const marks = new Map<string, Mark>();
-  for (const line of block.split(/\r?\n/)) {
-    const verdict = line.match(/^- \*\*([\w-]+):\*\* (pass \d+ (?:blocking|pass)(?:, .*)?)$/);
-    const head = line.match(HEAD);
-    if (verdict)
-      passes.set(
-        verdict[1],
-        [...verdict[2].matchAll(/pass (\d+) (?:blocking|pass)/g)].map((m) => +m[1]),
-      );
-    else if (head) {
-      const [, id, severity, by, pass, mark, text] = head;
-      found.push({ id, severity: severity as Severity, by, pass: +pass, body: [] });
-      marks.set(id, mark as Mark);
-      if (!text.trim()) problems.push(`${id}: no description`);
-    } else if (line.startsWith("  - ") && found.length) found.at(-1)!.body.push(line);
-    else if (/^\s*- /.test(line)) problems.push(`can't read this line: ${line.slice(0, 80)}`);
+export function fit(body: string, review: Review, key: string) {
+  for (const longest of [600, 300, 150, 80]) {
+    const placed = place(body, render(review, key, longest));
+    if (placed.length <= MOST) return placed;
   }
-  for (const f of found) {
-    const field = (name: string) =>
-      f.body.map((l) => l.match(new RegExp(`^  - ${name}: (.*\\S)`))?.[1]).find(Boolean);
-    if (!field("Evidence")) problems.push(`${f.id}: no evidence for its mark`);
-    if (marks.get(f.id) === "Rejected") continue;
-    const kind = field("Outcome")?.match(/^(fixed|declined|accepted): \S/)?.[1];
-    if (!kind) problems.push(`${f.id}: no outcome`);
-    else if (serious(f.severity) && kind === "declined")
-      problems.push(`${f.id}: ${f.severity}, so it can't be declined`);
-    else if (serious(f.severity) && kind === "fixed") {
-      if (!passes.get(f.by)?.some((p) => p > f.pass))
-        problems.push(`${f.id}: fixed, but ${f.by} has no later verdict`);
-    }
-  }
-  return { problems, reviewers: [...passes.keys()] };
+  return null;
 }
 
-/** What a PR body lacks before the PR may land. Empty: it is complete, not that it is honest. */
+const HEAD = new RegExp(
+  `^- \\*\\*(F\\d+) · (${SEVERITIES.join("|")}) · ([\\w-]+) · pass (\\d+) · (${MARKS.join("|")})\\*\\* (.*\\S)`,
+);
+
+function parseBlock(block: string) {
+  const unread: string[] = [];
+  const review: Review = { passes: [], findings: [] };
+  for (const line of block.split("\n")) {
+    const reviewer = line.match(/^- \*\*([\w-]+):\*\* (pass \d+ (?:blocking|pass)(?:, .*)?)$/);
+    const head = line.match(HEAD);
+    const field = line.match(/^  - (Evidence|Outcome): (.*\S)/);
+    const last = review.findings.at(-1);
+    if (reviewer) {
+      for (const [, n, verdict] of reviewer[2].matchAll(/pass (\d+) (blocking|pass)/g)) {
+        while (review.passes.length < +n && review.passes.length < 1000)
+          review.passes.push({ commit: "", verdicts: {} });
+        const pass = review.passes[+n - 1];
+        if (pass) pass.verdicts[reviewer[1]] = verdict as Verdict;
+      }
+    } else if (head) {
+      const [, id, severity, by, pass, mark, text] = head;
+      review.findings.push({
+        id,
+        severity: severity as Severity,
+        reviewer: by,
+        pass: +pass,
+        mark: mark as Mark,
+        text,
+      });
+    } else if (field && last) {
+      const [, name, value] = field;
+      const outcome = value.match(new RegExp(`^(${OUTCOMES.join("|")}): (.*)`));
+      if (name === "Evidence") last.evidence = value;
+      else if (outcome) last.outcome = { kind: outcome[1] as Outcome, note: outcome[2] };
+    } else if (/^\s*- /.test(line)) unread.push(`can't read this line: ${line.slice(0, 80)}`);
+  }
+  return { review, unread };
+}
+
 export function checkBody(text: string, owed: Owed[], config: Config) {
   const body = text.replace(/\r\n/g, "\n");
-  const blocks = [...body.matchAll(BLOCK)].map((m) => checkBlock(m[0]));
+  const blocks = [...body.matchAll(BLOCK)].map((m) => parseBlock(m[0]));
   const rest = body.replace(BLOCK, "");
-  const problems = blocks.flatMap((b) => b.problems);
-  if (!blocks.length)
-    problems.push(
-      "no review report: run review-report.mts report, as the review skill's step 5 says",
-    );
-  const has = blocks.flatMap((b) => b.reviewers);
-  for (const o of owed)
-    if (blocks.length && o.kind === "review" && !has.includes(o.name))
-      problems.push(`${o.name}: no verdict, owed for ${o.path}`);
+  const problems = blocks.flatMap((b) => [...b.unread, ...missingBeforeHandOff(b.review, [])]);
+  if (blocks.length) {
+    const passes = blocks.flatMap((b) => b.review.passes);
+    problems.push(...missingBeforeFixes({ passes, findings: [] }, owed));
+  } else problems.push("no review report: run review-report.mts report");
   if (!/\*\*Proof:\*\*\s*(?!\*\*\w+:\*\*)\S/.test(rest)) problems.push("no **Proof:**");
   const want = tier(owed, config);
-  const said = rest.match(/\*\*Tier:\*\*\s*(auto|look|go-ahead)\b([\s\S]*?)(?=\n\s*\n|$)/i);
+  const said = rest.match(
+    new RegExp(`\\*\\*Tier:\\*\\*\\s*(${TIERS.join("|")})\\b([\\s\\S]*?)(?=\\n\\s*\\n|$)`, "i"),
+  );
+  const claimed = TIERS.findIndex((t) => t === said?.[1].toLowerCase());
   if (!said) problems.push(`no **Tier:**, which is ${want}`);
-  else if (TIERS.indexOf(said[1].toLowerCase()) < TIERS.indexOf(want))
+  else if (claimed < TIERS.indexOf(want))
     problems.push(`**Tier:** says ${said[1]}, but the changed paths make it ${want}`);
-  else if (said[1].toLowerCase() !== "auto" && !/["“][^"”]+["”]/.test(said[2]))
+  else if (claimed > 0 && !/["“][^"”]+["”]/.test(said[2]))
     problems.push(`**Tier:** ${said[1]} needs the user's words, in quotes`);
   return problems;
 }
@@ -445,22 +509,12 @@ type Pull = { body: string | null; draft: boolean; labels: { name: string }[] };
 export const handedOff = (pull: Pull, config: Pick<Config, "captain">) =>
   pull.labels.some((l) => l.name === "ready-to-ship") || (!config.captain && !pull.draft);
 
-// --- Commands
-
 const USAGE = `usage: node .claude/skills/review/review-report.mts
   collect [--from <file>...]   take in the new reports, then say what is missing or the pass's note
   note <notes.json>            add marks and outcomes, then the same
   report <body file>           put the finished report in the PR body file
   check <body file>            check a PR body file against the checked-out branch
   ci                           check the live PR of a pull_request workflow run`;
-
-const readFrom = (root: string) => (p: string) => {
-  try {
-    return readFileSync(join(root, p), "utf8");
-  } catch {
-    return null;
-  }
-};
 
 function say(problems: string[], ok: string, bad: string) {
   if (!problems.length) return console.log(ok);
@@ -490,13 +544,13 @@ async function ci(config: Config) {
     files.push(...got.flatMap((f) => [f.filename, f.previous_filename ?? f.filename]));
     if (got.length < 100) break;
   }
-  const owed = owedFor(loadRules(), files, readFrom(process.cwd()));
+  const owed = owedFor(loadRules(), files, reader(process.cwd()));
   say(checkBody(pull.body ?? "", owed, config), "The PR body is complete.", "The PR body lacks");
 }
 
 function local(command: string, args: string[], config: Config) {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  const owed = owedFor(loadRules(), changedFiles(root), readFrom(root));
+  const owed = owedFor(loadRules(), changedFiles(root), reader(root));
   if (command === "check")
     return say(
       checkBody(readFileSync(args[0], "utf8"), owed, config),
@@ -513,45 +567,50 @@ function local(command: string, args: string[], config: Config) {
   const review = (store.reviews[key] ??= { passes: [], findings: [] });
   const head = git(root, "rev-parse", "HEAD");
   let problems: string[] = [];
+  const isAncestorOf = (commit: string, sha: string) =>
+    /^[0-9a-f]{7,40}$/.test(sha) && git(root, "merge-base", sha, commit).startsWith(sha);
 
   if (command === "report") {
-    const body = readFileSync(args[0], "utf8");
-    const missing = unfinished(review, owed);
-    if (!missing.length) writeFileSync(args[0], place(body, render(review, key)));
+    const missing = missingBeforeHandOff(review, owed, isAncestorOf);
+    const body = missing.length ? null : fit(readFileSync(args[0], "utf8"), review, key);
+    if (body) writeFileSync(args[0], body);
+    else if (!missing.length)
+      missing.push(`room: the PR body would pass GitHub's ${MOST} characters`);
     return say(missing, `Wrote the report to ${args[0]}.`, "Not written; the review lacks");
   }
   if (command === "note") {
-    const isCommit = (sha: string) =>
-      /^[0-9a-f]{7,40}$/.test(sha) && git(root, "merge-base", sha, "HEAD").startsWith(sha);
-    problems = addNotes(review, JSON.parse(readFileSync(args[0], "utf8")), config, isCommit);
+    const isFix = (sha: string, found: string) =>
+      isAncestorOf(head, sha) && !isAncestorOf(found, sha);
+    problems = addNotes(review, JSON.parse(readFileSync(args[0], "utf8")), config, isFix);
   } else if (args[0] === "--from") {
     problems = addReports(
       review,
       head,
-      args.slice(1).map((f) => [readFileSync(f, "utf8")]),
+      args.slice(1).map((f) => {
+        const text = readFileSync(f, "utf8");
+        return { kind: parseSettled(text).length ? "verifier" : "reviewer", texts: [text] };
+      }),
     );
   } else {
     const fresh = subagents(process.env.CLAUDE_CODE_SESSION_ID).map((s) => ({
       ...s,
       texts: s.texts.slice(store.read[s.file] ?? 0),
     }));
-    const mine = fresh.filter((s) => s.prompt.includes(root));
-    problems = addReports(
-      review,
-      head,
-      mine.map((s) => s.texts),
-    );
-    const others = fresh.filter(
-      (s) => !mine.includes(s) && s.texts.some((t) => parseSection(t) || parseSettled(t).length),
-    );
-    if (others.length && unmarked(review, owed).some((p) => p.includes("no report")))
+    const mine = fresh.filter((s) => names(s.prompt, root));
+    problems = addReports(review, head, mine);
+    const others = fresh.filter((s) => !mine.includes(s) && s.texts.length);
+    if (others.length && missingReviewers(review, owed).length)
       problems.push(`${others.length} reports left out: their task doesn't name ${root}`);
     for (const s of mine) store.read[s.file] = (store.read[s.file] ?? 0) + s.texts.length;
   }
   writeFileSync(file, JSON.stringify(store, null, 2));
-  const todo = review.findings.filter((f) => !f.mark);
+  const todo = review.findings.filter((f) => !f.mark && !f.same);
   if (todo.length) console.log(todo.map((f) => `${label(f)}: ${f.text}`).join("\n\n"));
-  say([...problems, ...unmarked(review, owed)], chatNote(review), "Before this pass is done");
+  say(
+    [...problems, ...missingBeforeFixes(review, owed)],
+    chatNote(review),
+    "Before this pass is done",
+  );
 }
 
 async function main() {

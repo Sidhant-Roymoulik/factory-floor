@@ -56,7 +56,7 @@ it, so it stays the same when the step moves or its heading is reworded.
 
 `show-reports` is broken only by a pass whose printed note ("Record your marks" in the `review`
 skill) never reached the chat before its fixes, or by a hand-off whose PR body lacks the script's
-report. A run whose project last synced before the script existed is scored by the skill it had.
+report. A run whose project has no `review-report.mts` is scored by its own copy of the skill.
 
 For a step with no name here, such as one in `release-captain` or a project's own skill, use a short
 slug of what the step does, e.g. `skipped-step:release-captain:confirm-prod`, never a number. When

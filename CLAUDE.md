@@ -13,18 +13,18 @@ copies the factory into it.
 
 ## Layout
 
-| Path                           | What it is                                                                                                |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `files/`                       | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
-| `hooks.json`                   | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
-| `cloud-setup.sh`               | The hook wiring for a cloud environment's setup script ("Cloud sessions").                                |
-| `sync.ts`                      | Copies `files/` into a project, merges the hooks and sets `autoCompactWindow`.                            |
-| `action.yml`                   | The CI check a project pins: `sync.ts --check` from that release.                                         |
-| `review-report.yml`            | In `.github/workflows/`: the CI check of a PR's review report, which a project copies.                    |
-| `*.test.ts`                    | `npm test`: Node's test runner.                                                                           |
-| `tsconfig.json`, `.prettierrc` | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100).          |
-| `telemetry/`                   | Optional collector and dashboard for your own sessions; never synced.                                     |
-| `improve/`                     | The weekly loop: failures seen in many sessions, and project rules any project wants, become factory PRs. |
+| Path                                  | What it is                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `files/`                              | The factory's files, at the paths they take in a project (`files/.claude/...`).                           |
+| `hooks.json`                          | The factory's hook wiring for a project's `.claude/settings.json`.                                        |
+| `cloud-setup.sh`                      | The hook wiring for a cloud environment's setup script ("Cloud sessions").                                |
+| `sync.ts`                             | Copies `files/` into a project, merges the hooks and sets `autoCompactWindow`.                            |
+| `action.yml`                          | The CI check a project pins: `sync.ts --check` from that release.                                         |
+| `.github/workflows/review-report.yml` | The CI check of a PR's review report, which a project copies (README, "Checking a project in CI").        |
+| `*.test.ts`                           | `npm test`: Node's test runner.                                                                           |
+| `tsconfig.json`, `.prettierrc`        | `npm run typecheck` (strict `tsc`) and `npm run format:check` (Prettier; Markdown wraps at 100).          |
+| `telemetry/`                          | Optional collector and dashboard for your own sessions; never synced.                                     |
+| `improve/`                            | The weekly loop: failures seen in many sessions, and project rules any project wants, become factory PRs. |
 
 ## Running the factory on itself
 
@@ -122,9 +122,6 @@ repository's name in its URL differs from the checkout's folder. No repository's
 - `review`, `stage-release` and `release-captain` end with a `!` command that runs
   `files/.claude/hooks/local.mts` as the skill loads, which inlines these files into the skill. The
   review skill pastes each reviewer's file into its task.
-- `.github/workflows/review-report.yml`: copied by hand from this repo, since sync writes only under
-  `.claude/`. It runs the synced `.claude/skills/review/review-report.mts`, which builds the report
-  from the subagents' transcripts and checks it by the project's own `owed.json`.
 - `.claude/factory.lock`: committed, written by sync.
 - The engines' tests: mostly in the project for now, run against its own `factory.json` and rules.
   `self.test.ts` here covers what factory-floor's own config relies on.

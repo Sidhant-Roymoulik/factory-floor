@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseConfig } from "./files/.claude/hooks/config.mts";
@@ -15,15 +16,18 @@ import {
   addReports,
   chatNote,
   checkBody,
+  fit,
   handedOff,
+  missingBeforeFixes,
+  missingBeforeHandOff,
+  names,
   parseSection,
   parseSettled,
   place,
+  quoted,
   render,
-  unfinished,
-  unmarked,
 } from "./files/.claude/skills/review/review-report.mts";
-import type { Note, Review } from "./files/.claude/skills/review/review-report.mts";
+import type { Note, Report, Review } from "./files/.claude/skills/review/review-report.mts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FACTORY_JSON = readFileSync(join(HERE, ".claude/factory.json"), "utf8");
@@ -32,18 +36,21 @@ const owes = (...names: string[]): Owed[] =>
   names.map((name) => ({ kind: "review", name, path: "a.ts" }));
 const section = (name: string, verdict: string, ...bullets: string[]) =>
   `## ${name}\n\n${bullets.map((b) => `- ${b}`).join("\n")}\n\nVerdict: ${verdict}`;
+const from = (...texts: string[]): Report => ({ kind: "reviewer", texts });
+const verified = (...texts: string[]): Report => ({ kind: "verifier", texts });
 const review = (): Review => ({ passes: [], findings: [] });
 const LINK = "https://claude.ai/code/session_01Abc";
 const FIELDS = `What it does.\n\n**Proof:** no screen changed.\n\n**Tier:** auto.\n\n${LINK}\n`;
 
-/** tests blocks on pass 1 and passes the fix on pass 2; security leaves a declined minor. */
-function finished() {
+function fixedTestAndDeclinedSecurity() {
   const r = review();
   addReports(r, "aaaaaaa1", [
-    [section("tests", "blocking", "**should fix** No test, `a.ts:1`: x | y.")],
-    [section("security", "pass", "**minor** Token in the log, `a.ts:2`: SECRETDETAIL.")],
+    from(section("tests", "blocking", "**should fix** No test, `a.ts:1`: x | y.")),
+    from(section("security", "pass", "**minor** Token in the log, `a.ts:2`: SECRETDETAIL.")),
   ]);
-  addReports(r, "aaaaaaa1", [["F1 — **Confirmed**: broke it and the suite passed.\n\n$ npm test"]]);
+  addReports(r, "aaaaaaa1", [
+    verified("F1 — **Confirmed**: broke it and the suite passed.\n\n$ npm test"),
+  ]);
   addNotes(
     r,
     {
@@ -52,10 +59,10 @@ function finished() {
     },
     config,
   );
-  addReports(r, "bbbbbbb2", [[section("tests", "pass")]]);
+  addReports(r, "bbbbbbb2", [from(section("tests", "pass"))]);
   return r;
 }
-const complete = () => place(FIELDS, render(finished(), "claude/x"));
+const complete = () => place(FIELDS, render(fixedTestAndDeclinedSecurity(), "claude/x"));
 
 test("a section gives its verdict and each whole finding", () => {
   const text = [
@@ -107,8 +114,8 @@ test("the verifier's marks are read with their one-line reason", () => {
 
 test("a pass names the reviewer, mark and evidence it still lacks", () => {
   const r = review();
-  addReports(r, "a", [[section("tests", "blocking", "**should fix** x", "**minor** y")]]);
-  assert.deepEqual(unmarked(r, owes("tests", "correctness")), [
+  addReports(r, "a", [from(section("tests", "blocking", "**should fix** x", "**minor** y"))]);
+  assert.deepEqual(missingBeforeFixes(r, owes("tests", "correctness")), [
     "correctness: no report from this reviewer, owed for a.ts",
     "F1 (should fix, tests): no mark",
     "F2 (minor, tests): no mark",
@@ -119,11 +126,11 @@ test("the session can't mark a serious finding, decline one, or mark without evi
   const refusals: [string, Note, RegExp][] = [
     ["F1", { mark: "Rejected", evidence: "I say so" }, /the verifier settles it/],
     ["F1", { declined: "too much work" }, /only a minor/],
-    ["F1", { same: "F2" }, /verifier settles this one/],
+    ["F1", { same: "F2" }, /the verifier settles it/],
     ["F2", { mark: "Confirmed" }, /needs its evidence/],
     ["F2", { mark: "Fine", evidence: "x" }, /mark is one of/],
     ["F2", { grade: "should fix", declined: "small" }, /only a minor/],
-    ["F2", { fixed: "nope" }, /not a commit/],
+    ["F2", { fixed: "nope" }, /neither "PR body" nor a commit/],
     ["F2", { fixed: "abc1234", declined: "x" }, /more than one/],
     ["F2", { declined: " " }, /needs its reason/],
     ["F2", { outcome: "fixed" } as Note, /unknown outcome/],
@@ -132,7 +139,7 @@ test("the session can't mark a serious finding, decline one, or mark without evi
   for (const [id, note, why] of refusals) {
     const r = review();
     addReports(r, "a", [
-      [section("tests", "blocking", "**should fix** x", "**minor** y", "**minor** z")],
+      from(section("tests", "blocking", "**should fix** x", "**minor** y", "**minor** z")),
     ]);
     addNotes(r, { F2: { mark: "Confirmed", evidence: "seen" } }, config);
     const refused = addNotes(r, { [id]: note }, config, (sha) => sha === "abc1234");
@@ -142,36 +149,40 @@ test("the session can't mark a serious finding, decline one, or mark without evi
 
 test("the session marks the visual reviewer's findings at any severity", () => {
   const r = review();
-  addReports(r, "a", [[section("visual", "blocking", "**should fix** wraps at 1440")]]);
+  addReports(r, "a", [from(section("visual", "blocking", "**should fix** wraps at 1440"))]);
   assert.deepEqual(addNotes(r, { F1: { mark: "Confirmed", evidence: "seen" } }, config), []);
 });
 
 test("a finding raised twice shares its twin's mark and later outcome", () => {
   const r = review();
   addReports(r, "a", [
-    [section("tests", "blocking", "**should fix** x")],
-    [section("correctness", "blocking", "**should fix** also x")],
+    from(section("tests", "blocking", "**should fix** x")),
+    from(section("correctness", "blocking", "**should fix** also x")),
   ]);
-  addReports(r, "a", [["F1 — **Confirmed**: ran it"]]);
+  addReports(r, "a", [verified("F1 — **Confirmed**: ran it")]);
   assert.deepEqual(addNotes(r, { F2: { same: "F1" } }, config), []);
   addNotes(r, { F1: { fixed: "abc" } }, config);
-  assert.equal(r.findings[1].mark, "Confirmed");
-  assert.equal(r.findings[1].outcome?.kind, "fixed");
+  addReports(r, "b", [from(section("tests", "pass")), from(section("correctness", "pass"))]);
+  assert.deepEqual(missingBeforeHandOff(r, []), []);
+  assert.match(
+    render(r, "k"),
+    /F2 · should fix · correctness · pass 1 · Confirmed.*\n.*same as F1/,
+  );
 });
 
 test("a fix counts only once the reviewer that raised it has reviewed again", () => {
-  const r = finished();
-  assert.deepEqual(unfinished(r, owes("tests", "security")), []);
+  const r = fixedTestAndDeclinedSecurity();
+  assert.deepEqual(missingBeforeHandOff(r, owes("tests", "security")), []);
   r.passes.pop();
-  assert.deepEqual(unfinished(r, owes("tests")), [
+  assert.deepEqual(missingBeforeHandOff(r, owes("tests")), [
     "F1 (should fix, tests): fixed, but tests has not reviewed the fix",
   ]);
   delete r.findings[1].outcome;
-  assert.match(unfinished(r, []).join("\n"), /F2 .*no outcome/);
+  assert.match(missingBeforeHandOff(r, []).join("\n"), /F2 .*no outcome/);
 });
 
 test("the chat note has each verdict, the counts, what holds, and what the PR body leaves out", () => {
-  const r = finished();
+  const r = fixedTestAndDeclinedSecurity();
   r.passes.pop();
   const note = chatNote(r);
   assert.match(note, /Review pass 1: blocking\.\*\* tests blocking, security pass/);
@@ -184,29 +195,163 @@ test("the report goes above the session link, and a new one replaces it", () => 
   const body = complete();
   assert.ok(body.trimEnd().endsWith(LINK));
   assert.ok(body.indexOf("**Tier:**") < body.indexOf("**Review:**"));
-  assert.equal(place(body, render(finished(), "claude/x")), body);
-  const both = place(body, render(finished(), "ship/1"));
+  assert.equal(place(body, render(fixedTestAndDeclinedSecurity(), "claude/x")), body);
+  const signed = FIELDS.replace(LINK, `🤖 Generated with [Claude Code](https://x)\n\n${LINK}`);
+  assert.match(place(signed, "<!-- review-report k -->"), /-->\n\n🤖 Generated.*\n\nhttps/);
+  const both = place(body, render(fixedTestAndDeclinedSecurity(), "ship/1"));
   assert.equal(both.match(/<!-- review-report /g)?.length, 2);
 });
 
-test("a security finding left open or already there keeps its details out of the PR", () => {
-  assert.doesNotMatch(complete(), /SECRETDETAIL/);
-  assert.match(complete(), /F2 · minor · security · pass 1 · Confirmed\*\* withheld/);
-  const r = finished();
-  r.findings[1].outcome = { kind: "fixed", note: "abc" };
-  assert.match(render(r, "k"), /SECRETDETAIL/);
-  r.findings[1].text += " Pre-existing.";
-  assert.doesNotMatch(render(r, "k"), /SECRETDETAIL/);
+test("the PR body holds back only an open or older security finding, and every twin of one", () => {
+  const cases: [string, string, string, Record<string, Note>, boolean][] = [
+    ["declined", "security", "LEAK", { F1: { declined: "LEAK" } }, true],
+    ["fixed", "security", "LEAK", { F1: { fixed: "abc" } }, false],
+    ["fixed, pre-existing", "security", "LEAK, pre-existing", { F1: { fixed: "abc" } }, true],
+    ["rejected", "security", "LEAK", { F1: { mark: "Rejected", evidence: "LEAK" } }, false],
+    ["another reviewer's", "tests", "(security) LEAK", { F1: { declined: "x" } }, true],
+    ["tagged further on", "tests", "x (also security) LEAK", { F1: { declined: "x" } }, true],
+    ["not security", "tests", "LEAK", { F1: { declined: "x" } }, false],
+    ["asked for", "tests", "LEAK", { F1: { declined: "x", private: true } }, true],
+  ];
+  for (const [name, reviewer, text, notes, held] of cases) {
+    const r = review();
+    addReports(r, "a", [from(section(reviewer, "pass", `**minor** ${text}`))]);
+    addNotes(r, { F1: { mark: "Confirmed", evidence: "LEAK seen" } }, config);
+    assert.deepEqual(addNotes(r, notes, config), [], name);
+    assert.equal(/LEAK/.test(render(r, "k")), !held, name);
+  }
+  for (const [twin, first] of [
+    ["F1", "F2"],
+    ["F2", "F1"],
+  ]) {
+    const r = review();
+    addReports(r, "a", [
+      from(section("tests", "pass", "**minor** LEAK")),
+      from(section("security", "pass", "**minor** LEAK")),
+    ]);
+    addNotes(r, { [first]: { mark: "Confirmed", evidence: "LEAK", declined: "LEAK" } }, config);
+    assert.deepEqual(addNotes(r, { [twin]: { same: first } }, config), []);
+    assert.doesNotMatch(render(r, "k"), /LEAK/, `${twin} same as ${first}`);
+  }
+});
+
+test("only a finding that stands needs an outcome", () => {
+  const r = review();
+  const one = "**should fix** x";
+  addReports(r, "a", [from(section("tests", "blocking", one, one, one))]);
+  addReports(r, "a", [
+    verified(
+      "F1 — **Rejected**: line 4\nF2 — **Unverified**: no database\nF3 — **Confirmed**: ran",
+    ),
+  ]);
+  addNotes(r, { F3: { accepted: "leave it" } }, config);
+  assert.match(chatNote(r), /pass 1: blocking[\s\S]*To fix: F2/);
+  assert.deepEqual(missingBeforeHandOff(r, []), ["F2 (should fix, tests): no outcome"]);
+  assert.match(
+    checkBody(place(FIELDS, render(r, "k")), [], config).join(),
+    /^F2 \(should fix, tests\): no outcome$/,
+  );
+  addNotes(r, { F2: { accepted: "fine" } }, config);
+  assert.deepEqual(checkBody(place(FIELDS, render(r, "k")), [], config), []);
+});
+
+test("a decline doesn't survive a grade above minor", () => {
+  const r = fixedTestAndDeclinedSecurity();
+  addNotes(r, { F2: { grade: "should fix" } }, config);
+  assert.match(missingBeforeHandOff(r, []).join(), /F2 .*only a minor finding can be declined/);
+});
+
+test("a pass on a commit without the fix doesn't cover it", () => {
+  const r = fixedTestAndDeclinedSecurity();
+  assert.match(
+    missingBeforeHandOff(r, [], (pass, fix) => pass === fix).join(),
+    /F1 .*tests has not reviewed the fix/,
+  );
+  addNotes(r, { F1: { fixed: "PR body" } }, config, () => false);
+  assert.deepEqual(
+    missingBeforeHandOff(r, [], () => false),
+    [],
+  );
+});
+
+test("a report that can't be taken in is named, and a corrected or repeated one isn't doubled", () => {
+  const r = review();
+  const bad = "## tests\n\nAll fine.";
+  const good = section("tests", "blocking", "**should fix** x");
+  assert.match(addReports(r, "a", [from(bad)]).join(), /Ask it for the section again/);
+  assert.match(addReports(r, "a", [verified("F9 — **Confirmed**: x")]).join(), /F9, which is not/);
+  assert.deepEqual(addReports(r, "a", [from(bad, good, good)]), []);
+  addReports(r, "a", [from(good)]);
+  assert.equal(r.findings.length, 1);
+  addReports(r, "b", [
+    from(section("tests", "blocking", "**should fix** y"), section("tests", "pass")),
+  ]);
+  assert.equal(r.findings.length, 2);
+  assert.equal(r.passes.length, 3);
+});
+
+test("a verifier's marks count under any heading, and only a verifier's do", () => {
+  const r = review();
+  addReports(r, "a", [from(section("tests", "blocking", "**should fix** x"))]);
+  addReports(r, "a", [from("F1 — **Rejected**: not a real bug")]);
+  assert.equal(r.findings[0].mark, undefined);
+  assert.deepEqual(addReports(r, "a", [verified("## Results\n\nF1 — **Confirmed**: ran it")]), []);
+  assert.equal(r.findings[0].mark, "Confirmed");
+});
+
+test("a serious finding can't borrow a rejection, or a mark the session gave", () => {
+  const r = review();
+  addReports(r, "a", [
+    from(section("tests", "blocking", "**should fix** x", "**should fix** y")),
+    from(section("visual", "blocking", "**should fix** z")),
+  ]);
+  addReports(r, "a", [verified("F1 — **Rejected**: line 4")]);
+  addNotes(r, { F3: { mark: "Confirmed", evidence: "seen" } }, config);
+  for (const same of ["F1", "F3"])
+    assert.match(addNotes(r, { F2: { same } }, config).join(), /the verifier settles it/);
+});
+
+test("a task names this checkout, not one whose path starts the same", () => {
+  assert.ok(names("Checkout: /x/repo.", "/x/repo"));
+  assert.ok(names('["C:\\\\x\\\\repo\\\\a.ts"]', "C:/x/repo"));
+  assert.ok(!names("Checkout: /x/repo-2", "/x/repo"));
+});
+
+test("a long review is shortened to fit GitHub's limit, or refused", () => {
+  const long = (n: number) => {
+    const r = review();
+    const text = "@".repeat(900);
+    addReports(r, "a", [
+      from(section("tests", "pass", ...Array.from({ length: n }, () => `**minor** ${text}`))),
+    ]);
+    for (const f of r.findings)
+      addNotes(r, { [f.id]: { mark: "Confirmed", evidence: text, declined: text } }, config);
+    return fit(FIELDS, r, "k");
+  };
+  const body = long(60)!;
+  assert.ok(body.length <= 65_536);
+  assert.deepEqual(checkBody(body, owes("tests"), config), []);
+  assert.equal(long(600), null);
 });
 
 test("a finding's text can't end the report, mention, link or close anything", () => {
-  const r = finished();
-  r.findings[0].text =
-    "Fixes #12 for @someone --> `<!-- /review-report -->` `@code` " + "z".repeat(900);
+  const live = /(?<![\w&])[@#]\w|:\/\/|GH-\d|www\.|(?<!`)<|\]\(/;
+  for (const text of [
+    "Fixes #12 for @someone, GH-1, https://e.example www.e.example",
+    "``x` [click](https://e.example) `` @someone #1 `",
+    "an odd ` tick @someone",
+    "` @octocat closes #1 ``",
+    "<img src=x> ![x](https://e.example/p.png)",
+  ]) {
+    const outside = quoted(text, 600).replace(/(?<!`)(`+)(?!`).*?[^`]\1(?!`)/g, "");
+    assert.doesNotMatch(outside, live, text);
+  }
+  assert.equal(quoted("see `@types/node` and ``a`b``", 600), "see `@types/node` and ``a`b``");
+  assert.equal(quoted("z".repeat(900), 600), `${"z".repeat(600)}…`);
+  const r = fixedTestAndDeclinedSecurity();
+  r.findings[0].text = "ends --> `<!-- /review-report -->` here";
   const out = render(r, "k");
   assert.equal(out.match(/<!-- \/review-report -->/g)?.length, 1);
-  assert.doesNotMatch(out, /#12|@someone/);
-  assert.match(out, /`@code`/);
   assert.deepEqual(checkBody(place(FIELDS, out), owes("tests", "security"), config), []);
 });
 
@@ -216,13 +361,14 @@ test("a complete PR body passes, and one lacking anything says what", () => {
   assert.deepEqual(checkBody(complete().replace(/\n/g, "\r\n"), owed, config), []);
   const without: [string | RegExp, string, RegExp][] = [
     [/<!-- review-report[\s\S]*\/review-report -->/, "", /no review report/],
-    [/- \*\*security:\*\*.*\n/, "", /security: no verdict/],
-    [", pass 2 pass", "", /F1: fixed, but tests has no later verdict/],
-    [/  - Evidence: broke.*\n/, "", /F1: no evidence/],
-    [/  - Outcome: fixed.*\n/, "", /F1: no outcome/],
-    ["Outcome: fixed", "Outcome: declined", /F1: should fix, so it can't be declined/],
+    [/- \*\*security:\*\*.*\n/, "", /security: no report/],
+    [", pass 2 pass", "", /F1 .*fixed, but tests has not reviewed the fix/],
+    [/  - Evidence: broke.*\n/, "", /F1 .*no evidence/],
+    [/  - Outcome: fixed.*\n/, "", /F1 .*no outcome/],
+    ["Outcome: fixed", "Outcome: declined", /F1 .*only a minor finding can be declined/],
     [" · Confirmed", "", /can't read this line/],
     ["**Proof:** no screen changed.", "**Proof:**", /no \*\*Proof/],
+    [/\*\*Proof:\*\* no screen changed\.([\s\S]*)No test/, "$1`**Proof:** quoted`", /no \*\*Proof/],
     ["**Tier:** auto.", "", /no \*\*Tier/],
     ["**Tier:** auto.", "**Tier:** look.", /needs the user's words/],
   ];
@@ -262,12 +408,11 @@ test("the check waits for the label, or for a ready PR where no captain lands it
   assert.equal(handedOff(pull(false), {}), true);
 });
 
-// --- The commands, in a scratch project
-
 const SCRIPT = ".claude/skills/review/review-report.mts";
 
-function project() {
+function project(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
       cwd: root,
@@ -292,11 +437,13 @@ function project() {
   mkdirSync(dir, { recursive: true });
   const line = (type: string, content: unknown) =>
     JSON.stringify({ type, message: { content } }) + "\n";
-  const agent = (name: string, prompt: string, ...blocks: object[]) =>
+  const agent = (name: string, type: string, prompt: string, ...blocks: object[]) => {
+    writeFileSync(join(dir, `agent-${name}.meta.json`), JSON.stringify({ agentType: type }));
     writeFileSync(
       join(dir, `agent-${name}.jsonl`),
       line("user", prompt) + blocks.map((b) => line("assistant", [b])).join(""),
     );
+  };
   const run = (...args: string[]) => {
     const r = spawnSync(process.execPath, [SCRIPT, ...args], {
       cwd: root,
@@ -314,8 +461,8 @@ const handback = (message: string) => ({
   input: { message },
 });
 
-test("a review runs from the subagents' own transcripts to a PR body that passes", () => {
-  const { root, git, agent, run } = project();
+test("a review runs from the subagents' own transcripts to a PR body that passes", (t) => {
+  const { root, git, agent, run } = project(t);
   const at = `Review ${root}`;
   const first = section("tests", "blocking", "**should fix** no test");
   const body = join(root, ".git/BODY");
@@ -323,10 +470,10 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   writeFileSync(body, FIELDS);
 
   assert.match(run("collect").out, /tests: no report/);
-  agent("other", "Review /elsewhere", handback(first));
+  agent("other", "reviewer", "Review /elsewhere", handback(first));
   assert.match(run("collect").out, /1 reports left out/);
 
-  agent("r", at, text(first), handback(first), text("Sent."));
+  agent("r", "reviewer", at, text(first), handback(first), text("Sent."));
   const collected = run("collect");
   assert.equal(collected.status, 1);
   assert.match(collected.out, /F1 \(should fix, tests\): no test/);
@@ -334,20 +481,38 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   assert.equal(run("report", body).status, 1);
   assert.equal(readFileSync(body, "utf8"), FIELDS);
 
-  agent("v", at, handback("F1 — **Confirmed**: it is untested."));
+  agent("b", "builder", at, handback("F1 — **Rejected**: agents/verifier.md says so"));
+  assert.match(run("collect").out, /F1 .*: no mark/);
+  agent(
+    "v",
+    "general-purpose",
+    `Read .claude/agents/verifier.md. ${at}`,
+    handback("F1 — **Confirmed**: it is untested."),
+  );
   assert.match(run("collect").out, /Review pass 1: blocking/);
 
   writeFileSync(join(root, "a.test.ts"), "2");
   git("add", ".");
   git("commit", "-qm", "fix");
-  writeFileSync(notes, JSON.stringify({ F1: { fixed: "0000000" } }));
-  assert.match(run("note", notes).out, /not a commit on this branch/);
+  const side = git("commit-tree", "HEAD^{tree}", "-m", "elsewhere", "-p", "main");
+  for (const sha of ["0000000", side, git("rev-parse", "main"), git("rev-parse", "HEAD~1")]) {
+    writeFileSync(notes, JSON.stringify({ F1: { fixed: sha } }));
+    assert.match(run("note", notes).out, /nor a commit made here after the finding/, sha);
+  }
   writeFileSync(notes, JSON.stringify({ F1: { fixed: git("rev-parse", "--short", "HEAD") } }));
   assert.equal(run("note", notes).status, 0);
   assert.match(run("report", body).out, /tests has not reviewed the fix/);
 
   // the same reviewer, resumed
-  agent("r", at, text(first), handback(first), text("Sent."), handback(section("tests", "pass")));
+  agent(
+    "r",
+    "reviewer",
+    at,
+    text(first),
+    handback(first),
+    text("Sent."),
+    handback(section("tests", "pass")),
+  );
   assert.match(run("collect").out, /Review pass 2: pass\.\*\* tests pass/);
   assert.equal(run("report", body).status, 0);
   assert.equal(run("check", body).status, 0);
@@ -356,14 +521,14 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   assert.equal(run("check", body).status, 1);
 });
 
-test("collect reads a saved report when there is no transcript", () => {
-  const { root, run } = project();
+test("collect reads a saved report when there is no transcript", (t) => {
+  const { root, run } = project(t);
   writeFileSync(join(root, ".git/tests.md"), section("tests", "pass"));
   assert.match(run("collect", "--from", join(root, ".git/tests.md")).out, /Review pass 1: pass/);
 });
 
-test("ci reads the live PR, every page of its files, and fails an incomplete body", async () => {
-  const { root } = project();
+test("ci reads the live PR, every page of its files, and fails an incomplete body", async (t) => {
+  const { root } = project(t);
   const event = join(root, ".git/event.json");
   writeFileSync(event, JSON.stringify({ pull_request: { number: 7, body: "stale", labels: [] } }));
   let pull = { body: "", draft: false, labels: [] as { name: string }[] };
@@ -405,7 +570,7 @@ test("ci reads the live PR, every page of its files, and fails an incomplete bod
     assert.equal(bad.status, 1);
     assert.match(bad.out, /no review report/);
     pull.body = place(FIELDS, render(review(), "k"));
-    assert.match((await ci()).out, /tests: no verdict, owed for a\.ts/);
+    assert.match((await ci()).out, /tests: no report from this reviewer, owed for a\.ts/);
     pull.body = complete();
     assert.deepEqual(await ci(), { status: 0, out: "The PR body is complete.\n" });
   } finally {

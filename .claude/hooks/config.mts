@@ -44,7 +44,7 @@ const at = (obj: unknown, path: string): unknown =>
   path.split(".").reduce<any>((o, k) => o?.[k], obj);
 const kindOf = (v: unknown) => (Array.isArray(v) ? "array" : typeof v);
 
-const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+export const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 function compiles(pattern: string) {
   try {

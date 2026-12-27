@@ -82,7 +82,8 @@ export function owedFor(rules: Rule[], files: string[], read: Reader = () => "")
 const looks = (owed: Owed[], config: Config) =>
   owed.some((o) => config.owed.lookReviewers.includes(o.name));
 
-export const tier = (owed: Owed[], config = loadConfig()) =>
+export const TIERS = ["auto", "look", "go-ahead"] as const;
+export const tier = (owed: Owed[], config = loadConfig()): (typeof TIERS)[number] =>
   owed.some((o) => o.kind === "yes") ? "go-ahead" : looks(owed, config) ? "look" : "auto";
 
 export function describe(owed: Owed[], config = loadConfig()) {
@@ -145,7 +146,7 @@ export function changedFiles(cwd: string, branch = loadConfig().defaultBranch) {
   ];
 }
 
-const reader =
+export const reader =
   (cwd: string): Reader =>
   (p) => {
     try {
