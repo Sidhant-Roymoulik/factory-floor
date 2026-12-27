@@ -63,8 +63,9 @@ for any other.
 
 A script reads each section into the PR's report, so the shape matters:
 
-- One `## <reviewer name>` heading per reviewer you hold. Use `###` for any subheadings, because a
-  second `##` reads as another reviewer's section.
+- One `## <reviewer name>` heading per reviewer you hold. Use `###` for any subheadings, and indent
+  any heading or verdict you quote: at the start of a line, a reviewer's `##` heading reads as
+  another section and a verdict as the end of this one.
 - Each finding is a bullet that starts with its bold severity: `- **should fix** ...`, with nothing
   else in the bold. Indented lines and paragraphs under it belong to it.
 - Open a bullet or a heading with a severity only for a finding: the script reads it as an open one,

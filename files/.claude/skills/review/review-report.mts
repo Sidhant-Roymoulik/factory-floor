@@ -47,6 +47,11 @@ const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
+const REVIEWERS = ["reviewers", "../../project/reviewers"]
+  .map((dir) => fileURLToPath(new URL(dir, import.meta.url)))
+  .flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []))
+  .map((file) => file.replace(/\.md$/, ""))
+  .filter((name) => name !== "common" && !name.endsWith(".local"));
 const SHARED = ["tests", "conventions", "simplification", "documentation"];
 const SECTION = /^## ([\w-]+)[ \t]*$/;
 const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
@@ -60,16 +65,22 @@ const SETTLED = new RegExp(
 );
 const VERDICT = /^\W*Verdict:\W*(blocking|pass)\W*$/i;
 
+const givesVerdict = (line: string) => /^\S/.test(line) && VERDICT.test(line);
+
 export function parseSections(text: string): Section[] | string {
+  const before: string[] = [];
   const parts: { reviewer: string; lines: string[] }[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const name = line.match(SECTION)?.[1];
-    if (name && (!parts.length || [parts[0].reviewer, name].every((n) => SHARED.includes(n))))
-      parts.push({ reviewer: name, lines: [] });
-    else parts.at(-1)?.lines.push(line);
+    const name = line.match(SECTION)?.[1].toLowerCase();
+    if (name && REVIEWERS.includes(name)) parts.push({ reviewer: name, lines: [] });
+    else (parts.at(-1)?.lines ?? before).push(line);
   }
-  const twice = parts.find((p, i) => parts.some((q, j) => j < i && q.reviewer === p.reviewer));
-  if (twice) return `${twice.reviewer}: it has two sections`;
+  if (before.some(givesVerdict)) return "A report has a verdict under no reviewer's heading";
+  const held = parts.map((p) => p.reviewer);
+  const twice = held.find((name, i) => held.indexOf(name) < i);
+  if (twice) return `${twice}: it has two sections`;
+  const alone = held.find((name) => !SHARED.includes(name));
+  if (alone && held.length > 1) return `${alone}: its report has another reviewer's section`;
   const read = parts.map((p) => parseSection(p.reviewer, p.lines.join("\n").trim().split("\n")));
   return read.find((s) => typeof s === "string") ?? read.filter((s) => typeof s !== "string");
 }
@@ -77,7 +88,7 @@ export function parseSections(text: string): Section[] | string {
 function parseSection(reviewer: string, lines: string[]): Section | string {
   const verdict = lines.at(-1)!.match(VERDICT)?.[1].toLowerCase() as Verdict | undefined;
   if (!verdict) return `${reviewer}: its last line is not a verdict`;
-  if (lines.slice(0, -1).some((l) => /^\S/.test(l) && VERDICT.test(l)))
+  if (lines.slice(0, -1).some(givesVerdict))
     return `${reviewer}: it has a verdict before its last line`;
   const findings: Section["findings"] = [];
   let fenced = false;
