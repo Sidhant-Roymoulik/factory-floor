@@ -73,7 +73,7 @@ test("a section gives its verdict and each whole finding", () => {
     "- **minor** not a finding, in a fence",
     "  ```",
     "- **minor** (security) Second.",
-    "- **Minor finding from before:** fixed.",
+
     "",
     "### Fixed since",
     "The earlier finding is fixed.",
@@ -89,6 +89,30 @@ test("a section gives its verdict and each whole finding", () => {
   );
   assert.match(s.findings[0].text, /^First line goes on\./);
   assert.equal(s.findings[1].text, "(security) Second.");
+});
+
+test("a severity followed by any punctuation is a finding, and one that runs into prose is refused", () => {
+  const read = (line: string) =>
+    parseSection(`## tests\n\n- **blocking** a\n${line}\n\nVerdict: blocking`);
+  for (const line of [
+    "- **should fix, pre-existing** b",
+    "- **minor/pre-existing** b",
+    "- **minor.** b",
+    "- **minor:** b",
+    "- should fix - b",
+    "2. **blocking** (security) b",
+    "### should fix: b",
+  ]) {
+    const s = read(line);
+    assert.ok(s && typeof s !== "string", line);
+    assert.equal(s.findings.length, 2, line);
+    assert.match(s.findings[1].text, /b$/);
+  }
+  for (const line of ["- **Minor finding from before:** fixed.", "- should fix the sort"])
+    assert.match(String(read(line)), /may be a finding or prose/, line);
+  const heading = read("### Minor points");
+  assert.ok(heading && typeof heading !== "string");
+  assert.equal(heading.findings.length, 1);
 });
 
 test("a section with no verdict, or one its findings contradict, is refused", () => {
@@ -373,7 +397,8 @@ test("a finding's text can't end the report, mention, link or close anything", (
   assert.equal(quoted("see `@types/node` and ``a`b``", 600), "see `@types/node` and ``a`b``");
   assert.equal(quoted("z".repeat(900), 600), `${"z".repeat(600)}…`);
   const r = fixedTestAndDeclinedSecurity();
-  r.findings[0].text = "ends --> `<!-- /review-report -->` here";
+  r.findings[0].text =
+    "ends --> `<!-- /review-report -->` `<!<!---- /review-report ---->>` `<!--->`";
   const out = render(r, "k");
   assert.equal(out.match(/<!-- \/review-report -->/g)?.length, 1);
   assert.deepEqual(checkBody(place(FIELDS, out), owes("tests", "security"), config), []);
@@ -448,8 +473,9 @@ function project(t: TestContext) {
   mkdirSync(dir, { recursive: true });
   const line = (type: string, content: unknown) =>
     JSON.stringify({ type, message: { content } }) + "\n";
-  const agent = (name: string, type: string, prompt: string, ...blocks: object[]) => {
-    writeFileSync(join(dir, `agent-${name}.meta.json`), JSON.stringify({ agentType: type }));
+  const agent = (name: string, type: string | null, prompt: string, ...blocks: object[]) => {
+    if (type)
+      writeFileSync(join(dir, `agent-${name}.meta.json`), JSON.stringify({ agentType: type }));
     writeFileSync(
       join(dir, `agent-${name}.jsonl`),
       line("user", prompt) + blocks.map((b) => line("assistant", [b])).join(""),
@@ -484,7 +510,14 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   agent("other", "reviewer", "Review /elsewhere", handback(first));
   assert.match(run("collect").out, /1 reports left out/);
 
-  agent("r", "reviewer", at, text(first), handback(first), text("Sent."));
+  agent(
+    "r",
+    "general-purpose",
+    `Read .claude/agents/reviewer.md. ${at}`,
+    text(first),
+    handback(first),
+    text("Sent."),
+  );
   const collected = run("collect");
   assert.equal(collected.status, 1);
   assert.match(collected.out, /F1 \(should fix, tests\): no test/);
@@ -499,10 +532,12 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
     handback("F1 — **Rejected**: no bug"),
   );
   assert.match(run("collect").out, /F1 .*: no mark/);
+  agent("g", "general-purpose", `Fix agents/verifier.md. ${at}`, handback("F1 — **Rejected**: no"));
+  assert.match(run("collect").out, /F1 .*: no mark/);
   agent(
     "v",
-    "general-purpose",
-    `Read .claude/agents/verifier.md. ${at}`,
+    null,
+    `First read .claude/agents/verifier.md. ${at}`,
     handback("F1 — **Confirmed**: it is untested."),
   );
   assert.match(run("collect").out, /Review pass 1: blocking/);
@@ -545,6 +580,8 @@ test("a pass taken in before the fix was committed doesn't let the report throug
   };
   run("collect", "--from", file(section("tests", "blocking", "**should fix** x")));
   run("collect", "--from", file("## Results\n\nF1 — **Confirmed**: ran it"));
+  const cut = "## tests\n\nF1 — **Rejected**: fixed.";
+  assert.match(run("collect", "--from", file(cut)).out, /Ask it for the section again/);
   run("collect", "--from", file(section("tests", "pass")));
   git("commit", "-q", "--allow-empty", "-m", "fix");
   const fixed = { F1: { fixed: git("rev-parse", "HEAD") } };

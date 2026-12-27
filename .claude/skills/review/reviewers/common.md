@@ -57,8 +57,8 @@ A script reads your section into the PR's report, so the shape matters:
 
 - One `## <your reviewer name>` heading. Use `###` for any subheadings, because a second `##` reads
   as another reviewer's section.
-- Each finding is a bullet that starts with its bold severity: `- **should fix** ...`. Indented
-  lines and paragraphs under it belong to it.
+- Each finding is a bullet that starts with its bold severity: `- **should fix** ...`, with nothing
+  else in the bold. Indented lines and paragraphs under it belong to it.
 - When you confirm that an earlier finding is fixed, say so in prose or under a `###` heading, not
   in a bullet that opens with a severity, because such a bullet counts as an open finding.
 - The last line is `Verdict: blocking` if any finding is blocking or should fix, otherwise

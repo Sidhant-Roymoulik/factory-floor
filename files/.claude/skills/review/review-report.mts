@@ -48,10 +48,12 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
+const GRADED = `\\**(${SEVERITIES.join("|")})`;
 const FINDING = new RegExp(
-  `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})(?=\\*\\*|\\s*[:(—–])\\**:?\\s*`,
+  `^(?:(?:[-*]|\\d+\\.)\\s+${GRADED}(?!\\w|\\s+\\w)|#{3,}\\s+${GRADED}\\**\\s*(?=[:(—–-]))[\\s*:,./—–-]*`,
   "i",
 );
+const UNCLEAR = new RegExp(`^(?:[-*]|\\d+\\.)\\s+${GRADED}\\s+\\w`, "i");
 const SETTLED = new RegExp(
   `^[-*#\\s]*\\**(F\\d+)\\b\\**\\s*(?:—|–|-|:)+\\s*\\*\\*(${MARKS.join("|")}):?\\*\\*[\\s:.,—–-]*`,
 );
@@ -72,9 +74,11 @@ export function parseSection(text: string): Section | string | null {
   let inside = false;
   for (const line of lines.slice(0, -1)) {
     const start = fenced ? null : line.match(FINDING);
+    if (!fenced && !start && UNCLEAR.test(line))
+      return `${reviewer}: this may be a finding or prose: "${short(line, 80)}"`;
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     if (start) {
-      const severity = start[1].toLowerCase() as Severity;
+      const severity = (start[1] ?? start[2]).toLowerCase() as Severity;
       findings.push({ severity, text: line.slice(start[0].length) });
       inside = true;
     } else if (!fenced && /^(\S.*)$/.test(line) && !/^\s*(```|~~~)/.test(line)) inside = false;
@@ -128,7 +132,8 @@ function saidIn(file: string): Said | null {
   } catch {}
   // quirk(Claude Code): a session outside the project has no project agents, so a general one is told
   // to read the agent's file
-  if (!type || type === "general-purpose") type = prompt.match(/agents\/(\w+)\.md/)?.[1] ?? "";
+  if (!type || type === "general-purpose")
+    type = prompt.match(/\bread\b[^\n]*?agents\/(\w+)\.md/i)?.[1] ?? "";
   return type === "reviewer" || type === "verifier" ? { file, prompt, kind: type, texts } : null;
 }
 
@@ -373,7 +378,7 @@ export function quoted(text: string, longest: number) {
   let at = 0;
   const line = short(oneLine(text), longest);
   for (const m of line.matchAll(/(?<![`\\])(`+)(?!`)(.*?[^`])\1(?!`)/g)) {
-    out += plain(line.slice(at, m.index)) + m[0].replace(/<!--|-->/g, "");
+    out += plain(line.slice(at, m.index)) + m[0].replace(/<(?=!--)|--(?=>)/g, "$&\u200b");
     at = m.index + m[0].length;
   }
   return out + plain(line.slice(at));
