@@ -86,6 +86,8 @@ export const TIERS = ["auto", "look", "go-ahead"] as const;
 export const tier = (owed: Owed[], config = loadConfig()): (typeof TIERS)[number] =>
   owed.some((o) => o.kind === "yes") ? "go-ahead" : looks(owed, config) ? "look" : "auto";
 
+export const NO_YES = "An auto tier needs no yes from the user: hand it off without asking.";
+
 export function describe(owed: Owed[], config = loadConfig()) {
   const widths = new Intl.ListFormat("en").format(config.owed.proofWidths.map(String));
   const review = owed.filter((o) => o.kind === "review");
@@ -117,6 +119,8 @@ const run = (cwd: string, args: string[]) => {
   }
 };
 export const git = (cwd: string, ...args: string[]) => run(cwd, args) ?? "";
+export const commonDir = (cwd: string) =>
+  git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
 const lines = (s: string) => s.split("\n").filter(Boolean);
 
 function sinceBase(cwd: string, upstream: string, tip: string, ...against: string[]) {
@@ -164,6 +168,7 @@ function main() {
     if (!cwd) return;
     const owed = owedFor(loadRules(), changedFiles(cwd), reader(cwd));
     console.log(`Tier ${tier(owed)}: ${describe(owed)}`);
+    if (tier(owed) === "auto") console.log(NO_YES);
     return;
   }
   let input: { tool_input?: { file_path?: string }; cwd?: string; session_id?: string } = {};

@@ -21,6 +21,10 @@ joined by colons; `<…>` is filled in from the run.
 | `rule:<slug>`                 | Broke a factory.md rule nothing above covers, e.g. `rule:no-final-line`, `rule:unverified-claim`                                                                                                                                                                                     | that rule                                     |
 | `other:<slug>`                | Nothing above fits                                                                                                                                                                                                                                                                   | the one it names                              |
 
+The shell guard's causes for shipping: `push-chained` (a push after other work in its command;
+before 0.9.0 `push-pipe`), `stage-all`, `pr-before-skill` and `label-by-hand`. A refused action that
+was then done right is only the `blocked` tag, not a `skipped-step` or `skipped-skill` one too.
+
 Minor review findings, and anything the user asked for, are not failures.
 
 Keep tags coarse enough to repeat across sessions: what is specific to one run goes in its evidence,

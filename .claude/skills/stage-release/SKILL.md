@@ -46,7 +46,7 @@ read the diff and go to step 6.
 ## 4. Stage explicit paths
 
 ```sh
-git add <path> <path> …        # never `git add -A` / `git add .` / `git commit -a`
+git add <path> <path> …
 git diff --cached --stat       # must list exactly the "mine" paths
 ```
 
@@ -79,19 +79,17 @@ Once the change is committed and checked, rebase, run the quick check (step 3) i
 `HEAD`, push, and open a draft so CI runs while you pay what it owes. The gate
 (`.claude/hooks/shell-guard.mts`) asks on a push that names `main` or runs from `main`; a push to
 this task's own branch runs without asking. A push that names no branch is judged by the folder it
-runs in (its `cd` or `git -C`), and one the gate can't read asks. Push in a call of its own, after
-the checks have run in theirs: never chain it behind a check piped through `tail` or `grep`, whose
-failure the pipe hides. Never route around the gate. Write the body file first: what the change does
-(`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mts --print`), and any field the project's
-`## PR body` names. A cloud session ends the body with its `https://claude.ai/code/session_…` line
-and keeps it last through step 8: a send-back reaches that session through it. Steps 7 and 8 add the
-rest.
+runs in (its `cd` or `git -C`), and one the gate can't read asks. Never route around the gate. Write
+the body file first: what the change does (`Fixes #N`), its **Owes**
+(`node .claude/hooks/owed.mts --print`), and any field the project's `## PR body` names. A cloud
+session ends the body with its `https://claude.ai/code/session_…` line and keeps it last through
+step 8: a send-back reaches that session through it. Steps 7 and 8 add the rest.
 
 ```sh
 git rev-parse HEAD             # note it; the quick check is owed only if the rebase changes it
 git fetch origin main && git rebase origin/main
 git rev-parse HEAD
-git push origin HEAD
+git push origin HEAD           # in a call of its own, once the checks have passed
 gh pr create --draft --base main --head "$(git branch --show-current)" --title "<the commit subject>" --body-file "$(git rev-parse --git-dir)/PR_BODY_TMP"
 ```
 
@@ -130,59 +128,28 @@ change for the user's look, never skip one the tier asks for.
   ```
 
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each
-  go-ahead listed. An auto tier asks for none.
+  go-ahead listed.
 
 ## 8. Hand it off
 
-1. Add these to the body:
-   - **Proof:** each behavior and its verdict, the unproven ones named, and the screens shown or "no
-     screen changed";
-   - **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or
-     go-ahead.
+Add these to the body and upload it as in step 7:
 
-   Upload it as in step 7, then check what GitHub stored, as the captain will:
+- **Proof:** each behavior and its verdict, the unproven ones named, and the screens shown or "no
+  screen changed";
+- **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or go-ahead.
 
-   ```sh
-   B="$(git rev-parse --git-dir)/PR_BODY_TMP"
-   gh pr view <N> --json body --jq .body > "$B"
-   node .claude/skills/review/review-report.mts check "$B"
-   ```
+Then run this until it says the PR is handed off, and do what it prints:
 
-2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the tests. A
-   PR CI skips (the project's `## Deploy`) has no run, so run the full step 3 instead.
+```sh
+node .claude/skills/stage-release/hand-off.mts <N>
+```
 
-   ```sh
-   gh pr checks <N> --watch       # waits for the checks to appear and finish
-   ```
+It stops at the first thing missing: the pushed head, the body, CI, then the ready mark and the
+label. While CI runs, wait for it (`gh pr checks <N> --watch`; in a cloud container the PR
+subscription brings the result). Red: fix it, commit, push, and pay again what the fix owes (step
+7). For a PR CI skips (the project's `## Deploy`), run the full step 3, then add `--ci-skipped`.
 
-   In a cloud container, read them with the check-runs line there; its PR subscription brings the
-   result. No checks listed yet means CI hasn't started: wait, it isn't green. Red: fix it, commit,
-   push, and pay again what the fix owes (step 7).
-
-3. Mark it ready, then, with a captain, label it: the captain sends back a draft. With none, leave
-   the label off: the owner merges.
-
-   ```sh
-   gh pr ready <N>
-   gh pr edit <N> --add-label ready-to-ship
-   ```
-
-4. With a captain, wake it: the cloud session titled "Release Captain (<project>)" (`project` in
-   `.claude/factory.json`; `release-captain`) with "PR #<N> is ready to ship: <url>". A captain
-   already shipping picks the PR up when it reads the queue again.
-   - **Cloud:** `send_message` with that title as `session_name` and no `session_id` lists it; send
-     to its `session_id` with `priority: "later"`. If none is listed, start it: `list_environments`,
-     take the `environment_id` of the one named by `captain.environment` in `.claude/factory.json`,
-     then `create_session` with that `environment_id`, that title, `source_url`
-     `https://github.com/<repo>` (`repo` in `factory.json`, in the case GitHub shows, or the captain
-     can start without the project's agents) and prompt `/release-captain`. Never let it inherit
-     this session's environment, which may lack the deploy token. If no environment has that name,
-     start nothing: tell the user the PR is queued and the captain's environment is missing.
-   - **Local:** `SendMessage` to that title's row of `ListAgents`. If it isn't listed, tell the user
-     the PR is queued and no captain is running.
-
-Then stop. Report the PR link and that it is queued, or, with no captain, "PR #<N> is ready for you
-to merge". Never push to `main` or watch a deploy.
+Then stop and report the PR link. Never push to `main` or watch a deploy.
 
 ## After the hand-off
 
@@ -204,8 +171,7 @@ landing (the user dropped it): tell the user and wait.
 
 ## In a cloud container
 
-GraphQL is refused, so `gh pr` fails. Use REST, in place of each `gh pr` command above. The `ccr`
-path is the cloud proxy's own, not GitHub's.
+GraphQL is refused, so `gh pr` fails. Use REST, in place of each `gh pr` command above.
 
 ```sh
 R=repos/<repo>                                             # repo in .claude/factory.json
@@ -213,12 +179,8 @@ B="$(git rev-parse --git-dir)/PR_BODY_TMP"
 gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # steps 7 and 8, the body
-gh api $R/pulls/<N> --jq .body > "$B"                      # step 8, what GitHub stored
-gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
-gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
-gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)
 ```
 
 # The project's steps
 
-!`node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" .claude/project/skills/release.local.md`
+!`node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" --loaded stage-release .claude/project/skills/release.local.md`

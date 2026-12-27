@@ -3,9 +3,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, parseConfig } from "./config.mts";
 import type { Config } from "./config.mts";
-import { RULES, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
+import { isLoaded, LOAD } from "./local.mts";
+import { RULES, commonDir, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
 
-const PIPE = /(^|[^|])\|(?!\|)/;
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const WRITE_METHOD = /\s(?:-X|--method)[\s=]*(?:PUT|POST|PATCH|DELETE)\b/i;
@@ -13,7 +13,22 @@ const READ_METHOD = /\s(?:-X|--method)[\s=]*GET\b/i;
 const FIELDS = /\s(?:-[fF]|--field|--raw-field|--input)\s/;
 const QUOTED = /(\s-\w*c\s+|\beval\s+)?(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g;
 const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
-const PUSH = /\bgit(?:\.exe)?(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+push\b/;
+const git_ = (sub: string) =>
+  new RegExp(`\\bgit(?:\\.exe)?(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*\\s+(?:${sub})\\b`);
+const PUSH = git_("push");
+const ADD = git_("add");
+const COMMIT = git_("commit");
+const ADDS_ALL = /^(?:-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update|\.\/?|:\/?|\*)$/;
+const COMMITS_ALL = /^(?:-[qvnsepio]*a\S*|--all)$/;
+const KEYWORDS = /^(?:(?:do|then|else|if|while|until|time|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
+const READS = new RegExp(
+  `^(?:(?:cd|echo|printf|true|:|sleep|for|done|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[)(?=\\s|$)|(?:export\\s+)?\\w+=\\S*$|[)}]|${git_("fetch|status|log|rev-parse|rev-list|branch|diff|show|ls-remote|merge-base|remote").source})`,
+);
+const OPENS_PR = /\bgh\s+pr\s+(?:create|new)\b/;
+const PULLS = /\bgh\s+api\b.*\/pulls(?=\s|$)/;
+const LABELS =
+  /\bgh\s+(?:pr\s+(?:edit|create|new)\b.*\s(?:--add-label|--label|-l)[\s=]\S*|api\b.*\blabels\[\]=)ready-to-ship\b/;
+const REPO = /(?:\brepos\/|\s(?:-R|--repo)[\s=])([\w.-]+\/[\w.-]+)/gi;
 const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 const SWITCHES =
   /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|thin|signed|no-[\w-]+)|--[\w-]+=.*)$/;
@@ -27,10 +42,13 @@ const REDIRECT = /^\d*(?:[<>]|&>)/;
 const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
 type Dir = string | null | typeof UNKNOWN;
+type Step = { part: string; dir: Dir };
+type Call = { dir: Dir; rest: string; args: string[] };
 type Guard = ReturnType<typeof guardFor>;
 type Branch = (dir?: string) => string | null;
 type TierOf = (sha: string) => string;
 type Check = (raw: string) => string | null | undefined;
+type Session = { ours: (dir: string) => boolean; loaded: () => boolean; config: Config };
 export type Decision = [] | ["allow" | "ask" | "deny", string];
 
 export function guardFor(config: Config) {
@@ -64,7 +82,7 @@ const enter = (dir: Dir, next: string): Dir =>
       ? next
       : join(dir ?? ".", next);
 
-function pushDir(dir: Dir, invocation: string) {
+function dirOf(dir: Dir, invocation: string) {
   const options = invocation.trim().split(/\s+/).slice(1, -1);
   return options.reduce((at, word, i) => (options[i - 1] === "-C" ? enter(at, word) : at), dir);
 }
@@ -81,22 +99,29 @@ function argsOf(text: string) {
   return args.map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, ""))).filter(Boolean);
 }
 
-function pushes(command: string) {
-  const found: { dir: Dir; args: string[] }[] = [];
-  let dir: Dir = SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null;
-  for (const part of commands(command)) {
-    const words = part.trim();
-    const m = part.match(PUSH);
-    if (m) {
-      const args = argsOf(part.slice(m.index! + m[0].length));
-      found.push({ dir: pushDir(dir, m[0]), args });
-    } else if (MOVES.test(words)) {
-      const cd = words.match(CD);
+function steps(command: string, start: Dir = null): Step[] {
+  let dir = start;
+  return commands(command).map((part) => {
+    const step: Step = { part: part.trim(), dir };
+    if (!PUSH.test(part) && MOVES.test(part)) {
+      const cd = step.part.match(CD);
       dir = cd ? enter(dir, cd[1]) : UNKNOWN;
     }
-  }
-  return found;
+    return step;
+  });
 }
+
+function call(step: Step, program: RegExp): Call | null {
+  const m = step.part.match(program);
+  if (!m) return null;
+  const rest = step.part.slice(m.index! + m[0].length);
+  return { dir: dirOf(step.dir, m[0]), rest, args: argsOf(rest) };
+}
+
+const pushes = (command: string) =>
+  steps(command, SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null).flatMap(
+    (step) => call(step, PUSH) ?? [],
+  );
 
 const unquote = (text: string) =>
   text.replace(QUOTED, (_, runs: string | undefined, single?: string, double?: string) => {
@@ -188,12 +213,55 @@ export function gate(
     : null;
 }
 
-export function check(raw: string, projectChecks: Check[] = []) {
-  const command = unquoted(raw);
-  const pushAt = command.search(PUSH);
-  if (pushAt > 0 && PIPE.test(command.slice(0, pushAt)) && !/\bpipefail\b/.test(command)) {
-    return "`git push` follows a pipe in the same command, so a failing check piped through tail or grep would still push, and a push to main deploys to prod. Run the checks unpiped in their own call, then push.";
+const stagesAll = (step: Step) => {
+  const add = call(step, ADD);
+  if (add && (add.args.some((a) => ADDS_ALL.test(a)) || /\$\(|`/.test(add.rest))) return add;
+  if (add && /\bxargs\b/.test(step.part)) return add;
+  const commit = call(step, COMMIT);
+  return commit?.args.some((a) => COMMITS_ALL.test(a)) ? commit : null;
+};
+
+const opensPr = (part: string) =>
+  OPENS_PR.test(part) ||
+  (PULLS.test(part) && !READ_METHOD.test(part) && (WRITE_METHOD.test(part) || FIELDS.test(part)));
+
+// rule: these catch a session's habits, not a deliberate workaround, so a folder or a repository
+// the guard can't read is let through
+function shipping(command: string, { ours, loaded, config }: Session) {
+  const isOurs = (dir: Dir) => dir !== UNKNOWN && ours(dir ?? ".");
+  const names = (text: string) => [...text.matchAll(REPO)].map((m) => m[1].toLowerCase());
+  const all = steps(command).filter(({ part }) => part && !part.startsWith("#"));
+  const forUs = ({ part, dir }: Step) => {
+    const named = names(part).length ? names(part) : names(command);
+    return named.length ? named.includes(config.repo.toLowerCase()) : isOurs(dir);
+  };
+  for (const [i, step] of all.entries()) {
+    const { part } = step;
+    const staged = stagesAll(step);
+    if (staged && isOurs(staged.dir))
+      return "this stages everything that changed, which can take in another session's work or a stray file. Name each path: `git add <path> <path>`, then commit without `-a`. `git status --short` lists them.";
+    const push = call(step, PUSH);
+    const before =
+      push &&
+      all.slice(0, i).find((s) => !PUSH.test(s.part) && !READS.test(s.part.replace(KEYWORDS, "")));
+    if (before && isOurs(push.dir))
+      return `\`git push\` runs after \`${before.part.slice(0, 60)}\` in the same command, so it can push what that got wrong. Run that first, read its result, then push in a call of its own. Only \`cd\`, \`git fetch\` and commands that just read may come before the push.`;
+    if (opensPr(part) && forUs(step) && !loaded())
+      return `opening a PR in ${config.repo} needs its \`stage-release\` skill, which this session hasn't loaded: it says what comes before the PR and what the body holds. Load it with the Skill tool, then follow it from step 1. If it can't load, read ${join(ROOT, ".claude/skills/stage-release/SKILL.md")}, then run \`node "${join(ROOT, ".claude/hooks/local.mts")}" ${LOAD}\`, which prints the project's steps and records that you have them.`;
+    if (config.captain && LABELS.test(part) && forUs(step))
+      return "`ready-to-ship` is added by the hand-off command, which first checks the PR's body, CI and tier: `node .claude/skills/stage-release/hand-off.mts <N>`. If that command itself is broken, tell the user, who can add the label on GitHub.";
   }
+  return null;
+}
+
+export function check(raw: string, projectChecks: Check[] = [], session?: Partial<Session>) {
+  const refusal = shipping(unquoted(raw), {
+    ours: () => true,
+    loaded: () => false,
+    config: session?.config ?? loadConfig(),
+    ...session,
+  });
+  if (refusal) return refusal;
   for (const projectCheck of projectChecks) {
     const refusal = projectCheck(raw);
     if (refusal) return refusal;
@@ -233,6 +301,7 @@ export async function decide(
   command: string,
   cwd: string,
   load = loadConfig,
+  session = "",
 ): Promise<Decision> {
   let config: Config, guard: Guard, projectChecks: Check[];
   try {
@@ -247,7 +316,11 @@ export async function decide(
   }
   const allowed = allowedBy(tool, command, cwd, guard);
   if (allowed) return ["allow", `shell-guard: ${allowed}`];
-  const refusal = check(command, projectChecks);
+  const refusal = check(command, projectChecks, {
+    ours: (dir) => commonDir(resolve(cwd, dir)) === commonDir(ROOT),
+    loaded: () => isLoaded("stage-release", session),
+    config,
+  });
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
   const ask = gate(
     command,
@@ -263,10 +336,16 @@ function main() {
   process.stdin.on("data", (d: Buffer) => (input += d));
   process.stdin.on("end", async () => {
     // rule: unparseable input must throw, so onFailure "block" stops the command
-    const { tool_name, tool_input, cwd: given } = JSON.parse(input);
+    const { tool_name, tool_input, cwd: given, session_id } = JSON.parse(input);
     const command = tool_input?.command;
     if (typeof command !== "string") return;
-    const [decision, reason] = await decide(tool_name, command, given || process.cwd());
+    const [decision, reason] = await decide(
+      tool_name,
+      command,
+      given || process.cwd(),
+      loadConfig,
+      session_id,
+    );
     if (!decision) return;
     console.log(
       JSON.stringify({
