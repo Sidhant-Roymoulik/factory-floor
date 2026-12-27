@@ -140,10 +140,12 @@ change for the user's look, never skip one the tier asks for.
    - **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or
      go-ahead.
 
-   Check it as the captain will, then upload it as in step 7:
+   Upload it as in step 7, then check what GitHub stored, as the captain will:
 
    ```sh
-   node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/PR_BODY_TMP"
+   B="$(git rev-parse --git-dir)/PR_BODY_TMP"
+   gh pr view <N> --json body --jq .body > "$B"
+   node .claude/skills/review/review-report.mts check "$B"
    ```
 
 2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the tests. A
@@ -211,6 +213,7 @@ B="$(git rev-parse --git-dir)/PR_BODY_TMP"
 gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # steps 7 and 8, the body
+gh api $R/pulls/<N> --jq .body > "$B"                      # step 8, what GitHub stored
 gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
 gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
 gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)

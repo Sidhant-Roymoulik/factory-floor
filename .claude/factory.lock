@@ -15,7 +15,7 @@
     ".claude/rules/factory.md": "7f3771bd78931a46a6f0f9629787dcc25a7acf4b5327184682715804067c6294",
     ".claude/skills/release-captain/SKILL.md": "a430f9258a5a26bba584dccce3dcc03ae9e972ed87315579e1ae803aa512aeb3",
     ".claude/skills/review/SKILL.md": "368d0c8fcb607de8509eab90e3eb2a94cf9591b58cc26bc9aec00c01383192e8",
-    ".claude/skills/review/review-report.mts": "a1019ea7aff0b60a8db504d9f4193575bd4eaf8d95a8077ecfc669d30d0bab5b",
+    ".claude/skills/review/review-report.mts": "3cc5abf78063a083522e5d19d0f646b60ba0ac4311ce408971e2d1d60f2a9c49",
     ".claude/skills/review/reviewers/common.md": "070d9546d34aacfd2cbb0a029cd773f1a8f708e8627318bf334952b60a567102",
     ".claude/skills/review/reviewers/conventions.md": "934d8d5bfbd8ff6532e60352df4e520fadf91db2f359638298ada0262978bf0b",
     ".claude/skills/review/reviewers/correctness.md": "c4bf6705997138136931d3bf172b1d3df49f5e204c95396e7fe4af47846848aa",
@@ -25,7 +25,7 @@
     ".claude/skills/review/reviewers/simplification.md": "b3de8704ca2d7189f4ae097e393282f1b59b7e0708f79a264b7e171d86326d6d",
     ".claude/skills/review/reviewers/tests.md": "25f76f8a2422f2f223c99321485d7bdf5ccc663b8b4e9c2e8c2a1fd693c622c7",
     ".claude/skills/review/reviewers/visual.md": "3876e4fe01967aa5abaeda678d7ad9e6861d51f75da666808ab3be96542d8834",
-    ".claude/skills/stage-release/SKILL.md": "3f5d5f9ed71ae15d7e079a7e71b99ea9d23dca558461873ec270f724374f63dd",
+    ".claude/skills/stage-release/SKILL.md": "e9c541afbfbccf48d6b87ce344615b0bc4772b000174ede723c2d8898cb5a379",
     ".claude/skills/telemetry-query/SKILL.md": "e16d7ba78d05d7c04cf297c0b1d9b812d76a6dd0c3c3b9a246cd769628018a49",
     ".claude/skills/telemetry-query/telemetry-query.mts": "90077ae440f8c3355031a5a02c12d4fd4435c217a0334ac2e9c730c591156998"
   }

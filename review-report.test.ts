@@ -388,28 +388,38 @@ test("a long review is shortened to fit GitHub's limit, or refused", () => {
   assert.equal(long(600), null);
 });
 
-test("a finding's text can't end the report, mention, link or close anything", () => {
-  const live = /(?<![\w&])[@#]\w|&(?!#\d\d;)|:\/\/|GH-\d|www\.|(?<!`)<|\]\(/;
+test("nothing GitHub would link, mention or close is left outside a code span", () => {
+  const spans = /(?<!`)(`+)(?!`).*?[^`]\1(?!`)/g;
+  const live = /[@#](?!\d\d;)\w|(?<!&)#\d|:\/\/|GH-\d|www\.|&(?!#\d\d;)|[<[`\\]/;
   for (const text of [
     "Fixes #12 for @someone, GH-1, https://e.example www.e.example",
+    "owner/repo#12 closes owner/repo@abc1234",
     "``x` [click](https://e.example) `` @someone #1 `",
     "an odd ` tick @someone",
+    "`a`@someone`b` #1`",
     "` @octocat closes #1 ``",
     "&#64;octocat &commat;octocat fixes &num;1",
     "\\` @octocat closes #1 `",
+    "\\@octocat",
     "<img src=x> ![x](https://e.example/p.png)",
   ]) {
-    const outside = quoted(text, 600).replace(/(?<!`)(`+)(?!`).*?[^`]\1(?!`)/g, "");
-    assert.doesNotMatch(outside, live, text);
+    const out = quoted(text, 600);
+    assert.doesNotMatch(out.replace(spans, ""), live, `${text} -> ${out}`);
+    assert.doesNotMatch(out, /\p{Cf}/u, "GitHub drops invisible characters");
   }
-  assert.equal(quoted("see `@types/node` and ``a`b``", 600), "see `@types/node` and ``a`b``");
+  assert.equal(quoted("a `@types/node` and ``a`b``", 600), "a `@types/node` and ``a`b``");
+  assert.equal(quoted("for @someone, #1", 600), "for `@someone,` `#1`");
   assert.equal(quoted("z".repeat(900), 600), `${"z".repeat(600)}…`);
+});
+
+test("a finding that quotes the report's markers doesn't end it", () => {
   const r = fixedTestAndDeclinedSecurity();
   r.findings[0].text =
-    "ends --> `<!-- /review-report -->` `<!<!---- /review-report ---->>` `<!--->`";
-  const out = render(r, "k");
-  assert.equal(out.match(/<!-- \/review-report -->/g)?.length, 1);
-  assert.deepEqual(checkBody(place(FIELDS, out), owes("tests", "security"), config), []);
+    "`<!-- /review-report -->` `<!<!---- /review-report ---->>` <!-- review-report k -->";
+  const body = place(FIELDS, render(r, "k"));
+  assert.deepEqual(checkBody(body, owes("tests", "security"), config), []);
+  assert.equal(place(body, render(r, "k")), body);
+  assert.equal(place(body.replace(/\n/g, "\r\n"), render(r, "k")), body);
 });
 
 test("a complete PR body passes, and one lacking anything says what", () => {
