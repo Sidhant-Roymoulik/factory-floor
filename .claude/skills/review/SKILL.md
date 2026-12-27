@@ -1,17 +1,17 @@
 ---
 name: review
-description: "Reviews a change's diff before it lands: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and a summary in the chat lists every finding with its mark. Use when the owed hook says a change owes a review (stage-release step 7)."
+description: "Reviews a change's diff before it lands: one reviewer subagent per concern (performance, correctness, security, conventions, tests, simplification, documentation, and visual, which reads screenshots at each of the project's widths, plus any the project adds), picked by the paths changed, runs in parallel, a fresh verifier proves the serious findings by running code, and a script builds the report of every finding for the PR body. Use when the owed hook says a change owes a review (stage-release step 7)."
 allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 ---
 
 # Review
 
 A change owes a review of its diff since the default branch, by the reviewers `owed.mts --print`
-lists. Show it in the chat before the PR is labeled `ready-to-ship` (`stage-release` step 7). Run it
-on the draft PR once every commit is pushed: `git status --short` is clean, and `git rev-parse HEAD`
-equals the PR's head commit. The release captain instead runs it on its unpushed `ship/<N>`, and
-fixes nothing: it sends the PR back on a blocking verdict and only lists minor findings
-(`release-captain` step 3). Each reviewer covers one concern the checks can't judge.
+lists, and its report in the PR body before the PR is labeled `ready-to-ship`. Run it on the draft
+PR once every commit is pushed: `git status --short` is clean, and `git rev-parse HEAD` equals the
+PR's head commit. The release captain instead runs it on its unpushed `ship/<N>`, and fixes nothing:
+it sends the PR back on a blocking verdict and only lists minor findings (`release-captain` step 3).
+Each reviewer covers one concern the checks can't judge.
 
 ## 1. Run the reviewers
 
@@ -41,17 +41,27 @@ the `visual` reviewer the PNG paths of the affected screens at each of the proje
 (`owed.proofWidths` in `.claude/factory.json`), from the project's proof, or say that no screen
 changed.
 
-A picked reviewer with nothing in scope says so in a line and passes. Name the reviewers you skipped
-above the summary. The value is in fresh contexts that each start from one concern, so the main
-conversation, whose change this is, doesn't review it itself.
+A picked reviewer with nothing in scope says so in a line and passes. The value is in fresh contexts
+that each start from one concern, so the main conversation, whose change this is, doesn't review it
+itself.
+
+Then take their reports in. The script reads them from the subagents' transcripts, numbers each
+finding (`F1`, `F2`, …) and names whatever is missing, here and after every step below:
+
+```sh
+node .claude/skills/review/review-report.mts collect
+```
+
+If it can't find a report that was returned, save the section to a file, unedited, and add
+`--from <file>`.
 
 ## 2. Verify every finding
 
 The change is yours, whoever typed it, so you don't judge the serious findings against it. Give
 every **blocking** and **should fix** finding of the pass to one `verifier` subagent: the project's
-`verifier.local.md` verbatim, if it has one, the findings unedited, the checkout, the range and a
-scratch directory. It settles each by a run and returns the evidence. Delete any `zz-verify-*` file
-it left.
+`verifier.local.md` verbatim, if it has one, the findings unedited with their ids, the checkout, the
+range and a scratch directory. It settles each by a run. Delete any `zz-verify-*` file it left, and
+run `collect` again to take its marks in.
 
 You check the **minor** ones, and the visual reviewer's of any severity: open the cited line or
 screenshot. Either way, the mark is one of:
@@ -61,21 +71,27 @@ screenshot. Either way, the mark is one of:
   rejected.
 - **Unverified:** not settled either way, with what was tried.
 
-A finding about a real problem that the reviewer graded too high or too low keeps its own severity,
-and you note the one you'd give it.
+## 3. Record your marks
 
-## 3. Show a summary
+Write yours to a JSON file in your scratch directory and run `review-report.mts note <file>`:
 
-On every pass, not only the last, show the chat a summary that has:
+```json
+{
+  "F2": { "mark": "Confirmed", "evidence": "a.ts:12 sorts by name only", "declined": "why" },
+  "F3": { "same": "F1" },
+  "F4": { "mark": "Rejected", "evidence": "b.ts:40 returns first", "grade": "should fix" }
+}
+```
 
-- one line per reviewer with its verdict, and the overall verdict: blocking if any confirmed or
-  unverified finding is blocking or should fix, otherwise pass. A blocking verdict means the label
-  is held, not that a finding is graded blocking;
-- every finding from every reviewer, minor and rejected ones included, so the user can overrule you:
-  its reviewer, its severity (and the one you'd give it, if different), what is wrong in a line, its
-  mark, the reason or evidence for the mark, and, for a minor one you decline (step 4), why.
-  Findings that several reviewers raised can share one entry that names them all. A reviewer with no
-  findings needs only its verdict line.
+- `same`: the same problem as another finding, whose mark and outcome it takes.
+- `grade`: the severity you'd give a real problem the reviewer graded too high or too low.
+- An outcome, once there is one (step 4): `fixed` (the commit, or `PR body`), `declined` (why), or
+  `accepted` (the user's words, when they choose to leave a finding as it is).
+- `private`: `true` keeps a finding's details out of the PR body. The script already does so for a
+  security finding that was there before the diff or isn't fixed.
+
+Once every finding has its mark, the script prints the pass's note. Send it in the chat as printed,
+before any fix, on every pass.
 
 ## 4. Act on it
 
@@ -99,6 +115,12 @@ read the diff and push; `stage-release` step 3 says when its quick check counts.
   didn't decline, run the quick check, commit, push, and go on to `stage-release` step 8 without
   another round.
 - **A rebase** that needed conflict fixes changes the diff, so it owes a review again.
+
+## 5. Put the report in the PR body
+
+`stage-release` step 8 runs `review-report.mts report <body file>`, also when no reviewer is owed.
+It writes every reviewer's verdicts and every finding, with its evidence and outcome, and refuses
+while something is missing. Never edit the block it writes: note what is wrong and run it again.
 
 # The project's reviewer prompts
 

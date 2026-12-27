@@ -124,12 +124,22 @@ change for the user's look, never skip one the tier asks for.
 
 ## 8. Hand it off
 
-1. Add these to the body, then run
-   `gh pr edit <N> --body-file "$(git rev-parse --git-dir)/PR_BODY_TMP"`:
-   - **Review:** the verdict, and how each confirmed finding was resolved;
+1. Add these to the body:
    - **Proof:** each behavior and its verdict, the unproven ones named, and the screens shown or "no
      screen changed";
-   - **Tier:** the tier `--print` gave, and the user's words when it is look or go-ahead.
+   - **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or
+     go-ahead.
+
+   Then add the review's report and check the body as CI will (the `Review report` check, where the
+   project runs it). Each names what is missing. Once both pass, upload it:
+
+   ```sh
+   B="$(git rev-parse --git-dir)/PR_BODY_TMP"
+   node .claude/skills/review/review-report.mts report "$B"
+   node .claude/skills/review/review-report.mts check "$B"
+   gh pr edit <N> --body-file "$B"
+   ```
+
 2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the tests. A
    PR CI skips (the project's `## Deploy`) has no run, so run the full step 3 instead.
 
@@ -195,7 +205,7 @@ B="$(git rev-parse --git-dir)/PR_BODY_TMP"
 gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
-gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
+gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs | group_by(.name)[] | max_by(.id) | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI: each check's newest run
 gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
 gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)
 ```

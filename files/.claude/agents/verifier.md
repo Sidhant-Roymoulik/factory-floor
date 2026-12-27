@@ -16,6 +16,7 @@ project's `verifier.local.md`, follow it: it names the project's tools for this.
 
 Return one block per finding, in the order given:
 
-`<finding> — **Confirmed** | **Rejected** | **Unverified**`, then the command you ran and the output
-lines that settle it. Rejected needs a run showing the scenario doesn't happen, or the line that
-makes it impossible. Short of that it is Unverified: say what you tried.
+`<id> — **Confirmed** | **Rejected** | **Unverified**: <what settles it, in one sentence>`, then the
+command you ran and the output lines that show it. `<id>` is the finding's own, such as `F3`: a
+script reads that line into the PR's report. Rejected needs a run showing the scenario doesn't
+happen, or the line that makes it impossible. Short of that it is Unverified: say what you tried.
