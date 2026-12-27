@@ -51,7 +51,7 @@ const REVIEWERS = ["reviewers", "../../project/reviewers"]
   .map((dir) => fileURLToPath(new URL(dir, import.meta.url)))
   .flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []))
   .map((file) => file.replace(/\.md$/, ""))
-  .filter((name) => name !== "common" && !name.endsWith(".local"));
+  .filter((name) => name !== "common");
 const SHARED = ["tests", "conventions", "simplification", "documentation"];
 const SECTION = /^## ([\w-]+)[ \t]*$/;
 const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
@@ -71,11 +71,14 @@ export function parseSections(text: string): Section[] | string {
   const before: string[] = [];
   const parts: { reviewer: string; lines: string[] }[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const name = line.match(SECTION)?.[1].toLowerCase();
-    if (name && REVIEWERS.includes(name)) parts.push({ reviewer: name, lines: [] });
+    const heading = line.match(SECTION)?.[1].toLowerCase();
+    const name = heading && REVIEWERS.find((r) => r.toLowerCase() === heading);
+    if (name) parts.push({ reviewer: name, lines: [] });
     else (parts.at(-1)?.lines ?? before).push(line);
   }
   if (before.some(givesVerdict)) return "A report has a verdict under no reviewer's heading";
+  if (parts.length && before.some((line) => FINDING.test(line)))
+    return "A report has a finding under no reviewer's heading";
   const held = parts.map((p) => p.reviewer);
   const twice = held.find((name, i) => held.indexOf(name) < i);
   if (twice) return `${twice}: it has two sections`;

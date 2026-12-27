@@ -199,7 +199,8 @@ test("findings are filed under the reviewer that raised them, or not at all", ()
     [`${section("tests", "pass")}\n\n${section("security", "pass")}`, /security: .* another/],
     [`## security\n\n${section("correctness", "pass")}`, /security: .* another/],
     [`## tests\n\n${hole}`, /security: .* another/],
-    [section("Summary", "blocking", "**should fix** A."), /under no reviewer's heading/],
+    [`## Summary\n\n- **blocking** B\n\n${hole}`, /a finding under no reviewer's heading/],
+    [section("Summary", "blocking", "**should fix** A."), /a verdict under no reviewer's heading/],
     [`On it.${section("tests", "pass")}\n\n${section("conventions", "pass")}`, /under no/],
   ] as const) {
     const r = review();
@@ -868,4 +869,13 @@ test("collect reads a saved report when there is no transcript", (t) => {
   const { root, run } = project(t);
   writeFileSync(join(root, ".git/tests.md"), section("tests", "pass"));
   assert.match(run("collect", "--from", join(root, ".git/tests.md")).out, /Review pass 1: pass/);
+});
+
+test("a reviewer only the project has is read under its file's name", (t) => {
+  const { root, run } = project(t);
+  mkdirSync(join(root, ".claude/project/reviewers"));
+  writeFileSync(join(root, ".claude/project/reviewers/Money.md"), "");
+  const file = join(root, ".git/money.md");
+  writeFileSync(file, section("money", "blocking", "**should fix** charged twice"));
+  assert.match(run("collect", "--from", file).out, /F1 \(should fix, Money\): charged twice/);
 });
