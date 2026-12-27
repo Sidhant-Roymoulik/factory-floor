@@ -7,7 +7,7 @@
     ".claude/hooks/config.mts": "f6b5d6639e369b9c9a93fde2bf65549369d0dc3ffdab92606062cab458514d32",
     ".claude/hooks/local.mts": "1cd8f16b25d73858f18ebe14d33bad1cae9346b0d6330dd964030186e3bd3fd8",
     ".claude/hooks/node-version.mjs": "eeb00c17225e298bc4cb91e655310224a855e4c162850d43e376805d64d9030b",
-    ".claude/hooks/owed.mts": "63e4a094a6f04cf444d1ce5bf12420ad229cc4d9235b34a7160f20e7b9ce0d7d",
+    ".claude/hooks/owed.mts": "6954cbce65ce9ae3ee7fe3e2b566bb18ba50f5305f31fdd9f1c38823b3aeee05",
     ".claude/hooks/parent.mts": "5e0a0424e86c1f5bf7f51d573700db83f129787f1d1fce97cfd6b9b8063013ed",
     ".claude/hooks/setup.mts": "4b45f00870a8f0c1b3fa1015c17697cf532f0a638b87fda250ee869da2c8da4b",
     ".claude/hooks/shell-guard.mts": "9ee1ee048bed7f1487057146bfc539101a5688e0dd91801394230795e7b8b25b",

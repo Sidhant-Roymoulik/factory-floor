@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -110,10 +110,10 @@ test("each builder gets the questions and no debts, and other subagents hear and
 });
 
 test("the builder is suggested once, at the fourth source file, counting committed ones", (t) => {
-  const { git, write, hook } = project(t);
+  const { root, git, write, hook } = project(t);
   for (const f of ["a.ts", "synced.ts", "gen/g.ts", "notes.md"]) write(f);
   write("old.ts", "edited\n");
-  git("mv", "moved.ts", "renamed.ts");
+  renameSync(join(root, "moved.ts"), join(root, "renamed.ts"));
   assert.doesNotMatch(hook().session, SUGGESTION);
   git("add", "-A");
   git("commit", "-qm", "three");
