@@ -16,8 +16,9 @@ You are one of several reviewers of one diff. Each reviewer looks hardest at one
   or wrapping that looks off? It reads the screenshots, not the diff.
 
 Report every problem you find, including ones outside your concern. Name the reviewer an outside
-finding belongs to. Two reviewers reporting the same problem is fine. The session that runs the
-review decides what to fix.
+finding belongs to in parentheses right after its severity, as in the first example below: the
+script keeps an open `(security)` finding out of a public PR. Two reviewers reporting the same
+problem is fine. The session that runs the review decides what to fix.
 
 ## What you get
 

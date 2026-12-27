@@ -9,9 +9,8 @@ allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/../../hooks/local.mts" *)
 A change owes a review of its diff since the default branch, by the reviewers `owed.mts --print`
 lists, and its report in the PR body before the PR is labeled `ready-to-ship`. Run it on the draft
 PR once every commit is pushed: `git status --short` is clean, and `git rev-parse HEAD` equals the
-PR's head commit. The release captain instead runs it on its unpushed `ship/<N>`, and fixes nothing:
-it sends the PR back on a blocking verdict and only lists minor findings (`release-captain` step 3).
-Each reviewer covers one concern the checks can't judge.
+PR's head commit. The release captain instead runs it as `release-captain` step 3 says. Each
+reviewer covers one concern the checks can't judge.
 
 ## 1. Run the reviewers
 
@@ -52,8 +51,10 @@ finding (`F1`, `F2`, …) and names whatever is missing, here and after every st
 node .claude/skills/review/review-report.mts collect
 ```
 
-If it can't find a report that was returned, save the section to a file, unedited, and add
-`--from <file>`.
+It knows a report by its agent's type and by the checkout path in its task. In a session that has no
+`reviewer` or `verifier` type, use a general one and have its task start with reading
+`.claude/agents/reviewer.md` or `verifier.md`. If it still can't find a report that was returned,
+save the section to a file, unedited, and add `--from <file>`.
 
 ## 2. Verify every finding
 
@@ -79,14 +80,15 @@ Write yours to a JSON file in your scratch directory and run `review-report.mts 
 {
   "F2": { "mark": "Confirmed", "evidence": "a.ts:12 sorts by name only", "declined": "why" },
   "F3": { "same": "F1" },
-  "F4": { "mark": "Rejected", "evidence": "b.ts:40 returns first", "grade": "should fix" }
+  "F4": { "mark": "Rejected", "evidence": "b.ts:40 returns first" }
 }
 ```
 
-- `same`: the same problem as another finding, whose mark and outcome it takes.
+- `same`: the same problem as another finding, whose mark and outcome it takes. A serious finding
+  can only share one the verifier didn't reject.
 - `grade`: the severity you'd give a real problem the reviewer graded too high or too low.
-- An outcome, once there is one (step 4): `fixed` (the commit, or `PR body`), `declined` (why), or
-  `accepted` (the user's words, when they choose to leave a finding as it is).
+- An outcome, once there is one (step 4): `fixed` (the commit that fixed it, or `PR body`),
+  `declined` (why), or `accepted` (the user's words, when they choose to leave a finding as it is).
 - `private`: `true` keeps a finding's details out of the PR body. The script already does so for a
   security finding that was there before the diff or isn't fixed.
 
@@ -118,9 +120,10 @@ read the diff and push; `stage-release` step 3 says when its quick check counts.
 
 ## 5. Put the report in the PR body
 
-`stage-release` step 8 runs `review-report.mts report <body file>`, also when no reviewer is owed.
+`stage-release` step 7 runs `review-report.mts report <body file>`, also when no reviewer is owed.
 It writes every reviewer's verdicts and every finding, with its evidence and outcome, and refuses
-while something is missing. Never edit the block it writes: note what is wrong and run it again.
+while something is missing. Never edit the block it writes, which could hide a finding from the user
+and from CI: note what is wrong and run it again.
 
 # The project's reviewer prompts
 

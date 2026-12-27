@@ -119,6 +119,15 @@ change for the user's look, never skip one the tier asks for.
   is listed it shows every affected screen at each of the project's widths (`owed.proofWidths` in
   `.claude/factory.json`), or says "no screen changed". Send it. A `builder`'s proof counts when it
   meets all of this and ran on the pushed commit; otherwise run it again.
+- **The review's report**, in the PR body before you ask for the user's yes, since it shows what you
+  rejected or declined. It names what is missing until it can be written; then upload the body:
+
+  ```sh
+  B="$(git rev-parse --git-dir)/PR_BODY_TMP"
+  node .claude/skills/review/review-report.mts report "$B"
+  gh pr edit <N> --body-file "$B"
+  ```
+
 - **The user's yes**, in a look or go-ahead tier: on the proof's screens (look), or naming each
   go-ahead listed. An auto tier asks for none.
 
@@ -130,14 +139,11 @@ change for the user's look, never skip one the tier asks for.
    - **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or
      go-ahead.
 
-   Then add the review's report and check the body as CI will (the `Review report` check, where the
-   project runs it). Each names what is missing. Once both pass, upload it:
+   Check it as CI will (the `review-report` check, where the project runs it), then upload it as in
+   step 7:
 
    ```sh
-   B="$(git rev-parse --git-dir)/PR_BODY_TMP"
-   node .claude/skills/review/review-report.mts report "$B"
-   node .claude/skills/review/review-report.mts check "$B"
-   gh pr edit <N> --body-file "$B"
+   node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/PR_BODY_TMP"
    ```
 
 2. Wait for CI to pass on the PR's head commit: the local checks since step 3 left out the tests. A
@@ -204,8 +210,8 @@ R=repos/<repo>                                             # repo in .claude/fac
 B="$(git rev-parse --git-dir)/PR_BODY_TMP"
 gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
-gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # step 8, the body
-gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs | group_by(.name)[] | max_by(.id) | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI: each check's newest run
+gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # steps 7 and 8, the body
+gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '[.check_runs[] | select(.name != "review-report")] + ([.check_runs[] | select(.name == "review-report")] | sort_by(.id) | .[-1:]) | .[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
 gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
 gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)
 ```
