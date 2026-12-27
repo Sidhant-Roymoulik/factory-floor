@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -17,7 +15,6 @@ import {
   chatNote,
   checkBody,
   fit,
-  handedOff,
   missingBeforeFixes,
   missingBeforeHandOff,
   names,
@@ -76,6 +73,7 @@ test("a section gives its verdict and each whole finding", () => {
     "- **minor** not a finding, in a fence",
     "  ```",
     "- **minor** (security) Second.",
+    "- **Minor finding from before:** fixed.",
     "",
     "### Fixed since",
     "The earlier finding is fixed.",
@@ -207,6 +205,13 @@ test("the PR body holds back only an open or older security finding, and every t
     ["declined", "security", "LEAK", { F1: { declined: "LEAK" } }, true],
     ["fixed", "security", "LEAK", { F1: { fixed: "abc" } }, false],
     ["fixed, pre-existing", "security", "LEAK, pre-existing", { F1: { fixed: "abc" } }, true],
+    [
+      "pre-existing by the evidence",
+      "security",
+      "LEAK",
+      { F1: { mark: "Confirmed", evidence: "LEAK is pre-existing", fixed: "abc" } },
+      true,
+    ],
     ["rejected", "security", "LEAK", { F1: { mark: "Rejected", evidence: "LEAK" } }, false],
     ["another reviewer's", "tests", "(security) LEAK", { F1: { declined: "x" } }, true],
     ["tagged further on", "tests", "x (also security) LEAK", { F1: { declined: "x" } }, true],
@@ -235,6 +240,21 @@ test("the PR body holds back only an open or older security finding, and every t
   }
 });
 
+test("a chain of twins is held back whole, whatever order it was noted in", () => {
+  const r = review();
+  addReports(r, "a", [
+    from(section("tests", "pass", "**minor** LEAK")),
+    from(section("security", "pass", "**minor** LEAK")),
+    from(section("correctness", "pass", "**minor** LEAK")),
+  ]);
+  const seen = { mark: "Confirmed", evidence: "LEAK" };
+  addNotes(r, { F1: seen, F3: { ...seen, declined: "LEAK" } }, config);
+  assert.deepEqual(addNotes(r, { F2: { same: "F1" }, F1: { same: "F3" } }, config), []);
+  assert.match(addNotes(r, { F3: { same: "F2" } }, config).join(), /has its own mark/);
+  assert.doesNotMatch(render(r, "k"), /LEAK/);
+  assert.deepEqual(missingBeforeHandOff(r, []), []);
+});
+
 test("only a finding that stands needs an outcome", () => {
   const r = review();
   const one = "**should fix** x";
@@ -251,7 +271,9 @@ test("only a finding that stands needs an outcome", () => {
     checkBody(place(FIELDS, render(r, "k")), [], config).join(),
     /^F2 \(should fix, tests\): no outcome$/,
   );
+  assert.doesNotMatch(chatNote(r), /To fix: F3/);
   addNotes(r, { F2: { accepted: "fine" } }, config);
+  assert.match(chatNote(r), /pass 1: pass/);
   assert.deepEqual(checkBody(place(FIELDS, render(r, "k")), [], config), []);
 });
 
@@ -335,12 +357,14 @@ test("a long review is shortened to fit GitHub's limit, or refused", () => {
 });
 
 test("a finding's text can't end the report, mention, link or close anything", () => {
-  const live = /(?<![\w&])[@#]\w|:\/\/|GH-\d|www\.|(?<!`)<|\]\(/;
+  const live = /(?<![\w&])[@#]\w|&(?!#\d\d;)|:\/\/|GH-\d|www\.|(?<!`)<|\]\(/;
   for (const text of [
     "Fixes #12 for @someone, GH-1, https://e.example www.e.example",
     "``x` [click](https://e.example) `` @someone #1 `",
     "an odd ` tick @someone",
     "` @octocat closes #1 ``",
+    "&#64;octocat &commat;octocat fixes &num;1",
+    "\\` @octocat closes #1 `",
     "<img src=x> ![x](https://e.example/p.png)",
   ]) {
     const outside = quoted(text, 600).replace(/(?<!`)(`+)(?!`).*?[^`]\1(?!`)/g, "");
@@ -393,19 +417,6 @@ test("a PR that owes no reviewer still needs its report, proof and tier", () => 
   assert.match(body, /no reviewer owed/);
   assert.deepEqual(checkBody(body, [], config), []);
   assert.match(checkBody(FIELDS, [], config).join(), /no review report/);
-});
-
-test("the check waits for the label, or for a ready PR where no captain lands it", () => {
-  const pull = (draft: boolean, ...names: string[]) => ({
-    body: "",
-    draft,
-    labels: names.map((name) => ({ name })),
-  });
-  const captain = { captain: { environment: "x" } };
-  assert.equal(handedOff(pull(false), captain), false);
-  assert.equal(handedOff(pull(false, "ready-to-ship"), captain), true);
-  assert.equal(handedOff(pull(true), {}), false);
-  assert.equal(handedOff(pull(false), {}), true);
 });
 
 const SCRIPT = ".claude/skills/review/review-report.mts";
@@ -481,7 +492,12 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   assert.equal(run("report", body).status, 1);
   assert.equal(readFileSync(body, "utf8"), FIELDS);
 
-  agent("b", "builder", at, handback("F1 — **Rejected**: agents/verifier.md says so"));
+  agent(
+    "b",
+    "builder",
+    `Fix .claude/agents/verifier.md. ${at}`,
+    handback("F1 — **Rejected**: no bug"),
+  );
   assert.match(run("collect").out, /F1 .*: no mark/);
   agent(
     "v",
@@ -521,59 +537,26 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   assert.equal(run("check", body).status, 1);
 });
 
+test("a pass taken in before the fix was committed doesn't let the report through", (t) => {
+  const { root, git, run } = project(t);
+  const file = (text: string) => {
+    writeFileSync(join(root, ".git/in"), text);
+    return join(root, ".git/in");
+  };
+  run("collect", "--from", file(section("tests", "blocking", "**should fix** x")));
+  run("collect", "--from", file("## Results\n\nF1 — **Confirmed**: ran it"));
+  run("collect", "--from", file(section("tests", "pass")));
+  git("commit", "-q", "--allow-empty", "-m", "fix");
+  const fixed = { F1: { fixed: git("rev-parse", "HEAD") } };
+  assert.equal(run("note", file(JSON.stringify(fixed))).status, 0);
+  assert.match(run("report", file(FIELDS)).out, /tests has not reviewed the fix/);
+  const recap = section("tests", "pass").replace("Verdict", "F1 — **Rejected**: fixed.\n\nVerdict");
+  assert.match(run("collect", "--from", file(recap)).out, /Review pass 3: pass/);
+  assert.match(run("report", file(FIELDS)).out, /Wrote the report/);
+});
+
 test("collect reads a saved report when there is no transcript", (t) => {
   const { root, run } = project(t);
   writeFileSync(join(root, ".git/tests.md"), section("tests", "pass"));
   assert.match(run("collect", "--from", join(root, ".git/tests.md")).out, /Review pass 1: pass/);
-});
-
-test("ci reads the live PR, every page of its files, and fails an incomplete body", async (t) => {
-  const { root } = project(t);
-  const event = join(root, ".git/event.json");
-  writeFileSync(event, JSON.stringify({ pull_request: { number: 7, body: "stale", labels: [] } }));
-  let pull = { body: "", draft: false, labels: [] as { name: string }[] };
-  const server = createServer((req, res) => {
-    const url = new URL(req.url!, "http://x");
-    assert.equal(req.headers.authorization, "Bearer t");
-    const page = url.searchParams.get("page");
-    const files =
-      page === "1"
-        ? Array.from({ length: 100 }, (_, i) => ({ filename: `${i}.md` }))
-        : [{ filename: "a.md", previous_filename: "a.ts" }];
-    res.end(JSON.stringify(url.pathname.endsWith("/files") ? files : pull));
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const ci = () =>
-    new Promise<{ status: number | null; out: string }>((done) => {
-      const child = spawn(process.execPath, [SCRIPT, "ci"], {
-        cwd: root,
-        env: {
-          PATH: process.env.PATH,
-          GITHUB_EVENT_PATH: event,
-          GITHUB_REPOSITORY: "o/r",
-          GITHUB_TOKEN: "t",
-          GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        },
-      });
-      let out = "";
-      child.stdout.on("data", (d) => (out += d));
-      child.stderr.on("data", (d) => (out += d));
-      child.on("close", (status) => done({ status, out }));
-    });
-  try {
-    assert.deepEqual(await ci(), {
-      status: 0,
-      out: "Not handed off yet, so nothing to check.\n",
-    });
-    pull = { ...pull, labels: [{ name: "ready-to-ship" }], body: FIELDS };
-    const bad = await ci();
-    assert.equal(bad.status, 1);
-    assert.match(bad.out, /no review report/);
-    pull.body = place(FIELDS, render(review(), "k"));
-    assert.match((await ci()).out, /tests: no report from this reviewer, owed for a\.ts/);
-    pull.body = complete();
-    assert.deepEqual(await ci(), { status: 0, out: "The PR body is complete.\n" });
-  } finally {
-    server.close();
-  }
 });

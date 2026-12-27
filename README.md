@@ -94,13 +94,6 @@ jobs:
 The action runs `sync.ts --check` from the pinned release. A private factory-floor needs Settings →
 Actions → General → Access to allow the owner's repositories, and no wider.
 
-A second check fails a PR handed off with an incomplete body: its review report, proof and tier, by
-the rules in `review-report.mts`. Copy `.github/workflows/review-report.yml` as its own workflow, so
-that a label or an edited body, which start it, don't rerun your tests too. It checks a PR labeled
-`ready-to-ship`, or, in a project with no `captain`, any PR that isn't a draft, a bot's included. A
-PR whose branch predates the script is left alone. Green means the report is complete, not that the
-review was honest.
-
 ## Telemetry (optional)
 
 `telemetry/` is a small app you deploy for yourself: it receives Claude Code's OpenTelemetry

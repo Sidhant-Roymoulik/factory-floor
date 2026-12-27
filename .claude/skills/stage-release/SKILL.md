@@ -84,7 +84,8 @@ the checks have run in theirs: never chain it behind a check piped through `tail
 failure the pipe hides. Never route around the gate. Write the body file first: what the change does
 (`Fixes #N`), its **Owes** (`node .claude/hooks/owed.mts --print`), and any field the project's
 `## PR body` names. A cloud session ends the body with its `https://claude.ai/code/session_…` line
-and keeps it last through step 8: a send-back reaches that session through it. Step 8 adds the rest.
+and keeps it last through step 8: a send-back reaches that session through it. Steps 7 and 8 add the
+rest.
 
 ```sh
 git rev-parse HEAD             # note it; the quick check is owed only if the rebase changes it
@@ -139,8 +140,7 @@ change for the user's look, never skip one the tier asks for.
    - **Tier:** the tier `--print` gave, and the user's words, in quotes, when it is look or
      go-ahead.
 
-   Check it as CI will (the `review-report` check, where the project runs it), then upload it as in
-   step 7:
+   Check it as the captain will, then upload it as in step 7:
 
    ```sh
    node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/PR_BODY_TMP"
@@ -211,7 +211,7 @@ B="$(git rev-parse --git-dir)/PR_BODY_TMP"
 gh api $R/pulls -f base=main -f head="$(git branch --show-current)" -f title="<the commit subject>" -F body=@"$B" -F draft=true --jq .number   # step 6
 gh api $R/pulls/<N> --jq .head.sha                        # review's head commit
 gh api -X PATCH $R/pulls/<N> -F body=@"$B" --jq .html_url   # steps 7 and 8, the body
-gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '[.check_runs[] | select(.name != "review-report")] + ([.check_runs[] | select(.name == "review-report")] | sort_by(.id) | .[-1:]) | .[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
+gh api $R/commits/"$(git rev-parse HEAD)"/check-runs --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'   # step 8, CI
 gh api -X POST $R/pulls/<N>/ccr/ready_for_review           # step 8, mark it ready
 gh api $R/issues/<N>/labels -f 'labels[]=ready-to-ship'    # step 8, then the label (with a captain)
 ```

@@ -49,7 +49,7 @@ const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all
 
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
 const FINDING = new RegExp(
-  `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})\\b\\**:?\\s*`,
+  `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})(?=\\*\\*|\\s*[:(—–])\\**:?\\s*`,
   "i",
 );
 const SETTLED = new RegExp(
@@ -128,8 +128,7 @@ function saidIn(file: string): Said | null {
   } catch {}
   // quirk(Claude Code): a session outside the project has no project agents, so a general one is told
   // to read the agent's file
-  if (type !== "reviewer" && type !== "verifier")
-    type = prompt.match(/agents\/(\w+)\.md/)?.[1] ?? "";
+  if (!type || type === "general-purpose") type = prompt.match(/agents\/(\w+)\.md/)?.[1] ?? "";
   return type === "reviewer" || type === "verifier" ? { file, prompt, kind: type, texts } : null;
 }
 
@@ -199,15 +198,20 @@ function addSection(review: Review, commit: string, { reviewer, verdict, finding
     });
 }
 
+function rootOf(review: Review, f: Finding): Finding {
+  const twin = review.findings.find((x) => x.id === f.same);
+  return twin ? rootOf(review, twin) : f;
+}
+
 /** The review with each `same` finding given its twin's mark and outcome, and privacy shared. */
 function resolved(review: Review): Review {
-  const root = (f: Finding) => review.findings.find((x) => x.id === f.same) ?? f;
+  const root = (f: Finding) => rootOf(review, f);
   const secret = new Set(
     review.findings.filter((f) => isSecret(f, root(f))).map((f) => root(f).id),
   );
   const findings = review.findings.map((f) => {
     const { mark, outcome } = root(f);
-    const evidence = f.same ? `same as ${f.same}` : f.evidence;
+    const evidence = f.same ? `same as ${root(f).id}` : f.evidence;
     return { ...f, mark, evidence, outcome: f.outcome ?? outcome, private: secret.has(root(f).id) };
   });
   return { ...review, findings };
@@ -252,7 +256,7 @@ export function addNotes(
     const bySession = !serious(f.severity) || config.owed.lookReviewers.includes(f.reviewer);
     if (note.same !== undefined) {
       const named = review.findings.find((x) => x.id === note.same);
-      const twin = review.findings.find((x) => x.id === named?.same) ?? named;
+      const twin = named && rootOf(review, named);
       if (!twin?.mark || twin === f) no("same names a finding that has its own mark");
       else if (!bySession && (twin.by !== "verifier" || twin.mark === "Rejected"))
         no(`the verifier settles it, since ${twin.id} isn't a finding it stood behind`);
@@ -278,13 +282,15 @@ export function addNotes(
         !isFix(text, review.passes[f.pass - 1].commit)
       )
         no(`${text} is neither "PR body" nor a commit made here after the finding`);
-      else if (kind === "declined" && (serious(f.severity) || serious(f.grade)))
-        no("only a minor finding can be declined");
+      else if (kind === "declined" && cannotDecline(f)) no(cannotDecline(f)!);
       else f.outcome = { kind, note: text };
     }
   }
   return refused;
 }
+
+const cannotDecline = (f: Finding) =>
+  serious(f.severity) || serious(f.grade) ? "only a minor finding can be declined" : null;
 
 const label = (f: Finding) => `${f.id} (${f.severity}, ${f.reviewer})`;
 
@@ -313,8 +319,7 @@ export function missingBeforeHandOff(
   const wrong = (f: Finding) => {
     if (!f.outcome) return "no outcome";
     const { kind, note } = f.outcome;
-    if (kind === "declined" && (serious(f.severity) || serious(f.grade)))
-      return "only a minor finding can be declined";
+    if (kind === "declined") return cannotDecline(f);
     if (kind !== "fixed" || !serious(f.severity)) return null;
     const again = review.passes
       .slice(f.pass)
@@ -362,12 +367,12 @@ export function chatNote(review: Review) {
 export function quoted(text: string, longest: number) {
   const plain = (part: string) =>
     part
-      .replace(/[<>[\]`]/g, (c) => `&#${c.charCodeAt(0)};`)
+      .replace(/[&<>[\]`\\]/g, (c) => `&#${c.charCodeAt(0)};`)
       .replace(/(?<!&)[@#]|:(?=\/\/)|\bGH(?=-)|\bwww(?=\.)/gi, "$&\u200b");
   let out = "";
   let at = 0;
   const line = short(oneLine(text), longest);
-  for (const m of line.matchAll(/(?<!`)(`+)(?!`)(.*?[^`])\1(?!`)/g)) {
+  for (const m of line.matchAll(/(?<![`\\])(`+)(?!`)(.*?[^`])\1(?!`)/g)) {
     out += plain(line.slice(at, m.index)) + m[0].replace(/<!--|-->/g, "");
     at = m.index + m[0].length;
   }
@@ -504,48 +509,16 @@ export function checkBody(text: string, owed: Owed[], config: Config) {
   return problems;
 }
 
-type Pull = { body: string | null; draft: boolean; labels: { name: string }[] };
-
-export const handedOff = (pull: Pull, config: Pick<Config, "captain">) =>
-  pull.labels.some((l) => l.name === "ready-to-ship") || (!config.captain && !pull.draft);
-
 const USAGE = `usage: node .claude/skills/review/review-report.mts
   collect [--from <file>...]   take in the new reports, then say what is missing or the pass's note
   note <notes.json>            add marks and outcomes, then the same
   report <body file>           put the finished report in the PR body file
-  check <body file>            check a PR body file against the checked-out branch
-  ci                           check the live PR of a pull_request workflow run`;
+  check <body file>            check a PR body file against the checked-out branch`;
 
 function say(problems: string[], ok: string, bad: string) {
   if (!problems.length) return console.log(ok);
   console.error(`${bad}:\n${problems.map((p) => `- ${p}`).join("\n")}`);
   process.exitCode = 1;
-}
-
-async function ci(config: Config) {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH!, "utf8"));
-  // rule: read the PR live, since a rerun gets the event's old body and labels
-  const get = async (path: string) => {
-    const url = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/pulls/${event.pull_request.number}${path}`;
-    const r = await fetch(url, {
-      headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}` },
-    });
-    if (!r.ok) throw new Error(`GitHub answered ${r.status} for ${url}`);
-    return r.json();
-  };
-  const pull = (await get("")) as Pull;
-  if (!handedOff(pull, config)) return console.log("Not handed off yet, so nothing to check.");
-  const files: string[] = [];
-  for (let page = 1; ; page++) {
-    const got = (await get(`/files?per_page=100&page=${page}`)) as {
-      filename: string;
-      previous_filename?: string;
-    }[];
-    files.push(...got.flatMap((f) => [f.filename, f.previous_filename ?? f.filename]));
-    if (got.length < 100) break;
-  }
-  const owed = owedFor(loadRules(), files, reader(process.cwd()));
-  say(checkBody(pull.body ?? "", owed, config), "The PR body is complete.", "The PR body lacks");
 }
 
 function local(command: string, args: string[], config: Config) {
@@ -588,7 +561,13 @@ function local(command: string, args: string[], config: Config) {
       head,
       args.slice(1).map((f) => {
         const text = readFileSync(f, "utf8");
-        return { kind: parseSettled(text).length ? "verifier" : "reviewer", texts: [text] };
+        const section = parseSection(text);
+        const isReviewer =
+          typeof section === "string"
+            ? owed.some((o) => section.startsWith(`${o.name}:`))
+            : section !== null;
+        const kind = !isReviewer && parseSettled(text).length ? "verifier" : "reviewer";
+        return { kind, texts: [text] };
       }),
     );
   } else {
@@ -613,17 +592,18 @@ function local(command: string, args: string[], config: Config) {
   );
 }
 
-async function main() {
+function main() {
   const [command, ...args] = process.argv.slice(2);
   const config = loadConfig();
-  if (command === "ci") return ci(config);
   const wants = { collect: 0, note: 1, report: 1, check: 1 }[command];
   if (wants === undefined || args.length < wants) throw new Error(USAGE);
   local(command, args, config);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  main().catch((e) => {
+  try {
+    main();
+  } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 2;
-  });
+  }
