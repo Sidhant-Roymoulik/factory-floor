@@ -24,10 +24,11 @@ problem is fine. The session that runs the review decides what to fix.
 
 The task gives you the checkout, the range (`git diff $(git merge-base origin/main HEAD) HEAD`) and
 the changed path that picked you, and your prompt: this file, your reviewer's file, and any
-`.local.md` the project adds to either, which says how the project applies them. Read the whole diff
-(the visual reviewer reads the screenshots instead). Then read the code around it as far as your
-concern needs: callers, the read model a loader uses, the helper a new function sits beside. Read
-the sections of the project's specs that the change touches.
+`.local.md` the project adds to either, which says how the project applies them.
+`## Ask while building` in them is part of your checklist; the author's session was shown it too.
+Read the whole diff (the visual reviewer reads the screenshots instead). Then read the code around
+it as far as your concern needs: callers, the read model a loader uses, the helper a new function
+sits beside. Read the sections of the project's specs that the change touches.
 
 A comment or a PR body is a claim by the author, not evidence. Judge the code as if it had none:
 never reject a problem because a comment says it is intended; find the spec line or test that does.

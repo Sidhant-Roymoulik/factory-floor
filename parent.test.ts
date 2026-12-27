@@ -287,6 +287,7 @@ test("the factory's own hooks work for two repos from the folder above", () => {
   for (const name of ["one", "two"]) {
     const root = repo(parent, name, structuredClone(FACTORY));
     mkdirSync(join(root, ".claude/project"));
+    cpSync(at("files/.claude/skills"), join(root, ".claude/skills"), { recursive: true });
     writeFileSync(join(root, ".claude/factory.json"), config(name));
     cpSync(at(".claude/project/owed.json"), join(root, ".claude/project/owed.json"));
     commit(root);
@@ -304,6 +305,9 @@ test("the factory's own hooks work for two repos from the folder above", () => {
   const owed = fire(parent, edit).output.systemMessage;
   assert.match(owed, /^two: newly owed .*correctness/);
   assert.doesNotMatch(owed, /one: newly owed/);
+  const builder = { agent_id: "b", agent_type: "builder" };
+  const asked = fire(parent, { ...edit, ...builder }).output.hookSpecificOutput;
+  assert.match(asked.additionalContext, /^Settle these[^]*Missing coverage/);
 
   rmSync(join(parent, "two/.claude/hooks/shell-guard.mts"));
   assert.equal(fire(parent, bash("ls")).status, 1);
