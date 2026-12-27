@@ -51,8 +51,7 @@ export function render(root: string, paths: string[]) {
     .join("\n");
 }
 
-/** The arguments `stage-release` loads with; the shell guard gives them when the skill can't load. */
-export const LOAD = "--loaded stage-release .claude/project/skills/release.local.md";
+export const STAGE_RELEASE_ARGS = "--loaded stage-release .claude/project/skills/release.local.md";
 
 function record(skill: string, session = "") {
   const dir = commonDir(projectRoot);

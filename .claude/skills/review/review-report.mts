@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { changedFiles, git, loadRules, owedFor, reader, tier, TIERS } from "../../hooks/owed.mts";
+import { git, owedAt, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
@@ -545,7 +545,7 @@ function say(problems: string[], ok: string, bad: string) {
 
 function local(command: string, args: string[], config: Config) {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  const owed = owedFor(loadRules(), changedFiles(root), reader(root));
+  const owed = owedAt(root);
   if (command === "check")
     return say(
       checkBody(readFileSync(args[0], "utf8"), owed, config),

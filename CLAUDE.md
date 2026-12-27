@@ -73,16 +73,16 @@ needs, are in the README's "Getting started".
 
 ## What the shell guard refuses
 
-`shell-guard.mts` refuses the shipping mistakes sessions make by habit, so the skills don't repeat
-the rules: staging everything, a push after other work in the same command, opening a PR before
-`stage-release` has loaded, and adding `ready-to-ship` by hand. It judges only commands it can tell
-are in its own repository, and lets through what it can't read: it catches mistakes, not deliberate
-workarounds.
+`shell-guard.mts` refuses the shipping mistakes sessions make by habit: staging everything, a push
+after other work in the same command, opening a PR before `stage-release` has loaded, and, where the
+project has a captain, adding `ready-to-ship` by hand. These refusals catch mistakes, not deliberate
+workarounds: they let through a command whose folder or repository they can't tell. The gate on
+pushes to the default branch and deploys is the opposite, and asks when it can't tell.
 
 - **Loaded:** `stage-release`'s load command (`local.mts --loaded`) writes
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user
   loads the skill, and the session id outlives a compaction and a resume. A new container for the
-  same session has a new clone, so the skill loads again.
+  same session has a new clone, so the skill has to be loaded again.
 - **The label:** `.claude/skills/stage-release/hand-off.mts <N>` adds it, once the body, CI and tier
   check out. It has no call that merges or pushes. Anyone can still add the label on GitHub.
 

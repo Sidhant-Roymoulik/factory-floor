@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseConfig } from "./files/.claude/hooks/config.mts";
+import { STAGE_RELEASE_ARGS } from "./files/.claude/hooks/local.mts";
 import { check } from "./files/.claude/hooks/shell-guard.mts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,6 +53,8 @@ test("staging everything is refused, however it is spelled", () => {
       "git commit -qam 'Fix it'",
       "git commit -am x",
       "git commit --all -F m",
+      "(cd /elsewhere/t && ls); git add -A",
+      "(cd /elsewhere/t); git add -A",
       "git -c user.name=t commit -qa -F m",
     ],
     /Name each path/,
@@ -77,6 +80,8 @@ test("staging named paths is allowed, and so is any staging in another repositor
       "cd /elsewhere/t && git init -q && git add -A && git commit -qam base",
       "git -C /elsewhere/t add .",
       'cd "$S" && git add -A',
+      "(cd /elsewhere/t && git init -q && git add -A)",
+      "cd $(mktemp -d) && git init -q && git add -A",
       "(cd $p && git add -A)",
     ],
     null,
@@ -94,6 +99,10 @@ test("a push after anything but reading is refused", () => {
       "git fetch origin main && git rebase origin/main; git push --force-with-lease origin HEAD",
       "cd /repo; sed -i s/a/b/ f; git -C /repo push",
       "FOO=1 npm test; git push",
+      "(cd /elsewhere/t && ls) && npm test && git push",
+      "git branch -f main HEAD~3 && git push origin HEAD",
+      "git branch topic; git push",
+      "git remote set-url origin x; git push",
       "for k in a b; do npx tsx b.ts $k; done; git push",
     ],
     /`git push` runs after `.+` in the same command/,
@@ -123,9 +132,22 @@ test("a push on its own, beside reads, or before other work is allowed", () => {
   );
 });
 
+test("every command that only reads may come before a push", () => {
+  const reads = `cd x|echo x|printf x|true|:|sleep 1|set -e|tail f|head f|grep x f|cat f|wc -l f|ls|pwd|test -f f|[ -f f ]|git fetch -q origin main|git status --short|git log -1|git rev-parse HEAD|git rev-list -1 HEAD|git diff --stat|git show HEAD|git ls-remote origin|git merge-base origin/main HEAD|git branch|git branch --show-current|git branch -vv 2>&1|git branch --list|export A=b|A=b|if true; then echo x; fi|(ls)`;
+  each(
+    reads.split("|").map((read) => `${read}; git push origin HEAD`),
+    null,
+  );
+});
+
 const OPENS = [
   "gh pr create --draft --title 'x y' --body-file b",
   `gh pr create -R ${config.repo}`,
+  "gh pr new --fill",
+  "cd /home/me/repos/work/app && gh pr create --fill",
+  "gh pr create --body-file /home/me/repos/work/app/.git/PR_BODY_TMP",
+  "cp -R docs/a /tmp/b && gh pr create --fill",
+  `S=/x/repos/a/b; R=${REPO}; gh api $R/pulls -F body=@/x/repos/a/b/f`,
   `gh api ${REPO.toLowerCase()}/pulls -f base=main -f head=claude/x -F body=@b --jq .number`,
   `R=${REPO}; gh api "$R/pulls" -f base=main -f head=claude/x`,
   `gh api -X POST ${REPO}/pulls --input b.json`,
@@ -161,6 +183,9 @@ test("only the hand-off command adds ready-to-ship, where there is a captain", (
     `R=${REPO}; gh api -X POST $R/pulls/5/ccr/ready_for_review; gh api $R/issues/5/labels -f labels[]=ready-to-ship`,
     "gh pr edit 5 --add-label ready-to-ship",
     "gh pr edit 5 --add-label=bug,ready-to-ship",
+    "gh issue edit 5 --add-label ready-to-ship",
+    "gh pr create --label ready-to-ship",
+    "gh pr create -l ready-to-ship",
   ];
   each(adds, /hand-off\.mts <N>[^]*add the label on GitHub/, true);
   for (const command of adds)
@@ -208,6 +233,7 @@ test("the skill's own load command lets the session that ran it open a PR, and n
   const { root, guard } = project(t);
   const skill = join(root, ".claude/skills/stage-release");
   const load = readFileSync(join(skill, "SKILL.md"), "utf8").match(/^!`(.+)`$/m)![1];
+  assert.ok(load.endsWith(` ${STAGE_RELEASE_ARGS}`), "the refusal gives the skill's own arguments");
   const run = (command: string, session: string) =>
     execFileSync("bash", ["-c", command], {
       cwd: tmpdir(),
@@ -232,4 +258,21 @@ test("the hook tells its own repository from another by git, not by path", (t) =
   assert.equal(guard("cd other && git add -A", "s"), null);
   assert.equal(guard("git add -A", "s", join(root, "other")), null);
   assert.equal(guard("mkdir new; cd new && git init && git add -A", "s"), null);
+});
+
+test("a load that can't be recorded still gives the skill its project steps", (t) => {
+  const { root, guard } = project(t);
+  mkdirSync(join(root, ".claude/project/skills"), { recursive: true });
+  writeFileSync(join(root, ".claude/project/skills/release.local.md"), "## Checks\n");
+  const env = { ...process.env };
+  delete env.CLAUDE_CODE_SESSION_ID;
+  const r = spawnSync(
+    process.execPath,
+    [join(root, ".claude/hooks/local.mts"), ...STAGE_RELEASE_ARGS.split(" ")],
+    { encoding: "utf8", env },
+  );
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /## Checks/);
+  assert.match(r.stderr, /Not recorded as loaded/);
+  assert.equal(guard("gh pr create", "s").permissionDecision, "deny");
 });
