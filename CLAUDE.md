@@ -71,6 +71,21 @@ needs, are in the README's "Getting started".
   it.
 - **Sync never touches** `factory.json`, `.claude/project/` or any file it didn't write.
 
+## What the shell guard refuses
+
+`shell-guard.mts` refuses the shipping mistakes sessions make by habit, so the skills don't repeat
+the rules: staging everything, a push after other work in the same command, opening a PR before
+`stage-release` has loaded, and adding `ready-to-ship` by hand. It judges only commands it can tell
+are in its own repository, and lets through what it can't read: it catches mistakes, not deliberate
+workarounds.
+
+- **Loaded:** `stage-release`'s load command (`local.mts --loaded`) writes
+  `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user
+  loads the skill, and the session id outlives a compaction and a resume. A new container for the
+  same session has a new clone, so the skill loads again.
+- **The label:** `.claude/skills/stage-release/hand-off.mts <N>` adds it, once the body, CI and tier
+  check out. It has no call that merges or pushes. Anyone can still add the label on GitHub.
+
 ## Cloud sessions
 
 A cloud session starts in its repository, and Claude Code reads the project's settings there. It

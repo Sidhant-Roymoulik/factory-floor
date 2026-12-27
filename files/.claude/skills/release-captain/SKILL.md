@@ -131,6 +131,7 @@ sees a conflict with the number `main` took):
 
 ```sh
 git switch --detach <oid> && git merge --no-edit origin/main && git cherry-pick ship/<N>
+# then, in a call of its own:
 git push origin HEAD:refs/heads/<ref>     # only ever a fast-forward: never force it
 ```
 
