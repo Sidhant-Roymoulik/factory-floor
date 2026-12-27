@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mts";
 import type { Config } from "./config.mts";
-import { changedFiles, git } from "./owed.mts";
+import { changedFiles, git, gitDirOf } from "./owed.mts";
 
 const TAIL = 40;
 
@@ -67,10 +67,7 @@ function main() {
   const todo = plan({ input, branch: git(cwd, "branch", "--show-current"), files });
   if (!todo) return;
   const { project, slug } = loadConfig();
-  const passed = join(
-    git(cwd, "rev-parse", "--path-format=absolute", "--git-dir"),
-    `${slug}-stop-ok`,
-  );
+  const passed = join(gitDirOf(cwd), `${slug}-stop-ok`);
   const print = fingerprint(cwd, todo.code);
   if (existsSync(passed) && readFileSync(passed, "utf8") === print) return;
   const failure = firstFailure(cwd, todo.commands);
