@@ -47,7 +47,7 @@ const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
-const SECTION = /^## ([\w-]+)[ \t]*$/m;
+const SECTION = /^## ([\w-]+)[ \t]*$/;
 const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
 const FINDING = new RegExp(
   `${GRADED}(?!\\w|\\s+\\w)[:.,]?\\**(?:\\s*[:,./—–-]+(?=\\s|$))?\\s*`,
@@ -59,14 +59,19 @@ const SETTLED = new RegExp(
 );
 const VERDICT = /^\W*Verdict:\W*(blocking|pass)\W*$/i;
 
-export function parseSection(text: string): Section | string | null {
-  const heading = text.match(SECTION);
-  if (!heading) return null;
-  const reviewer = heading[1];
-  const lines = text
-    .slice(heading.index! + heading[0].length)
-    .trim()
-    .split("\n");
+export function parseSections(text: string): (Section | string)[] {
+  const sections: { reviewer: string; lines: string[] }[] = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    const heading = fenced ? null : line.match(SECTION);
+    if (heading) sections.push({ reviewer: heading[1], lines: [] });
+    else sections.at(-1)?.lines.push(line);
+  }
+  return sections.map((s) => parseSection(s.reviewer, s.lines.join("\n").trim().split("\n")));
+}
+
+function parseSection(reviewer: string, lines: string[]): Section | string {
   const verdict = lines.at(-1)!.match(VERDICT)?.[1].toLowerCase() as Verdict | undefined;
   if (!verdict) return `${reviewer}: its last line is not a verdict`;
   const findings: Section["findings"] = [];
@@ -174,10 +179,10 @@ export function addReports(review: Review, commit: string, reports: Report[]) {
       }
       continue;
     }
-    const parsed = texts.map(parseSection).filter((s) => s !== null);
-    const last = parsed.at(-1);
-    if (typeof last === "string") problems.push(`${last}. Ask it for the section again.`);
-    for (const s of parsed) if (typeof s !== "string") addSection(review, commit, s);
+    const parsed = texts.map(parseSections).filter((sections) => sections.length);
+    for (const s of parsed.at(-1) ?? [])
+      if (typeof s === "string") problems.push(`${s}. Ask it for the section again.`);
+    for (const s of parsed.flat()) if (typeof s !== "string") addSection(review, commit, s);
   }
   return problems;
 }
@@ -592,11 +597,9 @@ function local(command: string, args: string[], config: Config) {
       head,
       args.slice(1).map((f) => {
         const text = readFileSync(f, "utf8");
-        const section = parseSection(text);
-        const isReviewer =
-          typeof section === "string"
-            ? owed.some((o) => section.startsWith(`${o.name}:`))
-            : section !== null;
+        const isReviewer = parseSections(text).some(
+          (s) => typeof s !== "string" || owed.some((o) => s.startsWith(`${o.name}:`)),
+        );
         const kind = !isReviewer && parseSettled(text).length ? "verifier" : "reviewer";
         return { kind, texts: [text] };
       }),

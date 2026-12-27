@@ -20,11 +20,18 @@ finding belongs to in parentheses right after its severity, as in the first exam
 script keeps an open `(security)` finding out of a public PR. Two reviewers reporting the same
 problem is fine. The session that runs the review decides what to fix.
 
+## If you hold several reviewers
+
+Take them one at a time, in the order the task gives. For each, go back over the whole diff with
+only that reviewer's file in mind and finish its checklist before you start the next. A finding for
+one never excuses skipping another. Return one section per reviewer, each with its own heading and
+its own `Verdict:` line, also for one with nothing to report.
+
 ## What you get
 
 The task gives you the checkout, the range (`git diff $(git merge-base origin/main HEAD) HEAD`) and
-the changed path that picked you, and your prompt: this file, your reviewer's file, and any
-`.local.md` the project adds to either, which says how the project applies them.
+the changed path that picked you, and your prompt: this file, the file of each reviewer you hold,
+and any `.local.md` the project adds to either, which says how the project applies them.
 `## Ask while building` in them is part of your checklist. Read the whole diff (the visual reviewer
 reads the screenshots instead). Then read the code around it as far as your concern needs: callers,
 the read model a loader uses, the helper a new function sits beside. Read the sections of the
@@ -54,15 +61,15 @@ for any other.
 
 ## Output
 
-A script reads your section into the PR's report, so the shape matters:
+A script reads each section into the PR's report, so the shape matters:
 
-- One `## <your reviewer name>` heading. Use `###` for any subheadings, because a second `##` reads
-  as another reviewer's section.
+- One `## <reviewer name>` heading per reviewer you hold. Use `###` for any subheadings, because a
+  second `##` reads as another reviewer's section.
 - Each finding is a bullet that starts with its bold severity: `- **should fix** ...`, with nothing
   else in the bold. Indented lines and paragraphs under it belong to it.
 - Open a bullet or a heading with a severity only for a finding: the script reads it as an open one,
   or refuses the section. Say in prose that an earlier finding is fixed.
-- The last line is `Verdict: blocking` if any finding is blocking or should fix, otherwise
+- A section's last line is `Verdict: blocking` if any finding is blocking or should fix, otherwise
   `Verdict: pass`.
 
 Two illustrative sections. The paths and problems in them are made up:

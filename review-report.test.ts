@@ -18,7 +18,7 @@ import {
   missingBeforeFixes,
   missingBeforeHandOff,
   names,
-  parseSection,
+  parseSections,
   parseSettled,
   place,
   quoted,
@@ -82,7 +82,7 @@ test("a section gives its verdict and each whole finding", () => {
     "",
     "**Verdict: blocking**",
   ].join("\n");
-  const s = parseSection(text);
+  const [s] = parseSections(text);
   assert.ok(s && typeof s !== "string");
   assert.equal(s.verdict, "blocking");
   assert.deepEqual(
@@ -95,7 +95,7 @@ test("a section gives its verdict and each whole finding", () => {
 
 test("a severity followed by any punctuation is a finding, and one that runs into prose is refused", () => {
   const read = (line: string) =>
-    parseSection(`## tests\n\n- **blocking** a\n${line}\n\nVerdict: blocking`);
+    parseSections(`## tests\n\n- **blocking** a\n${line}\n\nVerdict: blocking`)[0];
   for (const line of [
     "- **should fix, pre-existing** b",
     "- **minor/pre-existing** b",
@@ -137,10 +137,46 @@ test("a severity followed by any punctuation is a finding, and one that runs int
 });
 
 test("a section with no verdict, or one its findings contradict, is refused", () => {
-  assert.equal(parseSection("Nothing to see"), null);
-  assert.match(String(parseSection("## tests\n\nAll fine.")), /not a verdict/);
-  assert.match(String(parseSection(section("tests", "blocking"))), /don't match/);
-  assert.match(String(parseSection(section("tests", "pass", "**blocking** x"))), /don't match/);
+  assert.deepEqual(parseSections("Nothing to see"), []);
+  assert.match(String(parseSections("## tests\n\nAll fine.")), /not a verdict/);
+  assert.match(String(parseSections(section("tests", "blocking"))), /don't match/);
+  assert.match(String(parseSections(section("tests", "pass", "**blocking** x"))), /don't match/);
+});
+
+test("one subagent's sections each count for their own reviewer, in one pass", () => {
+  const r = review();
+  const quoting = `**should fix** No test:\n\n  \`\`\`md\n## documentation\n  \`\`\``;
+  const [tests, conventions, cut, documentation] = [
+    section("tests", "blocking", quoting),
+    section("conventions", "pass", "**minor** Name, `a.ts:1`."),
+    "## simplification\n\nAll fine.",
+    section("documentation", "pass"),
+  ];
+  const said = from([tests, conventions, cut, documentation].join("\n\n"));
+  assert.deepEqual(addReports(r, "a", [said]), [
+    "simplification: its last line is not a verdict. Ask it for the section again.",
+  ]);
+  const owed = owes("tests", "conventions", "simplification", "documentation");
+  assert.match(missingBeforeFixes(r, owed).join("\n"), /simplification: no report/);
+  assert.deepEqual(addReports(r, "a", [from(section("simplification", "pass"))]), []);
+  assert.deepEqual(r.passes, [
+    {
+      commit: "a",
+      verdicts: {
+        tests: "blocking",
+        conventions: "pass",
+        documentation: "pass",
+        simplification: "pass",
+      },
+    },
+  ]);
+  assert.deepEqual(
+    r.findings.map((f) => [f.id, f.reviewer]),
+    [
+      ["F1", "tests"],
+      ["F2", "conventions"],
+    ],
+  );
 });
 
 test("the verifier's marks are read with their one-line reason", () => {

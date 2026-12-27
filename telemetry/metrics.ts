@@ -308,7 +308,7 @@ export const BLUEPRINT = [
   { stage: "Session", does: "builds the change", enforcedBy: "shell guard, permission classifier" },
   { stage: "Stop check", does: "types, lint, tests", enforcedBy: "stop-check hook" },
   { stage: "Stage release", does: "draft PR, owed tier", enforcedBy: "owed hook" },
-  { stage: "Review", does: "a reviewer per concern, then a verifier", enforcedBy: "review skill" },
+  { stage: "Review", does: "reviewers by concern, then a verifier", enforcedBy: "review skill" },
   { stage: "Your gate", does: "look or go-ahead", enforcedBy: "owed tier" },
   { stage: "Captain", does: "lands and deploys", enforcedBy: "release-captain skill" },
 ] as const;
