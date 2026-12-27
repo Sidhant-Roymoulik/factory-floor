@@ -48,12 +48,12 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
-const GRADED = `\\**(${SEVERITIES.join("|")})`;
+const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
 const FINDING = new RegExp(
-  `^(?:(?:[-*]|\\d+\\.)\\s+${GRADED}(?!\\w|\\s+\\w)|#{3,}\\s+${GRADED}\\**\\s*(?=[:(—–-]))[\\s*:,./—–-]*`,
+  `${GRADED}(?!\\w|\\s+\\w)[:.,]?\\**(?:\\s*[:,./—–-]+(?=\\s|$))?\\s*`,
   "i",
 );
-const UNCLEAR = new RegExp(`^(?:[-*]|\\d+\\.)\\s+${GRADED}\\s+\\w`, "i");
+const UNCLEAR = new RegExp(`${GRADED}\\s+\\w`, "i");
 const SETTLED = new RegExp(
   `^[-*#\\s]*\\**(F\\d+)\\b\\**\\s*(?:—|–|-|:)+\\s*\\*\\*(${MARKS.join("|")}):?\\*\\*[\\s:.,—–-]*`,
 );
@@ -78,13 +78,14 @@ export function parseSection(text: string): Section | string | null {
       return `${reviewer}: this may be a finding or prose: "${short(line, 80)}"`;
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     if (start) {
-      const severity = (start[1] ?? start[2]).toLowerCase() as Severity;
+      const severity = start[1].toLowerCase() as Severity;
       findings.push({ severity, text: line.slice(start[0].length) });
       inside = true;
     } else if (!fenced && /^(\S.*)$/.test(line) && !/^\s*(```|~~~)/.test(line)) inside = false;
     else if (inside) findings.at(-1)!.text += `\n${line}`;
   }
   for (const f of findings) f.text = oneLine(f.text);
+  if (findings.some((f) => !f.text)) return `${reviewer}: a finding has a severity and no text`;
   if ((verdict === "blocking") !== findings.some((f) => serious(f.severity)))
     return `${reviewer}: its verdict is ${verdict}, which its findings don't match`;
   return { reviewer, verdict, findings };
