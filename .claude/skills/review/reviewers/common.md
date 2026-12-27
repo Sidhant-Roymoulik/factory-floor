@@ -59,8 +59,8 @@ A script reads your section into the PR's report, so the shape matters:
   as another reviewer's section.
 - Each finding is a bullet that starts with its bold severity: `- **should fix** ...`, with nothing
   else in the bold. Indented lines and paragraphs under it belong to it.
-- When you confirm that an earlier finding is fixed, say so in prose or under a `###` heading, not
-  in a bullet that opens with a severity, because such a bullet counts as an open finding.
+- Open a bullet or a heading with a severity only for a finding: the script reads it as an open one,
+  or refuses the section. Say in prose that an earlier finding is fixed.
 - The last line is `Verdict: blocking` if any finding is blocking or should fix, otherwise
   `Verdict: pass`.
 
