@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mts";
@@ -150,7 +150,7 @@ export function changedFiles(cwd: string, branch = loadConfig().defaultBranch) {
 
 const untracked = (cwd: string) => lines(git(cwd, "ls-files", "--others", "--exclude-standard"));
 const uncommitted = (cwd: string) => [
-  ...lines(git(cwd, "diff", "--name-only", "--no-renames", "HEAD")),
+  ...lines(git(cwd, "diff", "--name-only", "--find-renames", "HEAD")),
   ...untracked(cwd),
 ];
 
@@ -175,18 +175,15 @@ const REVIEWER_FILES = [
   (name: string) => `.claude/project/reviewers/${name}.local.md`,
 ];
 
-const authorSection = (text: string) =>
-  text.split(/^(?=## )/m).find((section) => /^## Ask while building\s*$/m.test(section));
-
 const authorQuestions = (name: string) =>
   REVIEWER_FILES.flatMap((file) => {
-    const section = authorSection(reader(ROOT)(file(name)) ?? "");
-    return section ? [section.slice(section.indexOf("\n")).trim()] : [];
+    const sections = (reader(ROOT)(file(name)) ?? "").split(/^(?=## )/m);
+    const ask = sections.find((section) => /^## Ask while building\s*$/m.test(section));
+    return ask?.split("\n").slice(1).join("\n").trim() || [];
   }).join("\n");
 
 const BUILDER_AT = 4;
 
-// rule: a rebase can leave conflict markers in the lock, and the hook must still run
 function syncedFiles(): Record<string, string> {
   try {
     return JSON.parse(reader(ROOT)(".claude/factory.lock") ?? "{}").files ?? {};
@@ -195,24 +192,34 @@ function syncedFiles(): Record<string, string> {
   }
 }
 
-function sourceFiles(files: string[], rules: Rule[], config: Config) {
+function sourceFiles(cwd: string, rules: Rule[], config: Config) {
   const isCode = new RegExp(config.stop.code);
   const synced = syncedFiles();
   const reviewers = rules.filter((r) => r.kind === "review");
-  return files.filter(
-    (f) => isCode.test(f) && !Object.hasOwn(synced, f) && owedFor(reviewers, [f]).length > 0,
+  return uncommitted(cwd).filter(
+    (f) =>
+      isCode.test(f) &&
+      !Object.hasOwn(synced, f) &&
+      owedFor(reviewers, [f], reader(cwd)).length > 0,
   );
 }
 
-type State = { owed: string[]; asked: string[]; sources: string[]; suggested: boolean };
+type State = { owed: string[]; asked: string[]; sources: string[] };
 
 function readState(file: string): State {
-  const empty = { owed: [], asked: [], sources: [], suggested: false };
+  const empty = { owed: [], asked: [], sources: [] };
   try {
     return { ...empty, ...JSON.parse(readFileSync(file, "utf8")) };
   } catch {
     return empty;
   }
+}
+
+// rule: hooks of parallel tool calls share the file, so none may read it half-written
+function save(file: string, state: State) {
+  const written = `${file}.${process.pid}`;
+  writeFileSync(written, JSON.stringify(state));
+  renameSync(written, file);
 }
 
 type Input = {
@@ -248,44 +255,46 @@ function main() {
   const owed = owedAt(cwd, rules);
   const plain = (id: string) => String(id).replace(/[^\w-]/g, "");
   const session = `${config.slug}-owed-${plain(input.session_id || "manual")}`;
-  // rule: a builder's state file is what tells the main session's runs that one was used
-  const builders = `${session}.builder-`;
-  const seen = join(gitDir, agent ? `${builders}${plain(agent)}` : session);
+  const builderRuns = `${session}.builder-`;
+  const seen = join(gitDir, agent ? `${builderRuns}${plain(agent)}` : session);
   const before = readState(seen);
 
   const added = owed.filter((o) => !before.owed.includes(key(o)));
-  const asking = added.flatMap(({ kind, name }) => {
-    const text = kind === "review" && !before.asked.includes(name) && authorQuestions(name);
-    return text ? [{ name, text }] : [];
-  });
+  const reviewers = added.filter((o) => o.kind === "review").map((o) => o.name);
+  const asking = (reviewers.length ? ["common", ...reviewers] : [])
+    .filter((name) => !before.asked.includes(name))
+    .map((name) => ({ name, text: authorQuestions(name) }))
+    .filter((a) => a.text);
+  const counting =
+    !agent &&
+    before.sources.length < BUILDER_AT &&
+    !existsSync(join(gitDir, "MERGE_HEAD")) &&
+    !readdirSync(gitDir).some((f) => f.startsWith(builderRuns));
   const state = {
-    ...before,
     owed: owed.map(key),
     asked: [...before.asked, ...asking.map((a) => a.name)],
+    sources: counting
+      ? [...new Set([...before.sources, ...sourceFiles(cwd, rules, config)])]
+      : before.sources,
   };
-  if (!agent && !before.suggested && !readdirSync(gitDir).some((f) => f.startsWith(builders))) {
-    const sources = sourceFiles(uncommitted(cwd), rules, config);
-    state.sources = [...new Set([...before.sources, ...sources])];
-    state.suggested = state.sources.length >= BUILDER_AT;
-  }
-  if (JSON.stringify(state) !== JSON.stringify(before) || (agent && !existsSync(seen)))
-    writeFileSync(seen, JSON.stringify(state));
+  if (!existsSync(seen) || JSON.stringify(state) !== JSON.stringify(before)) save(seen, state);
 
   const debts =
+    !agent &&
     added.length &&
     `${config.project}: newly owed ${added.map((o) => o.name).join(", ")}. Tier ${tier(owed)}: before ready-to-ship this change owes ${describe(owed)}.`;
   const questions =
     asking.length &&
     `Settle these while you build; the reviewers will check them:\n${asking.map((a) => a.text).join("\n")}`;
   const builder =
-    state.suggested &&
-    !before.suggested &&
-    `You have changed ${state.sources.length} source files yourself. If much of the build is left, give the rest to a \`builder\` subagent, and later batches of review fixes too (\`.claude/rules/factory.md\`, "Handing work to the builder").`;
-  const context = [!agent && debts, questions, builder].filter(Boolean).join("\n\n");
+    counting &&
+    state.sources.length >= BUILDER_AT &&
+    `You have changed ${state.sources.length} source files yourself. If much of the build is left, give the rest to a \`builder\` subagent, and later large batches of review fixes too (\`.claude/rules/factory.md\`, "Handing work to the builder").`;
+  const context = [debts, questions, builder].filter(Boolean).join("\n\n");
   if (!context) return;
   console.log(
     JSON.stringify({
-      systemMessage: (!agent && debts) || undefined,
+      systemMessage: debts || undefined,
       hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context },
     }),
   );

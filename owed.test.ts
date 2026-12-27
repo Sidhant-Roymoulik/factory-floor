@@ -19,8 +19,7 @@ function project(t: TestContext) {
     writeFileSync(join(root, path), text);
   };
   git("init", "-q", "-b", "main");
-  for (const dir of ["hooks", "skills/review/reviewers"])
-    cpSync(join(HERE, "files/.claude", dir), join(root, ".claude", dir), { recursive: true });
+  cpSync(join(HERE, "files/.claude/hooks"), join(root, ".claude/hooks"), { recursive: true });
   cpSync(join(HERE, ".claude/factory.json"), join(root, ".claude/factory.json"));
   const except = ["**/*.md", "gen/**"];
   const everything = { paths: ["**"], except };
@@ -31,6 +30,7 @@ function project(t: TestContext) {
         tests: everything,
         security: everything,
         money: { paths: ["pay/**"] },
+        flags: { paths: ["gen/**"], contains: "flag" },
         documentation: { paths: ["**/*.md"] },
       },
       userYes: {},
@@ -39,8 +39,13 @@ function project(t: TestContext) {
   write(".claude/factory.lock", JSON.stringify({ files: { "synced.ts": "hash" } }));
   const section = (question: string) =>
     `# x\n\n## Ask while building\n\n- ${question}\n\n## Other\n\nOnly for the reviewer.\n`;
+  write(".claude/skills/review/reviewers/tests.md", section("Which test fails?"));
+  write(".claude/skills/review/reviewers/documentation.md", section("Which line is stale?"));
+  write(".claude/project/reviewers/common.local.md", section("Does it work offline?"));
+  write(".claude/project/reviewers/flags.md", "## Ask while building");
   write(".claude/project/reviewers/tests.local.md", section("Does the seed show it?"));
   write(".claude/project/reviewers/money.md", section("Who is charged?"));
+  for (const f of ["old.ts", "moved.ts"]) write(f, `export const name = "${f}";\n`);
   git("add", "-A");
   git("commit", "-qm", "base");
   git("switch", "-qc", "work");
@@ -68,16 +73,19 @@ test("a newly owed reviewer's questions reach the session once, from every file 
   assert.equal(hook().session, "");
   write("a.ts");
   const first = hook();
-  assert.match(first.session, /newly owed tests, security[^]*Missing coverage[^]*Does the seed/);
-  assert.doesNotMatch(first.session, /Only for the reviewer|Weakened tests/);
+  assert.match(
+    first.session,
+    /newly owed tests, security[^]*offline\?[^]*Which test[^]*Does the seed/,
+  );
+  assert.doesNotMatch(first.session, /Only for the reviewer/);
   assert.doesNotMatch(first.user, QUESTIONS, "the user sees only what is owed");
   assert.equal(hook().session, "");
 
   write("pay/a.md");
   const next = hook().session;
   assert.match(next, /Who is charged\?/);
-  assert.match(next, /A stale statement/);
-  assert.doesNotMatch(next, /Missing coverage/);
+  assert.match(next, /Which line is stale\?/);
+  assert.doesNotMatch(next, /Which test|offline/);
 
   rmSync(join(root, "pay"), { recursive: true });
   hook();
@@ -94,23 +102,46 @@ test("each builder gets the questions and no debts, and other subagents hear and
   assert.deepEqual(hook({ agent_id: "r1", agent_type: "reviewer" }), { user: "", session: "" });
   for (const agent of [BUILDER, { ...BUILDER, agent_id: "b2" }]) {
     const { user, session } = hook(agent);
-    assert.match(session, /^Settle these[^]*Missing coverage/);
+    assert.match(session, /^Settle these[^]*Which test/);
     assert.equal(user, "");
     assert.equal(hook(agent).session, "");
   }
-  assert.match(hook().session, /newly owed tests[^]*Missing coverage/);
+  assert.match(hook().session, /newly owed tests[^]*Which test/);
 });
 
 test("the builder is suggested once, at the fourth source file, counting committed ones", (t) => {
   const { git, write, hook } = project(t);
-  for (const f of ["a.ts", "b.ts", "c.ts", "synced.ts", "gen/g.ts", "notes.md"]) write(f);
+  for (const f of ["a.ts", "synced.ts", "gen/g.ts", "notes.md"]) write(f);
+  write("old.ts", "edited\n");
+  git("mv", "moved.ts", "renamed.ts");
   assert.doesNotMatch(hook().session, SUGGESTION);
   git("add", "-A");
   git("commit", "-qm", "three");
-  write("d.ts");
+  write("gen/f.ts", "flag\n");
   assert.match(hook().session, /changed 4 source files yourself/);
   write("e.ts");
   assert.equal(hook().session, "");
+});
+
+test("files a merge brings in don't count", (t) => {
+  const { git, write, hook } = project(t);
+  git("switch", "-qc", "theirs");
+  for (const f of ["a.ts", "b.ts", "c.ts", "d.ts"]) write(f);
+  git("add", "-A");
+  git("commit", "-qm", "theirs");
+  git("switch", "-q", "work");
+  git("merge", "-q", "--no-commit", "--no-ff", "theirs");
+  assert.doesNotMatch(hook().session, SUGGESTION);
+});
+
+test("a question section with nothing in it shows nothing", (t) => {
+  const { write, hook } = project(t);
+  write("a.ts");
+  hook();
+  write("gen/f.ts", "flag\n");
+  const { session } = hook();
+  assert.match(session, /newly owed flags/);
+  assert.doesNotMatch(session, QUESTIONS);
 });
 
 test("the builder is not suggested once one was used, nor to one", (t) => {

@@ -307,7 +307,7 @@ test("the factory's own hooks work for two repos from the folder above", () => {
   assert.doesNotMatch(owed, /one: newly owed/);
   const builder = { agent_id: "b", agent_type: "builder" };
   const asked = fire(parent, { ...edit, ...builder }).output.hookSpecificOutput;
-  assert.match(asked.additionalContext, /^Settle these[^]*Missing coverage/);
+  assert.match(asked.additionalContext, /^Settle these[^]*\n- /);
 
   rmSync(join(parent, "two/.claude/hooks/shell-guard.mts"));
   assert.equal(fire(parent, bash("ls")).status, 1);
