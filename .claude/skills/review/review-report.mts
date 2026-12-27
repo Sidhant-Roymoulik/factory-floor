@@ -101,6 +101,9 @@ export function parseSettled(text: string): Settled[] {
   return settled;
 }
 
+export const told = (prompt: string) =>
+  prompt.match(/\bread [`'"]?(?:[\w./\\:-]*[\\/])?agents[\\/]+(\w+)\.md/i)?.[1] ?? "";
+
 // quirk(Claude Code): a subagent's report is the message of its SubagentHandback call, or its last
 // text on versions without that tool. The transcript format is internal, so `--from` takes a file.
 function saidIn(file: string): Said | null {
@@ -133,8 +136,7 @@ function saidIn(file: string): Said | null {
   } catch {}
   // quirk(Claude Code): a session outside the project has no project agents, so a general one is told
   // to read the agent's file
-  if (!type || type === "general-purpose")
-    type = prompt.match(/\bread [`'"]?(?:[\w./\\:-]*[\\/])?agents[\\/]+(\w+)\.md/i)?.[1] ?? "";
+  if (!type || type === "general-purpose") type = told(prompt);
   return type === "reviewer" || type === "verifier" ? { file, prompt, kind: type, texts } : null;
 }
 
