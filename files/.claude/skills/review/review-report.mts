@@ -369,20 +369,27 @@ export function chatNote(review: Review) {
 }
 
 // rule: a finding quotes code from a diff anyone may write, so its text may not link, mention or close.
-// A zero-width space does that where an entity wouldn't: GitHub links names after decoding entities.
+// A code span is what stops GitHub: it links names after decoding entities, and drops zero-width spaces.
+const LINKS = /[^\s`]*(?:[@#]|:\/\/|\bGH-\d|\bwww\.)[^\s`]*/gi;
 export function quoted(text: string, longest: number) {
-  const plain = (part: string) =>
-    part
-      .replace(/[&<>[\]`\\]/g, (c) => `&#${c.charCodeAt(0)};`)
-      .replace(/(?<!&)[@#]|:(?=\/\/)|\bGH(?=-)|\bwww(?=\.)/gi, "$&\u200b");
-  let out = "";
-  let at = 0;
+  const parts: string[] = [];
+  const split = (part: string, pattern: RegExp, rest: (between: string) => void) => {
+    let at = 0;
+    for (const m of part.matchAll(pattern)) {
+      rest(part.slice(at, m.index));
+      parts.push(pattern === LINKS ? `\`${m[0]}\`` : m[0]);
+      at = m.index + m[0].length;
+    }
+    rest(part.slice(at));
+  };
+  const escape = (part: string) =>
+    parts.push(part.replace(/[&<>[\]`\\]/g, (c) => `&#${c.charCodeAt(0)};`));
   const line = short(oneLine(text), longest);
-  for (const m of line.matchAll(/(?<![`\\])(`+)(?!`)(.*?[^`])\1(?!`)/g)) {
-    out += plain(line.slice(at, m.index)) + m[0].replace(/<(?=!--)|--(?=>)/g, "$&\u200b");
-    at = m.index + m[0].length;
-  }
-  return out + plain(line.slice(at));
+  split(line, /(?<![`\\])(`+)(?!`)(.*?[^`])\1(?!`)/g, (between) => split(between, LINKS, escape));
+  // two code spans that touch would read as one
+  return parts
+    .filter(Boolean)
+    .reduce((out, part) => out + (out.endsWith("`") && part.startsWith("`") ? " " : "") + part, "");
 }
 
 const WITHHELD = "withheld here, shown to the user in the session";
@@ -428,9 +435,11 @@ export function render(review: Review, key: string, longest = 600) {
   return [...parts, END].join("\n\n");
 }
 
-const BLOCK = /<!-- review-report (\S+) -->[\s\S]*?<!-- \/review-report -->/g;
+// rule: only on lines of their own, since a finding may quote either marker
+const BLOCK = /^<!-- review-report (\S+) -->$[\s\S]*?^<!-- \/review-report -->$/gm;
 
-export function place(body: string, report: string) {
+export function place(text: string, report: string) {
+  const body = text.replace(/\r\n/g, "\n");
   const key = report.match(/^<!-- review-report (\S+) -->/)![1];
   const old = [...body.matchAll(BLOCK)].find((m) => m[1] === key);
   if (old) return body.replace(old[0], () => report);
