@@ -102,17 +102,25 @@ test("a severity followed by any punctuation is a finding, and one that runs int
     "- should fix - b",
     "2. **blocking** (security) b",
     "### should fix: b",
+    "### **blocking** b",
+    "### blocking, pre-existing: b",
   ]) {
     const s = read(line);
     assert.ok(s && typeof s !== "string", line);
     assert.equal(s.findings.length, 2, line);
     assert.match(s.findings[1].text, /b$/);
   }
-  for (const line of ["- **Minor finding from before:** fixed.", "- should fix the sort"])
+  for (const line of [
+    "- **Minor finding from before:** fixed.",
+    "- should fix the sort",
+    "### Minor points",
+  ])
     assert.match(String(read(line)), /may be a finding or prose/, line);
-  const heading = read("### Minor points");
-  assert.ok(heading && typeof heading !== "string");
-  assert.equal(heading.findings.length, 1);
+  assert.match(String(read("### should fix")), /a severity and no text/);
+  for (const text of [".claude/a.json is skipped", "--from drops it", "/api/x leaks", "**b** c"]) {
+    const s = read(`- **minor** ${text}`);
+    assert.equal(s && typeof s !== "string" && s.findings[1].text, text);
+  }
 });
 
 test("a section with no verdict, or one its findings contradict, is refused", () => {
