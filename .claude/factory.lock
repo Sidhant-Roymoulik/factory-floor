@@ -13,9 +13,9 @@
     ".claude/hooks/shell-guard.mts": "73d4df7b2356ea73e5e6f9af837fb25feb1b23ae8bf1e8b06f8d6a9bbeee5e62",
     ".claude/hooks/stop-check.mts": "85d9165aad009d5e973ea7c4a7bd2e56303806810d95ef00f33d64a74c40ab38",
     ".claude/rules/factory.md": "7f3771bd78931a46a6f0f9629787dcc25a7acf4b5327184682715804067c6294",
-    ".claude/skills/release-captain/SKILL.md": "4fce27585ac894ee6186cdb3c1748fbcc464ca0a6f7360543f83459028ab7113",
-    ".claude/skills/review/SKILL.md": "65994db720a8cad353fe52ba2823d59cca6b86ab540b8be4aa01cc095a22ece2",
-    ".claude/skills/review/review-report.mts": "2859a163179d8ca139f3ecea81c2095d3c941d0e8dc645411757b891b51c8694",
+    ".claude/skills/release-captain/SKILL.md": "a430f9258a5a26bba584dccce3dcc03ae9e972ed87315579e1ae803aa512aeb3",
+    ".claude/skills/review/SKILL.md": "368d0c8fcb607de8509eab90e3eb2a94cf9591b58cc26bc9aec00c01383192e8",
+    ".claude/skills/review/review-report.mts": "69cb9219eee3067f98a0b7cef80e412bf25eed4794013d5455b9adba98da1481",
     ".claude/skills/review/reviewers/common.md": "ed8a9ec1ebc6d8e6e0db51a4279c301578bd70a2b202723eff144d544c1e4455",
     ".claude/skills/review/reviewers/conventions.md": "934d8d5bfbd8ff6532e60352df4e520fadf91db2f359638298ada0262978bf0b",
     ".claude/skills/review/reviewers/correctness.md": "c4bf6705997138136931d3bf172b1d3df49f5e204c95396e7fe4af47846848aa",
@@ -25,7 +25,7 @@
     ".claude/skills/review/reviewers/simplification.md": "b3de8704ca2d7189f4ae097e393282f1b59b7e0708f79a264b7e171d86326d6d",
     ".claude/skills/review/reviewers/tests.md": "25f76f8a2422f2f223c99321485d7bdf5ccc663b8b4e9c2e8c2a1fd693c622c7",
     ".claude/skills/review/reviewers/visual.md": "3876e4fe01967aa5abaeda678d7ad9e6861d51f75da666808ab3be96542d8834",
-    ".claude/skills/stage-release/SKILL.md": "291d80d2ae3663992ee1aa170b32febb94f0a5fcaab3195f4512e1d569272c77",
+    ".claude/skills/stage-release/SKILL.md": "3f5d5f9ed71ae15d7e079a7e71b99ea9d23dca558461873ec270f724374f63dd",
     ".claude/skills/telemetry-query/SKILL.md": "e16d7ba78d05d7c04cf297c0b1d9b812d76a6dd0c3c3b9a246cd769628018a49",
     ".claude/skills/telemetry-query/telemetry-query.mts": "90077ae440f8c3355031a5a02c12d4fd4435c217a0334ac2e9c730c591156998"
   }

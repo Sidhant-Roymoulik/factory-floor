@@ -76,11 +76,10 @@ The PR body records what it owes, the review verdict, screenshots, its tier and 
 ```sh
 gh api $R/pulls/<N> --jq '{ref: .head.ref, oid: .head.sha, draft, mergeable, body}'
 gh api "$R/pulls/<N>/files?per_page=100" --jq '.[].filename'
-gh api "$R/commits/<oid>/check-runs" --jq '[.check_runs[] | select(.name != "review-report")] + ([.check_runs[] | select(.name == "review-report")] | sort_by(.id) | .[-1:]) | .[] | "\(.name)\t\(.status)\t\(.conclusion)"'
+gh api "$R/commits/<oid>/check-runs" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
 ```
 
-- **Red:** send it back. The line above lists only the newest `review-report`: fixing the body
-  starts a new run, and the old red one stays on the commit.
+- **Red:** send it back.
 - **Pending:** skip it; it keeps its place. If every PR left is pending, wait on the oldest's checks
   in one background loop (`until` every run is `completed`, `sleep 30`) instead of polling turn by
   turn, then read the queue again.
@@ -99,10 +98,10 @@ gh api $R/pulls/<N> --jq .body > "$(git rev-parse --git-dir)/BODY_TMP"
 node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/BODY_TMP"
 ```
 
-A body that lacks something goes back, with what the check printed. If `ship/<N>` has no
-`review-report.mts`, the PR deletes it: send it back. If only `<oid>` lacks it, the PR predates the
-check: send it back only for a missing review verdict, or a missing yes that
-`node .claude/hooks/owed.mts --print` says it needs.
+The check proves the body complete, not the review honest. A body that lacks something goes back,
+with what it printed. If `ship/<N>` has no `review-report.mts`, the PR deletes it: send it back. If
+only `<oid>` lacks it, the PR predates the check: send it back only for a missing review verdict, or
+a missing yes that `node .claude/hooks/owed.mts --print` says it needs.
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
 already landed), goes back to its author, who rebases it: GitHub's rebase merge can't repeat a fix
@@ -119,7 +118,8 @@ made the same version bump; a conflict already went back at step 2.
 If it changed the tree, commit that as one commit on `ship/<N>`. The author's review never saw it,
 so run `review` on `origin/main..HEAD` now, before any push; a blocking verdict sends the PR back.
 On a pass, fix nothing: decline each minor finding as the author's to fix (one you'd grade higher
-sends the PR back), and add your report beside the author's:
+sends the PR back), and add your report beside the author's, or send the PR back when the body has
+no room for it:
 
 ```sh
 B="$(git rev-parse --git-dir)/BODY_TMP"

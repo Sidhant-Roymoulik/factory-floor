@@ -84,8 +84,8 @@ Write yours to a JSON file in your scratch directory and run `review-report.mts 
 }
 ```
 
-- `same`: the same problem as another finding, whose mark and outcome it takes. A serious finding
-  can only share one the verifier didn't reject.
+- `same`: the same problem as another finding, whose mark and outcome it takes. One the verifier
+  settles can only share a finding the verifier settled and didn't reject.
 - `grade`: the severity you'd give a real problem the reviewer graded too high or too low.
 - An outcome, once there is one (step 4): `fixed` (the commit that fixed it, or `PR body`),
   `declined` (why), or `accepted` (the user's words, when they choose to leave a finding as it is).
@@ -122,8 +122,8 @@ read the diff and push; `stage-release` step 3 says when its quick check counts.
 
 `stage-release` step 7 runs `review-report.mts report <body file>`, also when no reviewer is owed.
 It writes every reviewer's verdicts and every finding, with its evidence and outcome, and refuses
-while something is missing. Never edit the block it writes, which could hide a finding from the user
-and from CI: note what is wrong and run it again.
+while something is missing. Never edit the block it writes, which could hide a finding from the
+user: note what is wrong and run it again.
 
 # The project's reviewer prompts
 
