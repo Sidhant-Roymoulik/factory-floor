@@ -134,7 +134,7 @@ function saidIn(file: string): Said | null {
   // quirk(Claude Code): a session outside the project has no project agents, so a general one is told
   // to read the agent's file
   if (!type || type === "general-purpose")
-    type = prompt.match(/\bread\b[^\n]*?agents\/(\w+)\.md/i)?.[1] ?? "";
+    type = prompt.match(/\bread [`'"]?(?:[\w./\\:-]*[\\/])?agents[\\/]+(\w+)\.md/i)?.[1] ?? "";
   return type === "reviewer" || type === "verifier" ? { file, prompt, kind: type, texts } : null;
 }
 
@@ -369,7 +369,8 @@ export function chatNote(review: Review) {
 }
 
 // rule: a finding quotes code from a diff anyone may write, so its text may not link, mention or close.
-// A code span is what stops GitHub: it links names after decoding entities, and drops zero-width spaces.
+// A code span is what stops GitHub: it links names after decoding entities. It also drops
+// zero-width spaces, which would join what they kept apart, so they go first.
 const LINKS = /[^\s`]*(?:[@#]|:\/\/|\bGH-\d|\bwww\.)[^\s`]*/gi;
 export function quoted(text: string, longest: number) {
   const parts: string[] = [];
@@ -384,12 +385,16 @@ export function quoted(text: string, longest: number) {
   };
   const escape = (part: string) =>
     parts.push(part.replace(/[&<>[\]`\\]/g, (c) => `&#${c.charCodeAt(0)};`));
-  const line = short(oneLine(text), longest);
+  const line = short(
+    oneLine(text.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")),
+    longest,
+  );
   split(line, /(?<![`\\])(`+)(?!`)(.*?[^`])\1(?!`)/g, (between) => split(between, LINKS, escape));
   // two code spans that touch would read as one
-  return parts
-    .filter(Boolean)
-    .reduce((out, part) => out + (out.endsWith("`") && part.startsWith("`") ? " " : "") + part, "");
+  return parts.reduce(
+    (out, part) => out + (out.endsWith("`") && part.startsWith("`") ? " " : "") + part,
+    "",
+  );
 }
 
 const WITHHELD = "withheld here, shown to the user in the session";

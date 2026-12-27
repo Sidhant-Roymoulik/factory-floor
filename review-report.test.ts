@@ -71,6 +71,7 @@ test("a section gives its verdict and each whole finding", () => {
     "",
     "  ```ts",
     "- **minor** not a finding, in a fence",
+    "- should fix the sort",
     "  ```",
     "- **minor** (security) Second.",
 
@@ -100,6 +101,13 @@ test("a severity followed by any punctuation is a finding, and one that runs int
     "- **minor.** b",
     "- **minor:** b",
     "- should fix - b",
+    "- **should fix** – b",
+    "- **should fix** — b",
+    "- **should fix**, b",
+    "- **should fix**. b",
+    "- **should fix** / b",
+    "- **should fix**: b",
+    "- **Should fix** b",
     "2. **blocking** (security) b",
     "### should fix: b",
     "### **blocking** b",
@@ -108,7 +116,11 @@ test("a severity followed by any punctuation is a finding, and one that runs int
     const s = read(line);
     assert.ok(s && typeof s !== "string", line);
     assert.equal(s.findings.length, 2, line);
-    assert.match(s.findings[1].text, /b$/);
+    assert.equal(
+      s.findings[1].text.replace(/^(?:[,/]? ?pre-existing(?:\*\*|:)|\(security\)) /, ""),
+      "b",
+      line,
+    );
   }
   for (const line of [
     "- **Minor finding from before:** fixed.",
@@ -390,7 +402,7 @@ test("a long review is shortened to fit GitHub's limit, or refused", () => {
 
 test("nothing GitHub would link, mention or close is left outside a code span", () => {
   const spans = /(?<!`)(`+)(?!`).*?[^`]\1(?!`)/g;
-  const live = /[@#](?!\d\d;)\w|(?<!&)#\d|:\/\/|GH-\d|www\.|&(?!#\d\d;)|[<[`\\]/;
+  const live = /[@#](?!\d\d;)\w|(?<!&)#\d|:\/\/|GH-\d|gh-\d|www\.|&(?!#\d\d;)|[<[`\\]/;
   for (const text of [
     "Fixes #12 for @someone, GH-1, https://e.example www.e.example",
     "owner/repo#12 closes owner/repo@abc1234",
@@ -402,6 +414,13 @@ test("nothing GitHub would link, mention or close is left outside a code span", 
     "\\` @octocat closes #1 `",
     "\\@octocat",
     "<img src=x> ![x](https://e.example/p.png)",
+    "[x](../../settings) gh-1",
+    "``a @b`",
+    "``x``@a",
+    "GH\u200b-1 https:\u200b//e.example/x www\u200b.e.example",
+    "`q`\u200b`` @octocat closes #1 ``",
+    "`\u200b` ``@octocat closes #1``",
+    "`\u00ad` ``<!-- @octocat``",
   ]) {
     const out = quoted(text, 600);
     assert.doesNotMatch(out.replace(spans, ""), live, `${text} -> ${out}`);
@@ -419,6 +438,8 @@ test("a finding that quotes the report's markers doesn't end it", () => {
   const body = place(FIELDS, render(r, "k"));
   assert.deepEqual(checkBody(body, owes("tests", "security"), config), []);
   assert.equal(place(body, render(r, "k")), body);
+  const quoting = body.replace("What it does.", "Quotes `<!-- review-report k -->`. Keep this.");
+  assert.equal(place(quoting, render(r, "k")), quoting);
   assert.equal(place(body.replace(/\n/g, "\r\n"), render(r, "k")), body);
 });
 
@@ -546,11 +567,16 @@ test("a review runs from the subagents' own transcripts to a PR body that passes
   agent(
     "b",
     "builder",
-    `Fix .claude/agents/verifier.md. ${at}`,
+    `Read .claude/agents/verifier.md. ${at}`,
     handback("F1 — **Rejected**: no bug"),
   );
   assert.match(run("collect").out, /F1 .*: no mark/);
-  agent("g", "general-purpose", `Fix agents/verifier.md. ${at}`, handback("F1 — **Rejected**: no"));
+  agent(
+    "g",
+    "general-purpose",
+    `Read the finding, then fix agents/verifier.md. ${at}`,
+    handback("F1 — **Rejected**: no"),
+  );
   assert.match(run("collect").out, /F1 .*: no mark/);
   agent(
     "v",
