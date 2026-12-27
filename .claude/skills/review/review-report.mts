@@ -227,9 +227,9 @@ function resolved(review: Review): Review {
 const TAGGED =
   /\([^)]*(?<!\b(?:open|unfixed) or pre-?existing )\bsecurity\b(?!\.md\b|\s+reviewer['’]s\s+(?:prompt|file)\b)[^)]*\)/i;
 
-function isSecret(twins: Finding[], { mark, evidence, outcome }: Finding) {
+function isSecret(twins: Finding[], { mark, outcome }: Finding) {
   const security = twins.some((f) => f.reviewer === "security" || TAGGED.test(f.text));
-  const said = [evidence, ...twins.map((f) => f.text)].join(" ");
+  const said = twins.map((f) => `${f.text} ${f.evidence}`).join(" ");
   const live = outcome?.kind !== "fixed" || /pre-?existing/i.test(said);
   return twins.some((f) => f.private) || (security && mark !== "Rejected" && live);
 }

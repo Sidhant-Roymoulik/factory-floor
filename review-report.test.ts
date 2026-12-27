@@ -211,6 +211,10 @@ test("a finding raised twice shares its twin's mark and later outcome", () => {
     render(r, "k"),
     /F2 · should fix · correctness · pass 1 · Confirmed.*\n.*same as F1/,
   );
+  assert.match(
+    missingBeforeHandOff(r, [], () => false).join("\n"),
+    /F2 .*If a rebase replaced abc, `note` the new hash on F1/,
+  );
 });
 
 test("a fix counts only once the reviewer that raised it has reviewed again", () => {
@@ -325,6 +329,14 @@ test("the PR body holds back only an open or older security finding, and every t
     assert.deepEqual(addNotes(r, { [twin]: { same: first } }, config), []);
     assert.doesNotMatch(render(r, "k"), /LEAK/, `${twin} same as ${first}`);
   }
+  for (const asked of ["F1", "F2"]) {
+    const r = review();
+    addReports(r, "a", [from(section("tests", "pass", "**minor** LEAK", "**minor** LEAK too"))]);
+    addNotes(r, { F1: { mark: "Confirmed", evidence: "LEAK", declined: "LEAK" } }, config);
+    assert.deepEqual(addNotes(r, { F2: { same: "F1" } }, config), []);
+    addNotes(r, { [asked]: { private: true } }, config);
+    assert.doesNotMatch(render(r, "k"), /LEAK/, `${asked} asked for`);
+  }
 });
 
 test("a twin takes its root's outcome, so its own can't publish what the root withholds", () => {
@@ -373,6 +385,19 @@ test("a fixed security finding is held back when any twin says it is pre-existin
       assert.deepEqual(addNotes(r, { [twin]: { same: root } }, config), []);
       assert.doesNotMatch(render(r, "k"), /LEAK/, `${first} / ${second}, ${twin} same as ${root}`);
     }
+});
+
+test("a twin's own evidence that it is pre-existing holds the group back", () => {
+  const r = review();
+  addReports(r, "a", [
+    from(section("tests", "pass", "**minor** LEAK")),
+    from(section("security", "pass", "**minor** LEAK")),
+  ]);
+  const seen = { mark: "Confirmed", evidence: "seen" };
+  addNotes(r, { F1: { ...seen, fixed: "abc" } }, config);
+  addNotes(r, { F2: { ...seen, evidence: "pre-existing" } }, config);
+  assert.deepEqual(addNotes(r, { F2: { same: "F1" } }, config), []);
+  assert.doesNotMatch(render(r, "k"), /LEAK/);
 });
 
 test("a chain of twins is held back whole, whatever order it was noted in", () => {
