@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { git, owedAt, tier, TIERS } from "../../hooks/owed.mts";
+import { git, gitDirOf, owedAt, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
@@ -211,7 +211,6 @@ function rootOf(review: Review, f: Finding): Finding {
   return twin ? rootOf(review, twin) : f;
 }
 
-/** The review with each `same` finding given its twin's mark and outcome, and privacy shared. */
 function resolved(review: Review): Review {
   const root = (f: Finding) => rootOf(review, f);
   const secret = new Set(
@@ -220,13 +219,18 @@ function resolved(review: Review): Review {
   const findings = review.findings.map((f) => {
     const { mark, outcome } = root(f);
     const evidence = f.same ? `same as ${root(f).id}` : f.evidence;
-    return { ...f, mark, evidence, outcome: f.outcome ?? outcome, private: secret.has(root(f).id) };
+    return { ...f, mark, evidence, outcome, private: secret.has(root(f).id) };
   });
   return { ...review, findings };
 }
 
+// rule: a miss publishes a hole, so match any tag that opens the finding, and further on any that
+// names the reviewer or a kind of problem, but not `security.md` or "the security reviewer's prompt"
+const TAGGED =
+  /^\W*(?:pre-?existing\W*)?\([^)]*\bsecurity\b|\([^)]*\bsecurity\b[*_`]*(?:[- ](?:reviewer|finding|issue|concern|problem|risk|hole|gap|flaw|vulnerability|bug|related|relevant|sensitive)s?)?[*_`]*\s*(?:[),;:/&+—–]|(?:and|or)\b)/i;
+
 function isSecret(f: Finding, { mark, evidence, outcome }: Finding) {
-  const security = f.reviewer === "security" || /\([^)]*\bsecurity\b[^)]*\)/i.test(f.text);
+  const security = f.reviewer === "security" || TAGGED.test(f.text);
   const live = outcome?.kind !== "fixed" || /pre-?existing/i.test(`${f.text} ${evidence}`);
   return f.private || (security && mark !== "Rejected" && live);
 }
@@ -279,7 +283,8 @@ export function addNotes(
       }
     }
     const given = OUTCOMES.filter((k) => note[k] !== undefined);
-    if (given.length > 1) no(`more than one of ${given.join(", ")}`);
+    if (given.length && f.same) no(`it takes ${f.same}'s outcome, so record it there`);
+    else if (given.length > 1) no(`more than one of ${given.join(", ")}`);
     else if (given.length) {
       const [kind] = given;
       const text = note[kind];
@@ -318,7 +323,6 @@ export function missingBeforeFixes(review: Review, owed: Owed[]) {
   ];
 }
 
-/** `sees` says whether a pass at one commit covers a fix made in another. */
 export function missingBeforeHandOff(
   review: Review,
   owed: Owed[],
@@ -329,10 +333,10 @@ export function missingBeforeHandOff(
     const { kind, note } = f.outcome;
     if (kind === "declined") return cannotDecline(f);
     if (kind !== "fixed" || !serious(f.severity)) return null;
-    const again = review.passes
-      .slice(f.pass)
-      .some((p) => f.reviewer in p.verdicts && (note === "PR body" || sees(p.commit, note)));
-    return again ? null : `fixed, but ${f.reviewer} has not reviewed the fix`;
+    const later = review.passes.slice(f.pass).filter((p) => f.reviewer in p.verdicts);
+    if (later.some((p) => note === "PR body" || sees(p.commit, note))) return null;
+    const rebased = later.length ? `. If a rebase replaced ${note}, \`note\` its new hash` : "";
+    return `fixed, but ${f.reviewer} has not reviewed the fix${rebased}`;
   };
   return [
     ...missingBeforeFixes(review, owed),
@@ -553,7 +557,7 @@ function local(command: string, args: string[], config: Config) {
       "The PR body lacks",
     );
 
-  const gitDir = git(root, "rev-parse", "--path-format=absolute", "--git-dir");
+  const gitDir = gitDirOf(root);
   const file = join(gitDir, `${config.slug}-review.json`);
   const store: Store = existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))

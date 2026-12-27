@@ -122,6 +122,8 @@ const run = (cwd: string, args: string[]) => {
 export const git = (cwd: string, ...args: string[]) => run(cwd, args) ?? "";
 export const commonDir = (cwd: string) =>
   git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+export const gitDirOf = (cwd: string) =>
+  git(cwd, "rev-parse", "--path-format=absolute", "--git-dir");
 const lines = (s: string) => s.split("\n").filter(Boolean);
 
 function sinceBase(cwd: string, upstream: string, tip: string, ...against: string[]) {
@@ -248,7 +250,7 @@ function main() {
   if (agent && input.agent_type !== "builder") return;
   const file = input.tool_input?.file_path;
   const cwd = top(input.cwd) || top(file && dirname(file)) || top(process.cwd());
-  const gitDir = cwd && git(cwd, "rev-parse", "--path-format=absolute", "--git-dir");
+  const gitDir = cwd && gitDirOf(cwd);
   if (!gitDir) return;
   const config = loadConfig();
   const rules = loadRules();
