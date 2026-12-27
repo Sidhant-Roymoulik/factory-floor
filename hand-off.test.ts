@@ -36,10 +36,19 @@ type Fake = {
   runs?: object[];
   statuses?: object[];
   total?: number;
+  statusTotal?: number;
   after?: object;
   task?: Partial<Task>;
 };
-function run({ pull = {}, runs = green, statuses = [], total, after = {}, task = {} }: Fake) {
+function run({
+  pull = {},
+  runs = green,
+  statuses = [],
+  total,
+  statusTotal,
+  after = {},
+  task = {},
+}: Fake) {
   const now = {
     state: "open",
     draft: true,
@@ -57,7 +66,7 @@ function run({ pull = {}, runs = green, statuses = [], total, after = {}, task =
       return JSON.stringify({ total_count: total ?? runs.length, check_runs: runs });
     }
     if (args.length === 2 && call.includes(`/${HEAD}/status`))
-      return JSON.stringify({ total_count: statuses.length, statuses });
+      return JSON.stringify({ total_count: statusTotal ?? statuses.length, statuses });
     if (args.length === 2) return JSON.stringify(now);
     writes.push(call.replace(`repos/${config.repo}`, "R"));
     if (/ready/.test(call) && !/labels/.test(call)) Object.assign(now, { draft: false }, after);
@@ -114,6 +123,7 @@ test("anything missing stops it before it marks or labels", () => {
     ["status error", { statuses: [{ context: "ext", state: "error" }] }, /CI failed.*: ext/],
     ["status due", { statuses: [{ context: "ext", state: "pending" }] }, /still running.*: ext/],
     ["unread page", { total: 101 }, /more than 100 checks/],
+    ["unread statuses", { statusTotal: 101 }, /more than 100 checks/],
     ["running", { runs: [...green, pending] }, /still running on aaaaaaa: lint/],
     ...["failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure"].map(
       (conclusion): [string, Fake, RegExp] => [

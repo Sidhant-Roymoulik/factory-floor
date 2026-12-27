@@ -19,15 +19,28 @@ const ADD = git_("add");
 const COMMIT = git_("commit");
 const ADDS_ALL = /^(?:-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update|\.\/?|:\/?|\*)$/;
 const COMMITS_ALL = /^(?:-[qvnsepio]*a\S*|--all)$/;
-const KEYWORDS = /^(?:(?:do|then|else|if|while|until|time|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
+const KEYWORDS =
+  /^(?:(?:(?:do|then|else|if|while|until|time)(?=\s|$)|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
+const READ_WORDS =
+  "cd|echo|printf|true|:|sleep|for|done|break|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[";
+const READ_GIT = "fetch|status|log|rev-parse|rev-list|diff|show|ls-remote|merge-base";
+const LISTS_BRANCHES =
+  "(?:\\s+(?:--show-current|--list|-[avr]+|--contains\\s+\\S+))*\\s*(?:\\d*>.*)?\\)?$";
 const READS = new RegExp(
-  `^(?:(?:cd|echo|printf|true|:|sleep|for|done|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[)(?=[\\s)]|$)|(?:export\\s+)?\\w+=\\S*$|[)}]|${git_("fetch|status|log|rev-parse|rev-list|diff|show|ls-remote|merge-base").source}|${git_("branch").source}(?:\\s+(?:--show-current|--list|-[avr]+))*\\s*(?:\\d*>.*)?$)`,
+  [
+    `^(?:${READ_WORDS})(?=[\\s)]|$)`,
+    "^(?:export\\s+)?\\w+=\\S*$",
+    "^[)}]",
+    `^${git_(READ_GIT).source}`,
+    `^${git_("branch").source}${LISTS_BRANCHES}`,
+    `^${git_("remote").source}(?=[\\s)]*$|\\s+(?:-v|show|get-url)\\b)`,
+  ].join("|"),
 );
 const OPENS_PR = /\bgh\s+pr\s+(?:create|new)\b/;
 const PULLS = /\bgh\s+api\b.*\/pulls(?=\s|$)/;
 const LABELS =
   /\bgh\s+(?:(?:pr|issue)\s+(?:edit|create|new)\b.*\s(?:--add-label|--label|-l)[\s=]\S*|api\b.*\blabels\[\]=)ready-to-ship\b/;
-const NAMES = "([\\w.-]+/[\\w.-]+)";
+const NAMES = "(?:github\\.com/)?([\\w.-]+/[\\w.-]+)";
 const API_REPO = new RegExp(`\\bgh\\s+api\\b.*?\\s/?repos/${NAMES}`);
 const FLAG_REPO = new RegExp(`\\bgh\\s+(?:pr|issue)\\b.*?\\s(?:-R|--repo)[\\s=]${NAMES}`);
 const SET_REPO = new RegExp(`(?:^|[\\s;&])\\w+=/?repos/${NAMES}`);
@@ -220,8 +233,8 @@ export function gate(
 
 const stagesAll = (step: Step) => {
   const add = call(step, ADD);
-  if (add && (add.args.some((a) => ADDS_ALL.test(a)) || /\$\(|`/.test(add.rest))) return add;
-  if (add && /\bxargs\b/.test(step.part)) return add;
+  const unnamed = add && (/\$\(|`/.test(add.rest) || /\bxargs\b/.test(step.part));
+  if (unnamed || add?.args.some((a) => ADDS_ALL.test(a))) return add;
   const commit = call(step, COMMIT);
   return commit?.args.some((a) => COMMITS_ALL.test(a)) ? commit : null;
 };

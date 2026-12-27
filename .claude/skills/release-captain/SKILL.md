@@ -77,6 +77,7 @@ The PR body records what it owes, the review verdict, screenshots, its tier and 
 gh api $R/pulls/<N> --jq '{ref: .head.ref, oid: .head.sha, draft, mergeable, body}'
 gh api "$R/pulls/<N>/files?per_page=100" --jq '.[].filename'
 gh api "$R/commits/<oid>/check-runs" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"'
+gh api "$R/commits/<oid>/status" --jq '.statuses[] | "\(.context)\t\(.state)"'     # checks too
 ```
 
 - **Red:** send it back.
