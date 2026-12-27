@@ -128,7 +128,10 @@ repository's name in its URL differs from the checkout's folder. No repository's
   is owed for, such as a copy sync writes.
 - `.claude/project/reviewers/`: `<name>.local.md` adds the project's specifics to a factory reviewer
   prompt (`common.local.md` to all of them, `verifier.local.md` to the verifier), and `<name>.md`
-  with no factory prompt is a reviewer only the project has.
+  with no factory prompt is a reviewer only the project has. A `## Ask while building` section in
+  any `<name>` file, the factory's included, is also shown once to the main session and to each
+  `builder`, when the change first owes that reviewer: keep it to the few checks an author can act
+  on.
 - `.claude/project/skills/release.local.md`: the project's release steps, which `stage-release` and
   `release-captain` run by section name (the `builder` agent reads some too): `## Deploy`,
   `## Specs`, `## PR body`, `## Checks`, `## Proof`, `## Before landing`, `## Confirm prod` and

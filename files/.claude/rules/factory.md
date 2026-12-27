@@ -17,8 +17,8 @@ own.
 
 ## Handing work to the builder
 
-- Once the plan is settled, give a build that will take more than about ten tool calls to a
-  `builder` subagent. Make a smaller edit yourself: the hand-off costs more than it saves.
+- Once the plan is settled, give a build that will change four or more source files to a `builder`
+  subagent. Make a smaller edit yourself: the hand-off costs more than it saves.
 - Run one at a time, in the foreground (`run_in_background: false`), and leave the checkout alone
   until it returns: two writers would commit each other's work, and the stop check would fail on its
   half-built files.
@@ -41,7 +41,6 @@ own.
 - **Release it:** the captain's message that a cloud session's PR landed, or the PR's merge where
   the project has no captain, is the user's instruction to archive: call `archive_session` as
   `stage-release`, "After the hand-off", says.
-- A change to a procedure updates its skill in the same commit.
 
 ## Working with the user
 

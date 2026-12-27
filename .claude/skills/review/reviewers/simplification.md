@@ -5,14 +5,17 @@ mode or a fallback, is one more thing that can break on its own and one more thi
 has to keep in step. Copies drift apart. Check whether the diff adds paths it doesn't need, or
 leaves two where one would do. The diff alone doesn't show what already exists, so search the repo.
 
-## What to look for
+## Ask while building
 
 - **A helper that already exists.** For each new function, type or component, search the project's
   shared code for one that does the same job. Name the existing one.
-- **Parallel flows.** The same logic written once per variant where one shared function with a
-  parameter would do. Name the shared shape and where it should live.
 - **Read and write copies.** The same calculation in a read and in a write, or on the client and the
   server. Keep it as one function both sides call.
+
+## What to look for
+
+- **Parallel flows.** The same logic written once per variant where one shared function with a
+  parameter would do. Name the shared shape and where it should live.
 - **Workarounds.** A guard, cast, flag, retry or special case that exists because other code is
   awkward. Name the code that pushed the author there and the refactor that removes the need. Should
   fix at least.

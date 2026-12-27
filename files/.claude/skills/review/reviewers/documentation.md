@@ -8,20 +8,23 @@ after the diff, not the diff's own lines: the next agent reads the result and ne
 Where the project's lint already fails on something here (an issue or PR number, a narrating
 phrase), don't repeat what it catches. Look for what it can't.
 
+## Ask while building
+
+- **A stale statement.** Grep the old name, number, flag or rule the diff changes through every doc,
+  skill and reviewer prompt, the ones the diff didn't touch included. A sentence the diff made false
+  is a finding at its own `path:line`.
+- **A fact in two places.** Search the repo for each new or changed fact (a name, a limit, a rule, a
+  command, a list of files or values). If it already lives in another doc, code, a type or a config,
+  keep one home and link to it with a section reference. Name the home and the copy to cut. A table
+  that restates what code or a test says is a copy. Copies that agree are still copies: a diff that
+  edits the same fact in several files is the finding.
+
 ## What to look for
 
 - **History in disguise.** The after-state told as a before-state: "now", "no longer", "instead of
   the old", "the new", "legacy", "switched to", a migration or PR named as a milestone, a section
   kept to explain why something changed. A doc says what is true and why it must be, never how it
   got there. Rewrite it as the current state; delete what only recorded the change.
-- **A fact in two places.** Search the repo for each new or changed fact (a name, a limit, a rule, a
-  command, a list of files or values). If it already lives in another doc, code, a type or a config,
-  keep one home and link to it with a section reference. Name the home and the copy to cut. A table
-  that restates what code or a test says is a copy. Copies that agree are still copies: a diff that
-  edits the same fact in several files is the finding.
-- **A stale statement.** Grep the old name, number, flag or rule the diff changes through every doc,
-  skill and reviewer prompt, the ones the diff didn't touch included. A sentence the diff made false
-  is a finding at its own `path:line`.
 - **Figures that go stale silently.** A count, size, timing or list of everything. Name the command
   that produces it instead.
 - **Prose that restates code.** A doc line that narrates what a function does, where a path or a

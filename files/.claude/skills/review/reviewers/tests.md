@@ -18,6 +18,13 @@ Leave untested: presentation, constants, layout numbers and exact copy that no r
 anything types or lint already hold. A change to a set of values (`.claude/rules/factory.md`, "Prove
 it") still gets one table test over the full set: that each member is handled, not how it is worded.
 
+## Ask while building
+
+- **Missing coverage.** For each behavior the change adds or alters, name the test that fails
+  without it, including the wiring that calls a tested helper. If there is none and the behavior is
+  a rule, a boundary, a state transition or an error a user could hit, it needs one: an existing
+  test that can take the case comes before a new one.
+
 ## What to look for
 
 - **Weakened tests.** Deleted or loosened assertions, a `.skip` or `.only`, an expected value
@@ -26,10 +33,6 @@ it") still gets one table test over the full set: that each member is handled, n
 - **Regenerated baselines.** A changed snapshot or golden file needs a reason in the diff or the
   commit message that accounts for the difference. Each changed line should follow from the code
   change rather than bake in a regression.
-- **Missing coverage.** For each behavior the diff changes, find the test that would fail without
-  the change. If there is none and the behavior is a rule, a boundary, a state transition or an
-  error a user could hit, say which test to add and where: an existing test that can take the case
-  comes before a new one.
 - **Too many tests.** A test the diff adds or changes that falls short of "What a good test is". It
   has the same severity as missing coverage. Name the test to delete or merge, and what still guards
   the behavior.
