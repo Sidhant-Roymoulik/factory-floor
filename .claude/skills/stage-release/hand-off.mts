@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { changedFiles, git, loadRules, NO_YES, owedFor, reader, tier } from "../../hooks/owed.mts";
+import { changedFiles, git, NO_YES, owedAt, tier } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
 import { checkBody } from "../review/review-report.mts";
 
@@ -34,6 +34,20 @@ const stop = (why: string): never => {
   throw new Stop(why);
 };
 
+function readCi(commit: string, gh: Gh): Run[] {
+  const checks = JSON.parse(gh("api", `${commit}/check-runs?per_page=100`));
+  const older = JSON.parse(gh("api", `${commit}/status?per_page=100`));
+  const statuses = older.statuses.map((s: { context: string; state: string }) => ({
+    name: s.context,
+    status: s.state === "pending" ? "pending" : "completed",
+    conclusion: s.state,
+  }));
+  const runs = [...checks.check_runs, ...statuses];
+  if (runs.length < checks.total_count + older.total_count)
+    stop("CI has more than 100 checks, which this can't read in full: tell the user.");
+  return runs;
+}
+
 function checkCi(runs: Run[], { head, ciSkipped }: Task) {
   const at = head.slice(0, 7);
   if (!runs.length && !ciSkipped)
@@ -59,7 +73,6 @@ function wake(url: string, { number, config, cloud }: Task) {
 3. If no environment has that name, start nothing: tell the user the PR is queued and the captain's environment is missing.`;
 }
 
-/** Takes the PR to the queue, or throws at the first thing missing. It only reads, marks and labels. */
 export function handOff(task: Task, gh: Gh) {
   const { number, head, owed, config } = task;
   const api = `repos/${config.repo}`;
@@ -74,8 +87,7 @@ export function handOff(task: Task, gh: Gh) {
     );
   const lacks = checkBody(pull.body ?? "", owed, config);
   if (lacks.length) stop(`The PR body on GitHub lacks:\n${lacks.map((p) => `- ${p}`).join("\n")}`);
-  const checks = gh("api", `${api}/commits/${head}/check-runs?per_page=100`);
-  checkCi(JSON.parse(checks).check_runs, task);
+  checkCi(readCi(`${api}/commits/${head}`, gh), task);
 
   if (pull.draft) {
     if (task.cloud) gh("api", "-X", "POST", `${api}/pulls/${number}/ccr/ready_for_review`);
@@ -98,7 +110,11 @@ function main() {
     stop("usage: node .claude/skills/stage-release/hand-off.mts <PR number> [--ci-skipped]");
   const config = loadConfig();
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  const owed = owedFor(loadRules(), changedFiles(root), reader(root));
+  if (!changedFiles(root).length)
+    stop(
+      `Can't tell what this PR changes, so its tier is unknown: fetch origin/${config.defaultBranch}, with its history, then run this again.`,
+    );
+  const owed = owedAt(root);
   if (tier(owed, config) === "auto") console.log(NO_YES);
   const task = {
     number,

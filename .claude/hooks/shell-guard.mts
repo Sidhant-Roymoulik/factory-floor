@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, parseConfig } from "./config.mts";
 import type { Config } from "./config.mts";
-import { isLoaded, LOAD } from "./local.mts";
+import { isLoaded, STAGE_RELEASE_ARGS } from "./local.mts";
 import { RULES, commonDir, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
 
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
@@ -13,8 +13,7 @@ const READ_METHOD = /\s(?:-X|--method)[\s=]*GET\b/i;
 const FIELDS = /\s(?:-[fF]|--field|--raw-field|--input)\s/;
 const QUOTED = /(\s-\w*c\s+|\beval\s+)?(?:'([^']*)'|"((?:\\.|[^"\\])*)")/g;
 const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
-const git_ = (sub: string) =>
-  new RegExp(`\\bgit(?:\\.exe)?(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*\\s+(?:${sub})\\b`);
+const git_ = (sub: string) => new RegExp(`\\bgit(?:\\.exe)?${FLAGS}\\s+(?:${sub})\\b`);
 const PUSH = git_("push");
 const ADD = git_("add");
 const COMMIT = git_("commit");
@@ -22,13 +21,16 @@ const ADDS_ALL = /^(?:-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update|\.\/?|:\/?|\*)$/;
 const COMMITS_ALL = /^(?:-[qvnsepio]*a\S*|--all)$/;
 const KEYWORDS = /^(?:(?:do|then|else|if|while|until|time|!|[({]|(?:export\s+)?\w+=\$\()\s*)+/;
 const READS = new RegExp(
-  `^(?:(?:cd|echo|printf|true|:|sleep|for|done|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[)(?=\\s|$)|(?:export\\s+)?\\w+=\\S*$|[)}]|${git_("fetch|status|log|rev-parse|rev-list|branch|diff|show|ls-remote|merge-base|remote").source})`,
+  `^(?:(?:cd|echo|printf|true|:|sleep|for|done|fi|set|tail|head|grep|cat|wc|ls|pwd|test|\\[)(?=[\\s)]|$)|(?:export\\s+)?\\w+=\\S*$|[)}]|${git_("fetch|status|log|rev-parse|rev-list|diff|show|ls-remote|merge-base").source}|${git_("branch").source}(?:\\s+(?:--show-current|--list|-[avr]+))*\\s*(?:\\d*>.*)?$)`,
 );
 const OPENS_PR = /\bgh\s+pr\s+(?:create|new)\b/;
 const PULLS = /\bgh\s+api\b.*\/pulls(?=\s|$)/;
 const LABELS =
-  /\bgh\s+(?:pr\s+(?:edit|create|new)\b.*\s(?:--add-label|--label|-l)[\s=]\S*|api\b.*\blabels\[\]=)ready-to-ship\b/;
-const REPO = /(?:\brepos\/|\s(?:-R|--repo)[\s=])([\w.-]+\/[\w.-]+)/gi;
+  /\bgh\s+(?:(?:pr|issue)\s+(?:edit|create|new)\b.*\s(?:--add-label|--label|-l)[\s=]\S*|api\b.*\blabels\[\]=)ready-to-ship\b/;
+const NAMES = "([\\w.-]+/[\\w.-]+)";
+const API_REPO = new RegExp(`\\bgh\\s+api\\b.*?\\s/?repos/${NAMES}`);
+const FLAG_REPO = new RegExp(`\\bgh\\s+(?:pr|issue)\\b.*?\\s(?:-R|--repo)[\\s=]${NAMES}`);
+const SET_REPO = new RegExp(`(?:^|[\\s;&])\\w+=/?repos/${NAMES}`);
 const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 const SWITCHES =
   /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|thin|signed|no-[\w-]+)|--[\w-]+=.*)$/;
@@ -101,12 +103,16 @@ function argsOf(text: string) {
 
 function steps(command: string, start: Dir = null): Step[] {
   let dir = start;
+  const outer: Dir[] = [];
   return commands(command).map((part) => {
     const step: Step = { part: part.trim(), dir };
+    const brackets = part.replace(/\$\([^()]*\)/g, "").match(/[()]/g) ?? [];
+    for (const b of brackets) if (b === "(") outer.push(dir);
     if (!PUSH.test(part) && MOVES.test(part)) {
       const cd = step.part.match(CD);
       dir = cd ? enter(dir, cd[1]) : UNKNOWN;
     }
+    for (const b of brackets) if (b === ")" && outer.length) dir = outer.pop()!;
     return step;
   });
 }
@@ -143,12 +149,11 @@ export function unquoted(command: string) {
   return unquote(kept.join("\n"));
 }
 
+const writes = (part: string) =>
+  WRITE_METHOD.test(part) || (FIELDS.test(part) && !READ_METHOD.test(part));
+
 const writesMain = (command: string, apiMain: RegExp) =>
-  commands(command).some(
-    (part) =>
-      apiMain.test(part) &&
-      (WRITE_METHOD.test(part) || (FIELDS.test(part) && !READ_METHOD.test(part))),
-  );
+  commands(command).some((part) => apiMain.test(part) && writes(part));
 
 function tierAt(cwd: string, sha: string, config: Config) {
   const main = git(cwd, "ls-remote", "origin", `refs/heads/${config.defaultBranch}`).split(/\s/)[0];
@@ -221,19 +226,19 @@ const stagesAll = (step: Step) => {
   return commit?.args.some((a) => COMMITS_ALL.test(a)) ? commit : null;
 };
 
-const opensPr = (part: string) =>
-  OPENS_PR.test(part) ||
-  (PULLS.test(part) && !READ_METHOD.test(part) && (WRITE_METHOD.test(part) || FIELDS.test(part)));
+const opensPr = (part: string) => OPENS_PR.test(part) || (PULLS.test(part) && writes(part));
 
 // rule: these catch a session's habits, not a deliberate workaround, so a folder or a repository
 // the guard can't read is let through
 function shipping(command: string, { ours, loaded, config }: Session) {
   const isOurs = (dir: Dir) => dir !== UNKNOWN && ours(dir ?? ".");
-  const names = (text: string) => [...text.matchAll(REPO)].map((m) => m[1].toLowerCase());
   const all = steps(command).filter(({ part }) => part && !part.startsWith("#"));
   const forUs = ({ part, dir }: Step) => {
-    const named = names(part).length ? names(part) : names(command);
-    return named.length ? named.includes(config.repo.toLowerCase()) : isOurs(dir);
+    const named =
+      part.match(API_REPO) ??
+      part.match(FLAG_REPO) ??
+      (/\bgh\s+api\s.*\$/.test(part) ? command.match(SET_REPO) : null);
+    return named ? named[1].toLowerCase() === config.repo.toLowerCase() : isOurs(dir);
   };
   for (const [i, step] of all.entries()) {
     const { part } = step;
@@ -247,7 +252,7 @@ function shipping(command: string, { ours, loaded, config }: Session) {
     if (before && isOurs(push.dir))
       return `\`git push\` runs after \`${before.part.slice(0, 60)}\` in the same command, so it can push what that got wrong. Run that first, read its result, then push in a call of its own. Only \`cd\`, \`git fetch\` and commands that just read may come before the push.`;
     if (opensPr(part) && forUs(step) && !loaded())
-      return `opening a PR in ${config.repo} needs its \`stage-release\` skill, which this session hasn't loaded: it says what comes before the PR and what the body holds. Load it with the Skill tool, then follow it from step 1. If it can't load, read ${join(ROOT, ".claude/skills/stage-release/SKILL.md")}, then run \`node "${join(ROOT, ".claude/hooks/local.mts")}" ${LOAD}\`, which prints the project's steps and records that you have them.`;
+      return `opening a PR in ${config.repo} needs its \`stage-release\` skill, which this session hasn't loaded: it says what comes before the PR and what the body holds. Load it with the Skill tool, then follow it from step 1. If it can't load, read ${join(ROOT, ".claude/skills/stage-release/SKILL.md")}, then run \`node "${join(ROOT, ".claude/hooks/local.mts")}" ${STAGE_RELEASE_ARGS}\`, which prints the project's steps and records that you have them.`;
     if (config.captain && LABELS.test(part) && forUs(step))
       return "`ready-to-ship` is added by the hand-off command, which first checks the PR's body, CI and tier: `node .claude/skills/stage-release/hand-off.mts <N>`. If that command itself is broken, tell the user, who can add the label on GitHub.";
   }
@@ -316,8 +321,9 @@ export async function decide(
   }
   const allowed = allowedBy(tool, command, cwd, guard);
   if (allowed) return ["allow", `shell-guard: ${allowed}`];
+  let home: string | undefined;
   const refusal = check(command, projectChecks, {
-    ours: (dir) => commonDir(resolve(cwd, dir)) === commonDir(ROOT),
+    ours: (dir) => samePath(commonDir(resolve(cwd, dir)), (home ??= commonDir(ROOT))),
     loaded: () => isLoaded("stage-release", session),
     config,
   });

@@ -159,6 +159,8 @@ export const reader =
       return null;
     }
   };
+
+export const owedAt = (cwd: string) => owedFor(loadRules(), changedFiles(cwd), reader(cwd));
 const key = (o: Owed) => `${o.kind}:${o.name}`;
 
 function main() {
@@ -166,7 +168,7 @@ function main() {
   if (process.argv.includes("--print")) {
     const cwd = top(process.cwd());
     if (!cwd) return;
-    const owed = owedFor(loadRules(), changedFiles(cwd), reader(cwd));
+    const owed = owedAt(cwd);
     console.log(`Tier ${tier(owed)}: ${describe(owed)}`);
     if (tier(owed) === "auto") console.log(NO_YES);
     return;
@@ -179,7 +181,7 @@ function main() {
   const cwd = top(input.cwd) || top(file && dirname(file)) || top(process.cwd());
   const gitDir = cwd && git(cwd, "rev-parse", "--path-format=absolute", "--git-dir");
   if (!gitDir) return;
-  const owed = owedFor(loadRules(), changedFiles(cwd), reader(cwd));
+  const owed = owedAt(cwd);
   const session = input.session_id || "manual";
   const { project, slug } = loadConfig();
   const seen = join(gitDir, `${slug}-owed-${String(session).replace(/[^\w-]/g, "")}`);
