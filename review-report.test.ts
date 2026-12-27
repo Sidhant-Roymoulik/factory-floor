@@ -23,6 +23,7 @@ import {
   place,
   quoted,
   render,
+  told,
 } from "./files/.claude/skills/review/review-report.mts";
 import type { Note, Report, Review } from "./files/.claude/skills/review/review-report.mts";
 
@@ -377,6 +378,22 @@ test("a serious finding can't borrow a rejection, or a mark the session gave", (
     assert.match(addNotes(r, { F2: { same } }, config).join(), /the verifier settles it/);
 });
 
+test("a general agent has the role whose file its task says to read", () => {
+  for (const task of [
+    "Read .claude/agents/verifier.md first",
+    "First read `.claude/agents/verifier.md`.",
+    "Read C:\\x\\.claude\\agents\\verifier.md",
+    "Read agents/verifier.md",
+  ])
+    assert.equal(told(task), "verifier", task);
+  for (const task of [
+    "Spread .claude/agents/verifier.md",
+    "Read myagents/verifier.md",
+    "Read this.\nFix agents/verifier.md",
+  ])
+    assert.equal(told(task), "", task);
+});
+
 test("a task names this checkout, not one whose path starts the same", () => {
   assert.ok(names("Checkout: /x/repo.", "/x/repo"));
   assert.ok(names('["C:\\\\x\\\\repo\\\\a.ts"]', "C:/x/repo"));
@@ -421,10 +438,11 @@ test("nothing GitHub would link, mention or close is left outside a code span", 
     "`q`\u200b`` @octocat closes #1 ``",
     "`\u200b` ``@octocat closes #1``",
     "`\u00ad` ``<!-- @octocat``",
+    "GH\ufff9-1 GH\u034f-1",
   ]) {
     const out = quoted(text, 600);
     assert.doesNotMatch(out.replace(spans, ""), live, `${text} -> ${out}`);
-    assert.doesNotMatch(out, /\p{Cf}/u, "GitHub drops invisible characters");
+    assert.doesNotMatch(out, /[\p{Cf}\u034f]/u, "GitHub drops invisible characters");
   }
   assert.equal(quoted("a `@types/node` and ``a`b``", 600), "a `@types/node` and ``a`b``");
   assert.equal(quoted("for @someone, #1", 600), "for `@someone,` `#1`");

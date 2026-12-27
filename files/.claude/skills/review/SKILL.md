@@ -52,9 +52,9 @@ node .claude/skills/review/review-report.mts collect
 ```
 
 It knows a report by its agent's type and by the checkout path in its task. In a session that has no
-`reviewer` or `verifier` type, use a general one and have its task start with reading
-`.claude/agents/reviewer.md` or `verifier.md`. If it still can't find a report that was returned,
-save the section to a file, unedited, and add `--from <file>`.
+`reviewer` or `verifier` type, use a general one whose task opens with
+`Read .claude/agents/reviewer.md`, or `verifier.md`, in those words. If it still can't find a report
+that was returned, save the section to a file, unedited, and add `--from <file>`.
 
 ## 2. Verify every finding
 
