@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { git, gitDirOf, owedAt, tier, TIERS } from "../../hooks/owed.mts";
+import { git, gitDirOf, owedAt, reviewers, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
@@ -47,11 +47,6 @@ const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
-const REVIEWERS = ["reviewers", "../../project/reviewers"]
-  .map((dir) => fileURLToPath(new URL(dir, import.meta.url)))
-  .flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []))
-  .map((file) => file.replace(/\.md$/, ""))
-  .filter((name) => name !== "common");
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
 const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
 const FINDING = new RegExp(
@@ -68,7 +63,7 @@ export function parseSection(text: string): Section | string | null {
   const heading = text.match(SECTION);
   if (!heading) return null;
   const reviewer = heading[1];
-  if (!REVIEWERS.includes(reviewer)) return `"## ${reviewer}" is not a reviewer's name`;
+  if (!reviewers().includes(reviewer)) return `"## ${reviewer}" is not a reviewer's name`;
   const lines = text
     .slice(heading.index! + heading[0].length)
     .trim()
@@ -598,11 +593,9 @@ function local(command: string, args: string[], config: Config) {
       head,
       args.slice(1).map((f) => {
         const text = readFileSync(f, "utf8");
-        const section = parseSection(text);
         const isReviewer =
-          typeof section === "string"
-            ? owed.some((o) => section.startsWith(`${o.name}:`))
-            : section !== null;
+          reviewers().includes(text.match(SECTION)?.[1] ?? "") ||
+          VERDICT.test(text.trim().split("\n").at(-1)!);
         const kind = !isReviewer && parseSettled(text).length ? "verifier" : "reviewer";
         return { kind, texts: [text] };
       }),

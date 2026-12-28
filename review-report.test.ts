@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseConfig } from "./files/.claude/hooks/config.mts";
+import { reviewers } from "./files/.claude/hooks/owed.mts";
 import type { Owed } from "./files/.claude/hooks/owed.mts";
 import {
   addNotes,
@@ -145,14 +146,17 @@ test("a section with no verdict, or one its findings contradict, is refused", ()
 
 test("a report is only filed under a reviewer's name", () => {
   const hole = section("security", "blocking", "**should fix** Token in the log.");
-  for (const text of [`## Summary\n\nOne hole.\n\n${hole}`, hole.replace("## s", "## S")]) {
+  for (const text of [
+    `## Summary\n\nOne hole.\n\n${hole}`,
+    hole.replace("## s", "## S"),
+    hole.replace("security", "common"),
+  ]) {
     const r = review();
     assert.match(addReports(r, "a", [from(text)]).join(), /not a reviewer's name.*Ask it/);
     assert.deepEqual(r, review());
   }
-  const all =
-    "performance correctness security conventions tests simplification documentation visual";
-  for (const reviewer of all.split(" "))
+  assert.ok(reviewers().includes("security"));
+  for (const reviewer of reviewers())
     assert.deepEqual(parseSection(section(reviewer, "pass")), {
       reviewer,
       verdict: "pass",
@@ -785,6 +789,9 @@ test("a pass taken in before the fix was committed doesn't let the report throug
     /tests has not reviewed the fix\. If a rebase replaced [0-9a-f]{40}, `note` the new hash on F1/,
   );
   const recap = section("tests", "pass").replace("Verdict", "F1 — **Rejected**: fixed.\n\nVerdict");
+  const misheaded = run("collect", "--from", file(recap.replace("## tests", "## Tests"))).out;
+  assert.match(misheaded, /"## Tests" is not a reviewer's name.*Ask it/);
+  assert.match(run("report", file(FIELDS)).out, /tests has not reviewed the fix/);
   assert.match(run("collect", "--from", file(recap)).out, /Review pass 3: pass/);
   assert.match(run("report", file(FIELDS)).out, /Wrote the report/);
 });
