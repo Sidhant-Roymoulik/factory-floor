@@ -35,6 +35,8 @@ leaves two where one would do. The diff alone doesn't show what already exists, 
   still copies: a diff that edits the same value in several files is the finding.
 - **An unfinished cutover.** The diff adds a new path but leaves the old one in use somewhere, or
   keeps both behind a flag or an alias.
+- **Dead code lint can't see.** A branch no input reaches, a column or field nothing reads, a write
+  whose result is never used. Leave out what the project's lint already reports.
 
 Each finding names the simpler shape: what to merge, delete or inline, and where. An extra flow is
 blocking when the copies already disagree in a way a user would hit; say how. Otherwise it is should
