@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS prs (
 CREATE INDEX IF NOT EXISTS prs_session ON prs (session);
 CREATE TABLE IF NOT EXISTS sync (repo TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pruned (session TEXT PRIMARY KEY, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS scored (
   repo TEXT NOT NULL, number INTEGER NOT NULL, session TEXT NOT NULL, scored_at INTEGER NOT NULL,
   synced_at INTEGER, PRIMARY KEY (repo, number));
@@ -219,48 +220,54 @@ export function ingest(db: DatabaseSync, signal: Signal, text: string, now = Dat
   });
 }
 
-const setMeta = (db: DatabaseSync, key: string, value: number) =>
-  db
-    .prepare(
-      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = max(value, excluded.value)",
-    )
-    .run(key, value);
-const meta = (db: DatabaseSync, key: string) =>
-  (db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value as number | undefined) ?? 0;
-
 // Rows per DELETE. A raw row holds a whole payload, so far fewer of them take as long.
 const BATCH = { raw: 50, events: 500, points: 500, spans: 500 };
 const PAUSE = 50;
 
 // node:sqlite blocks the server while it runs, so a prune deletes in small batches and lets waiting
-// requests in between them. A prune cut short leaves pruned_at alone, so the next request resumes it.
-export async function prune(db: DatabaseSync, now = Date.now(), retention = RETENTION) {
-  const rowsBefore = now - retention.rowDays * DAY;
-  setMeta(db, "rows_since", rowsBefore);
-  for (const [table, time, before] of [
-    ["raw", "received_at", now - retention.rawDays * DAY],
-    ["events", "ts", rowsBefore],
-    ["points", "ts", rowsBefore],
-    ["spans", "start", rowsBefore],
+// requests in between them. A prune cut short leaves pruned_at alone, so a later request resumes it.
+export async function prune(db: DatabaseSync, now = Date.now()) {
+  const rowsBefore = now - RETENTION.rowDays * DAY;
+  // Kept with each delete, so no reader sums a session's rows without knowing that some are gone.
+  const mark = db.prepare(`INSERT INTO pruned (session, until) VALUES (?, ?)
+    ON CONFLICT DO UPDATE SET until = max(until, excluded.until)`);
+  for (const [table, time, session, before] of [
+    ["raw", "received_at", "NULL", now - RETENTION.rawDays * DAY],
+    ["events", "ts", "session", rowsBefore],
+    ["points", "ts", "session", rowsBefore],
+    ["spans", "start", "session", rowsBefore],
   ] as const) {
     const batch = db.prepare(
-      `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${time} < ? LIMIT ${BATCH[table]})`,
+      `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${time} < ? LIMIT ${BATCH[table]})
+        RETURNING ${session} AS session, ${time} AS time`,
     );
-    while (batch.run(before).changes === BATCH[table]) await sleep(PAUSE);
+    const deleteBatch = () =>
+      inTransaction(db, () => {
+        const rows = batch.all(before) as { session: string | null; time: number }[];
+        const until = new Map<string, number>();
+        for (const row of rows)
+          if (row.session) until.set(row.session, Math.max(row.time, until.get(row.session) ?? 0));
+        for (const entry of until) mark.run(...entry);
+        return rows.length;
+      });
+    while (deleteBatch() === BATCH[table]) await sleep(PAUSE);
   }
-  const scoresBefore = now - retention.scoreDays * DAY;
+  const scoresBefore = now - RETENTION.scoreDays * DAY;
   inTransaction(db, () => {
     db.prepare(
       "DELETE FROM verdicts WHERE (repo, number) IN (SELECT repo, number FROM scored WHERE scored_at < ?)",
     ).run(scoresBefore);
     db.prepare("DELETE FROM scored WHERE scored_at < ?").run(scoresBefore);
-    setMeta(db, "pruned_at", now);
+    db.prepare(
+      "INSERT INTO meta (key, value) VALUES ('pruned_at', ?) ON CONFLICT DO UPDATE SET value = excluded.value",
+    ).run(now);
   });
 }
 
-export const prunedAt = (db: DatabaseSync) => meta(db, "pruned_at");
-/** Events, points and spans from before this time are deleted, or being deleted; 0 before any prune. */
-export const rowsSince = (db: DatabaseSync) => meta(db, "rows_since");
+export function prunedAt(db: DatabaseSync): number {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get();
+  return (row?.value as number | undefined) ?? 0;
+}
 
 export type Disk = { used: number; reusable: number; total: number };
 

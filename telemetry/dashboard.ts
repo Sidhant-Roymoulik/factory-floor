@@ -34,9 +34,8 @@ export type View = {
   prRepo?: string | null;
   sort?: "cost" | null;
   now?: number;
-  disk?: Disk | null;
 };
-type Ctx = Required<Omit<View, "prNumber" | "prRepo" | "sort" | "disk">> & {
+type Ctx = Required<Omit<View, "prNumber" | "prRepo" | "sort">> & {
   prNumber: number | null;
   prRepo: string | null;
   sort: "cost" | null;
@@ -48,7 +47,6 @@ const DAY = 86_400_000;
 // No page may reach past the rows prune keeps: its figures would come out too low.
 export const RANGES = [7, 30, RETENTION.rowDays];
 const WEEKS = Math.floor(RETENTION.rowDays / 7);
-/** How full the volume is when the dashboard warns: days before writes fail, not hours. */
 const NEARLY_FULL = 0.85;
 const STAGES: [keyof Stages, string][] = [
   ["working", "Working"],
@@ -161,18 +159,21 @@ function link(path: string, ctx: Pick<Ctx, "days" | "repo"> & { sort?: Ctx["sort
   return `${path}?days=${ctx.days}${repo}${sort}${extra}`;
 }
 
-function diskPanel(disk: Disk | null) {
+const meter = (fraction: number, warn = false) =>
+  `<div class="meter${warn ? " warn" : ""}"><div style="width:${(fraction * 100).toFixed(1)}%"></div></div>`;
+
+export function diskPanel(disk: Disk | null) {
   const label = `<span class="lbl">Disk</span>`;
   if (!disk) return `<div class="disk">${label}<span class="note">Disk use unknown</span></div>`;
   const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
   const inUse = disk.used - disk.reusable;
   const full = inUse / disk.total;
   const warn = full >= NEARLY_FULL;
-  return `<div class="disk">${label}<div class="meter${warn ? " warn" : ""}"><div style="width:${(full * 100).toFixed(1)}%"></div></div>
+  return `<div class="disk">${label}${meter(full, warn)}
 <span class="note"><span class="num"${warn ? "" : ' style="color:var(--ink)"'}>${Math.floor(full * 100)}%</span> used, ${gb(inUse)} of ${gb(disk.total)}</span>${warn ? `<span class="note warn" role="status" style="font-weight:600">Nearly full. Extend the volume, or new telemetry will be lost.</span>` : ""}</div>`;
 }
 
-function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath, disk: Disk | null) {
+function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
   const waiting = ctx.inbox.waiting.length;
   const pages = Object.entries(PAGES)
     .map(
@@ -189,7 +190,7 @@ function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath, disk: Disk | nul
   )
     .map((r) => projectLink(r, repoName(r)))
     .join("")}</nav>
-${diskPanel(disk)}
+${diskPanel(diskUse(db))}
 <div class="who"><span>${esc(ctx.login)}</span><form method="post" action="/auth/logout" style="margin:0"><button class="chip" style="font-size:12px;padding:4px 10px;cursor:pointer">Sign out</button></form></div></aside>`;
 }
 
@@ -223,7 +224,7 @@ export function render(db: DatabaseSync, path: PagePath, view: View) {
   const { name, render: body } = PAGES[path];
   return page(
     `${name} · Factory telemetry`,
-    `<div class="shell">${sidebar(db, ctx, path, view.disk === undefined ? diskUse(db) : view.disk)}<main>${body(db, ctx)}</main></div>`,
+    `<div class="shell">${sidebar(db, ctx, path)}<main>${body(db, ctx)}</main></div>`,
   );
 }
 
@@ -239,9 +240,12 @@ function kpis(tiles: [string, string, string][]) {
     .join("")}</section>`;
 }
 
+const medianOf = (s: Summary) =>
+  s.expired ? `median of ${s.merged - s.expired} of ${plural(s.merged, "PR")}` : "median";
+
 const headline = (s: Summary): [string, string, string][] => [
-  ["Cost per merged PR", usd(s.costPerPr), "median, estimated, split by PR"],
-  ["Active time", duration(s.active), "median, idle left out"],
+  ["Cost per merged PR", usd(s.costPerPr), `${medianOf(s)}, estimated, split by PR`],
+  ["Active time", duration(s.active), `${medianOf(s)}, idle left out`],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -251,7 +255,7 @@ function barRows(rows: { label: string; value: number; shown: string; warn?: boo
   return rows
     .map(
       (r) =>
-        `<div class="barrow"><span>${esc(r.label).replaceAll(":", ":<wbr>")}</span><div class="meter${r.warn ? " warn" : ""}"><div style="width:${max ? ((r.value / max) * 100).toFixed(1) : 0}%"></div></div><span class="num">${esc(r.shown)}</span></div>`,
+        `<div class="barrow"><span>${esc(r.label).replaceAll(":", ":<wbr>")}</span>${meter(max && r.value / max, r.warn)}<span class="num">${esc(r.shown)}</span></div>`,
     )
     .join("");
 }
@@ -510,7 +514,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/metrics", `Metrics, last ${ctx.days} days`, `${scope(ctx)}. Spend figures are estimates at API prices, not your bill.`)}
 ${kpis([
   ...headline(s).slice(0, 3),
-  ["Prompts per PR", num(s.promptsPerPr), "median, incl. automated"],
+  ["Prompts per PR", num(s.promptsPerPr), `${medianOf(s)}, incl. automated`],
   [
     "Spend never shipped",
     usd(s.unshipped),
@@ -703,7 +707,7 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
       ? prs.find((p) => p.session)
       : prs.find((p) => p.number === ctx.prNumber && (!ctx.prRepo || p.repo === ctx.prRepo));
   const noRun = `<p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p>`;
-  const expired = `<p class="note" style="font-size:14px">Some of this run's detailed data is past the ${RETENTION.rowDays} days kept, so its figures are left out.</p>`;
+  const expired = `<p class="note" style="font-size:14px;padding-top:12px">Some of this run's detailed data is past the ${RETENTION.rowDays} days kept, so its figures are left out.</p>`;
   const detail = selected?.expired
     ? expired
     : selected?.session
@@ -721,7 +725,7 @@ ${tableCard(
       project(p.repo),
       kindPill(kindOf(p)),
       tierPill(p.tier),
-      `<div class="stagecell">${stackBar(p.stages, 12)}</div>`,
+      p.active == null ? "—" : `<div class="stagecell">${stackBar(p.stages, 12)}</div>`,
       `<span style="font-weight:600">${duration(p.active)}</span>`,
       `<span class="num">${usd(p.cost)}</span>`,
       num(p.prompts),

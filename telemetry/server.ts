@@ -32,6 +32,7 @@ const MAX_BODY = 4 * 1024 * 1024;
 const SYNC_EVERY = 5 * 60_000;
 const KEEP_ALIVE = 15_000;
 const PRUNE_EVERY = 86_400_000;
+const PRUNE_RETRY = 5 * 60_000;
 
 type Req = IncomingMessage;
 type Res = ServerResponse;
@@ -147,9 +148,12 @@ export function createApp(
   let syncing: Promise<void> | null = null;
   let triedAt = 0;
   let pruning: Promise<void> | null = null;
+  let pruneTriedAt = 0;
 
   function pruneIfDue() {
-    if (pruning || now() - prunedAt(db) <= PRUNE_EVERY) return;
+    if (pruning || now() - pruneTriedAt < PRUNE_RETRY) return;
+    if (now() - prunedAt(db) <= PRUNE_EVERY) return;
+    pruneTriedAt = now();
     pruning = prune(db, now())
       .catch((error) => console.error("prune:", error))
       .finally(() => {

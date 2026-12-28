@@ -1,7 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
-import { rowsSince } from "./db.ts";
-
 export type Range = { from: number; repo?: string | null };
 export type PrRecord = {
   repo: string;
@@ -26,8 +24,9 @@ export type PrRecord = {
   prompts: number | null;
   share_from: number | null;
   share_to: number | null;
+  expired: number;
 };
-export type MergedPr = PrRecord & ReturnType<typeof activeTimesOf> & { expired: boolean };
+export type MergedPr = PrRecord & ReturnType<typeof activeTimesOf>;
 type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
@@ -55,16 +54,12 @@ function activeTimesOf(pr: PrRecord): {
   return { stages: { working, review }, active: working + review };
 }
 
-// The figures of each PR, all null when some of its share's rows are deleted: a sum over the rest
-// would read as a real, lower one. Where a session's first PR starts is unknown once its rows are
-// gone, so it is taken to have been at work for up to a day before it opened the PR.
-function withFigures(db: DatabaseSync, prs: PrRecord[]): MergedPr[] {
-  const kept = rowsSince(db);
-  return prs.map((pr) => {
-    const expired = pr.share_from != null && (pr.share_from || pr.created_at - DAY) < kept;
-    const shown = expired ? { ...pr, started_at: null, idle: null, cost: null, prompts: null } : pr;
-    return { ...shown, ...activeTimesOf(shown), expired };
-  });
+// No figure at all once some of a PR's rows are deleted: a sum over the rest would read as a real one.
+function withFigures(pr: PrRecord): MergedPr {
+  const shown = pr.expired
+    ? { ...pr, started_at: null, idle: null, cost: null, prompts: null }
+    : pr;
+  return { ...shown, ...activeTimesOf(shown) };
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -96,6 +91,9 @@ const IDLE_BY_STAGE = `(SELECT json_array(${idleWithin("s.started_at", "s.create
     WHERE e.session = s.session AND e.ts >= s.started_at AND e.ts <= ${SESSION_END})
   WHERE next - ts > ${IDLE})`;
 
+const EXPIRED = `EXISTS (SELECT 1 FROM pruned d WHERE d.session = s.session
+    AND d.until > s.share_from)`;
+
 export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
   const rows = db
     .prepare(
@@ -103,7 +101,7 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       picked AS (SELECT p.*, share_from, share_to FROM prs p LEFT JOIN shares USING (repo, number)
         WHERE p.merged_at >= :from ${repoClause(repo)}),
       ${STARTED}
-      SELECT s.*, ${SESSION_END} AS ended_at, ${IDLE_BY_STAGE} AS idle,
+      SELECT s.*, ${SESSION_END} AS ended_at, ${IDLE_BY_STAGE} AS idle, ${EXPIRED} AS expired,
         (SELECT SUM(value) FROM points pt WHERE pt.session = s.session AND pt.metric = '${COST}'
           AND pt.ts > s.share_from AND pt.ts <= s.share_to) AS cost,
         (SELECT SUM(e.name = 'user_prompt') FROM events e WHERE e.session = s.session
@@ -111,7 +109,7 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       FROM started s ORDER BY s.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
-  return withFigures(db, rows);
+  return rows.map(withFigures);
 }
 
 function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
@@ -146,6 +144,7 @@ export function summary(
   return {
     prs,
     merged: prs.length,
+    expired: prs.filter((p) => p.expired).length,
     costPerPr: median(prs.map((p) => p.cost)),
     active: median(prs.map((p) => p.active)),
     sendBackRate: prs.length ? prs.filter((p) => p.send_backs > 0).length / prs.length : null,
@@ -192,7 +191,11 @@ export function weeklyCostPerPr(
   return Array.from({ length: weeks }, (_, i) => {
     const from = start + i * 7 * DAY;
     const inWeek = prs.filter((p) => p.merged_at >= from && p.merged_at < from + 7 * DAY);
-    return { from, value: median(inWeek.map((p) => p.cost)), count: inWeek.length };
+    return {
+      from,
+      value: median(inWeek.map((p) => p.cost)),
+      count: inWeek.filter((p) => p.cost != null).length,
+    };
   });
 }
 
@@ -294,11 +297,12 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
         WHERE true ${repoClause(repo)} ORDER BY p.updated_at DESC LIMIT :limit),
       ${STARTED}
       SELECT s.*, ${SESSION_END} AS ended_at,
+        ${EXPIRED} AS expired,
         CASE WHEN s.state = 'merged' THEN ${IDLE_BY_STAGE} END AS idle
       FROM started s ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
-  return withFigures(db, rows);
+  return rows.map(withFigures);
 }
 
 export function loopPrs(db: DatabaseSync) {

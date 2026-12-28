@@ -114,9 +114,9 @@ and skill or subagent names (file contents and subagent prompts are dropped); no
 text; no user or org ids. The one exception is `verdicts`: the improvement loop's one-line summary
 of each failure it found, in its own words, with a pointer to where it happened. A Bash command can
 still carry a secret typed into it, and it is stored as typed. A resent batch is stored once.
-Retention is `RETENTION` in `telemetry/db.ts`: raw payloads are kept 7 days, the detailed rows
-(events, metric points, spans) 45, and the improvement loop's scores 365; PR records and weekly sums
-of every metric stay. No page shows a figure from before the rows it needs. Every page shows how
+Retention is `RETENTION` in `telemetry/db.ts`: raw payloads expire first, then the detailed rows
+(events, metric points, spans), then the improvement loop's scores; PR records and weekly sums of
+every metric stay. A page leaves out a figure whose rows have been deleted. Every page shows how
 full the volume is, and warns when it is nearly full: `fly volumes extend <id> -a <app> --size <GB>`
 adds space.
 
