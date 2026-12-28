@@ -268,9 +268,9 @@ The final reply: runs scored and how many were clean, runs skipped and why, step
 patterns table, fixes measured, the revert started or blocked, the fixes started or why none, the
 tags left for next week and why, and the lift started or why none, with the project removals started
 and the projects still waiting to sync. Link each PR's session, and the PR once its session has sent
-the link; don't wait for one, and pass on a link that comes after the report in one line. Add this
-session's cost:
-`select round(sum(value), 2) as usd from points where metric = 'claude_code.cost.usage' and session = '<this session's id>'`.
+the link; don't wait for one, and pass on a link that comes after the report in one line. Add what
+this run cost, not the session's total, since the collector deletes the session's older rows:
+`select round(sum(value), 2) as usd from points where metric = 'claude_code.cost.usage' and session = '<this session's id>' and ts >= <when this run started>`.
 
 ## A PR's own session
 

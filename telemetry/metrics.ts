@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
+import { rowsSince } from "./db.ts";
+
 export type Range = { from: number; repo?: string | null };
 export type PrRecord = {
   repo: string;
@@ -25,7 +27,7 @@ export type PrRecord = {
   share_from: number | null;
   share_to: number | null;
 };
-export type MergedPr = PrRecord & ReturnType<typeof activeTimesOf>;
+export type MergedPr = PrRecord & ReturnType<typeof activeTimesOf> & { expired: boolean };
 type CostRow = { key: string; repo: string | null; cost: number };
 export type Span = { name: string; start: number; end: number; attrs: Record<string, unknown> };
 
@@ -51,6 +53,18 @@ function activeTimesOf(pr: PrRecord): {
   const working = pr.created_at - pr.started_at - (idleWorking ?? 0);
   const review = pr.ended_at - pr.created_at - (idleReview ?? 0);
   return { stages: { working, review }, active: working + review };
+}
+
+// The figures of each PR, all null when some of its share's rows are deleted: a sum over the rest
+// would read as a real, lower one. Where a session's first PR starts is unknown once its rows are
+// gone, so it is taken to have been at work for up to a day before it opened the PR.
+function withFigures(db: DatabaseSync, prs: PrRecord[]): MergedPr[] {
+  const kept = rowsSince(db);
+  return prs.map((pr) => {
+    const expired = pr.share_from != null && (pr.share_from || pr.created_at - DAY) < kept;
+    const shown = expired ? { ...pr, started_at: null, idle: null, cost: null, prompts: null } : pr;
+    return { ...shown, ...activeTimesOf(shown), expired };
+  });
 }
 
 const repoClause = (repo: Range["repo"]) => (repo ? "AND repo = :repo" : "");
@@ -97,7 +111,7 @@ export function mergedPrs(db: DatabaseSync, { from, repo }: Range): MergedPr[] {
       FROM started s ORDER BY s.merged_at DESC`,
     )
     .all(params(from, repo)) as unknown as PrRecord[];
-  return rows.map((pr) => ({ ...pr, ...activeTimesOf(pr) }));
+  return withFigures(db, rows);
 }
 
 function costGroups(db: DatabaseSync, { from, repo }: Range, key: string) {
@@ -172,7 +186,7 @@ export function repos(db: DatabaseSync) {
 export function weeklyCostPerPr(
   prs: Pick<MergedPr, "merged_at" | "cost">[],
   now: number,
-  weeks = 8,
+  weeks: number,
 ) {
   const start = now - weeks * 7 * DAY;
   return Array.from({ length: weeks }, (_, i) => {
@@ -284,7 +298,7 @@ export function recentPrs(db: DatabaseSync, repo?: string | null, limit = 5) {
       FROM started s ORDER BY updated_at DESC`,
     )
     .all(repo ? { repo, limit } : { limit }) as unknown as PrRecord[];
-  return rows.map((pr) => ({ ...pr, ...activeTimesOf(pr) }));
+  return withFigures(db, rows);
 }
 
 export function loopPrs(db: DatabaseSync) {
