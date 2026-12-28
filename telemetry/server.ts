@@ -146,9 +146,15 @@ export function createApp(
   const get = config.githubToken ? githubClient(config.githubToken, fetchImpl) : null;
   let syncing: Promise<void> | null = null;
   let triedAt = 0;
+  let pruning: Promise<void> | null = null;
 
   function pruneIfDue() {
-    if (now() - prunedAt(db) > PRUNE_EVERY) prune(db, now());
+    if (pruning || now() - prunedAt(db) <= PRUNE_EVERY) return;
+    pruning = prune(db, now())
+      .catch((error) => console.error("prune:", error))
+      .finally(() => {
+        pruning = null;
+      });
   }
 
   async function syncAll() {

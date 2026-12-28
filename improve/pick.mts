@@ -1,8 +1,11 @@
 import { query } from "../files/.claude/skills/telemetry-query/telemetry-query.mts";
+import { RETENTION } from "../telemetry/db.ts";
 import { MAX_ROWS } from "../telemetry/query.ts";
 
 const DAY = 86_400_000;
-export const WINDOW_DAYS = 60;
+// A run is scored from its events, which begin before its PR opens, so the window ends a week
+// before the collector deletes them.
+export const WINDOW_DAYS = RETENTION.rowDays - 7;
 
 const unscored = `from prs p left join scored s using (repo, number)
 where s.number is null and p.session is not null and p.state in ('merged', 'closed')`;

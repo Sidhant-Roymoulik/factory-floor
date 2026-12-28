@@ -1,3 +1,5 @@
+import { RETENTION, diskUse } from "./db.ts";
+import type { Disk } from "./db.ts";
 import {
   BLUEPRINT,
   costBy,
@@ -32,8 +34,9 @@ export type View = {
   prRepo?: string | null;
   sort?: "cost" | null;
   now?: number;
+  disk?: Disk | null;
 };
-type Ctx = Required<Omit<View, "prNumber" | "prRepo" | "sort">> & {
+type Ctx = Required<Omit<View, "prNumber" | "prRepo" | "sort" | "disk">> & {
   prNumber: number | null;
   prRepo: string | null;
   sort: "cost" | null;
@@ -42,7 +45,11 @@ type Ctx = Required<Omit<View, "prNumber" | "prRepo" | "sort">> & {
 };
 
 const DAY = 86_400_000;
-export const RANGES = [7, 30, 90];
+// No page may reach past the rows prune keeps: its figures would come out too low.
+export const RANGES = [7, 30, RETENTION.rowDays];
+const WEEKS = Math.floor(RETENTION.rowDays / 7);
+/** How full the volume is when the dashboard warns: days before writes fail, not hours. */
+const NEARLY_FULL = 0.85;
 const STAGES: [keyof Stages, string][] = [
   ["working", "Working"],
   ["review", "Review and proof"],
@@ -76,7 +83,8 @@ a{color:var(--ink);text-decoration:none}a:hover{text-decoration:underline}.more{
 .side nav{display:flex;flex-direction:column;gap:2px}
 .side nav a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;font-size:14px;font-weight:500;color:var(--muted);white-space:nowrap}
 .side nav a:hover{text-decoration:none;color:var(--ink)}.side nav a[aria-current]{color:var(--ink);font-weight:600}
-.who{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted)}
+.disk{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+.who{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted)}
 main{min-width:0;box-sizing:border-box;padding:28px 40px 48px;display:flex;flex-direction:column}
 .lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .card{border-top:1px solid var(--rule);padding:20px 0;display:flex;flex-direction:column;gap:12px;min-width:0}
@@ -112,11 +120,11 @@ tr.detail td{white-space:normal;padding:4px 0 16px;border-top:0}tr.detail .card{
 .lanes{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 12px;align-items:center}
 .stagecell{min-width:140px}
 .activerow{display:grid;grid-template-columns:110px minmax(0,1fr) 70px;gap:12px;align-items:center}
-.cols{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+.cols{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
 @media (max-width:640px){
 .shell{grid-template-columns:minmax(0,1fr);background:none}
 .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--rule);gap:12px}
-.side nav{flex-direction:row;flex-wrap:wrap;gap:0 18px}.side nav .lbl{flex-basis:100%}.who{margin-top:0}
+.side nav{flex-direction:row;flex-wrap:wrap;gap:0 18px}.side nav .lbl{flex-basis:100%}.disk{margin-top:0}
 main{padding:20px 16px}.kpi+.kpi{border-left:0;padding-left:0}.kpi{padding-block:12px}.rows{display:block}.rows>div{display:flex;flex-wrap:wrap;gap:4px 16px}.rows>div>a:first-child{flex-basis:100%}.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.flow>div::after{content:none!important}.title{grid-template-columns:minmax(0,1fr)}.legend{gap:4px 8px;font-size:11px}.legend span{gap:4px}.ph{display:none}
 .barrow{grid-template-columns:minmax(0,1fr) auto}.barrow .meter{grid-column:1/-1;grid-row:2}
 .lanes{grid-template-columns:minmax(0,1fr);gap:4px}
@@ -153,7 +161,18 @@ function link(path: string, ctx: Pick<Ctx, "days" | "repo"> & { sort?: Ctx["sort
   return `${path}?days=${ctx.days}${repo}${sort}${extra}`;
 }
 
-function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
+function diskPanel(disk: Disk | null) {
+  const label = `<span class="lbl">Disk</span>`;
+  if (!disk) return `<div class="disk">${label}<span class="note">Disk use unknown</span></div>`;
+  const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
+  const inUse = disk.used - disk.reusable;
+  const full = inUse / disk.total;
+  const warn = full >= NEARLY_FULL;
+  return `<div class="disk">${label}<div class="meter${warn ? " warn" : ""}"><div style="width:${(full * 100).toFixed(1)}%"></div></div>
+<span class="note"><span class="num"${warn ? "" : ' style="color:var(--ink)"'}>${Math.floor(full * 100)}%</span> used, ${gb(inUse)} of ${gb(disk.total)}</span>${warn ? `<span class="note warn" role="status" style="font-weight:600">Nearly full. Extend the volume, or new telemetry will be lost.</span>` : ""}</div>`;
+}
+
+function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath, disk: Disk | null) {
   const waiting = ctx.inbox.waiting.length;
   const pages = Object.entries(PAGES)
     .map(
@@ -170,6 +189,7 @@ function sidebar(db: DatabaseSync, ctx: Ctx, current: PagePath) {
   )
     .map((r) => projectLink(r, repoName(r)))
     .join("")}</nav>
+${diskPanel(disk)}
 <div class="who"><span>${esc(ctx.login)}</span><form method="post" action="/auth/logout" style="margin:0"><button class="chip" style="font-size:12px;padding:4px 10px;cursor:pointer">Sign out</button></form></div></aside>`;
 }
 
@@ -203,7 +223,7 @@ export function render(db: DatabaseSync, path: PagePath, view: View) {
   const { name, render: body } = PAGES[path];
   return page(
     `${name} · Factory telemetry`,
-    `<div class="shell">${sidebar(db, ctx, path)}<main>${body(db, ctx)}</main></div>`,
+    `<div class="shell">${sidebar(db, ctx, path, view.disk === undefined ? diskUse(db) : view.disk)}<main>${body(db, ctx)}</main></div>`,
   );
 }
 
@@ -480,8 +500,9 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
           .map(({ repo, s: r }): [string, Summary] => [repoName(repo), r])),
   ];
   const weekly = weeklyCostPerPr(
-    mergedPrs(db, { from: ctx.now - 56 * DAY, repo: ctx.repo }),
+    mergedPrs(db, { from: ctx.now - WEEKS * 7 * DAY, repo: ctx.repo }),
     ctx.now,
+    WEEKS,
   );
   const max = Math.max(...weekly.map((w) => w.value ?? 0), 0.01);
   const agents = costBy(db, ctx, "agent.name");
@@ -682,7 +703,12 @@ function runsBody(db: DatabaseSync, ctx: Ctx) {
       ? prs.find((p) => p.session)
       : prs.find((p) => p.number === ctx.prNumber && (!ctx.prRepo || p.repo === ctx.prRepo));
   const noRun = `<p class="note" style="font-size:14px">PR #${ctx.prNumber} has no merged run with a session in the last ${ctx.days} days.</p>`;
-  const detail = selected?.session ? timelineSection(db, selected) : noRun;
+  const expired = `<p class="note" style="font-size:14px">Some of this run's detailed data is past the ${RETENTION.rowDays} days kept, so its figures are left out.</p>`;
+  const detail = selected?.expired
+    ? expired
+    : selected?.session
+      ? timelineSection(db, selected)
+      : noRun;
   const missing =
     !selected && ctx.prNumber != null ? `<section id="run" class="card">${noRun}</section>` : "";
   return `${titleRow(ctx, "/runs", "Runs", "Each merged PR with the session that made it. Select one to see where its time and money went.")}

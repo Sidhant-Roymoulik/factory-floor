@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { statfsSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +11,19 @@ import { gzipSync } from "node:zlib";
 
 import { parseArgs, query } from "../files/.claude/skills/telemetry-query/telemetry-query.mts";
 import { bearerOk, finishLogin, sessionCookie, signedInLogin } from "./auth.ts";
-import { PAGES, duration, idleAxis, kindOf, render } from "./dashboard.ts";
+import { PAGES, RANGES, duration, idleAxis, kindOf, render } from "./dashboard.ts";
 import type { PagePath } from "./dashboard.ts";
-import { ingest, openDb, openReadOnly, prune, prunedAt, recordVerdicts, runProblem } from "./db.ts";
+import {
+  RETENTION,
+  diskUse,
+  ingest,
+  openDb,
+  openReadOnly,
+  prune,
+  prunedAt,
+  recordVerdicts,
+  runProblem,
+} from "./db.ts";
 import {
   FIX_LABEL,
   deployTime,
@@ -376,17 +387,106 @@ describe("storage", () => {
     cleanup();
   });
 
-  it("prunes raw after 30 days and rows after a year, keeping weekly sums", () => {
+  it("keeps each table exactly its own number of days, and PRs and weekly sums for good", async () => {
     const { db, cleanup } = tempDb();
-    loadFixtures(db);
+    const now = t0;
+    const { rawDays, rowDays, scoreDays } = RETENTION;
+    assert.deepEqual({ rawDays, rowDays, scoreDays }, { rawDays: 7, rowDays: 45, scoreDays: 365 });
+    const days: Record<string, [string, number]> = {
+      raw: ["received_at", rawDays],
+      events: ["ts", rowDays],
+      points: ["ts", rowDays],
+      spans: ["start", rowDays],
+      scored: ["scored_at", scoreDays],
+    };
+    addPr(db, { number: 1, session: "s1" });
+    addPr(db, { number: 2, session: "s2" });
+    db.exec("INSERT INTO weekly VALUES (0, 'example/demo', 'm', 1)");
+    // Each table gets one row on its limit, which stays, and one a millisecond past it.
+    const at = (table: string) => [now - days[table][1] * DAY, now - days[table][1] * DAY - 1];
+    for (const ts of at("raw"))
+      db.prepare("INSERT INTO raw (received_at, signal, hash, body) VALUES (?, 'logs', ?, '')").run(
+        ts,
+        String(ts),
+      );
+    for (const ts of at("events")) addEvent(db, { name: "e", ts });
+    for (const ts of at("points")) addCost(db, { ts });
+    for (const ts of at("spans"))
+      db.prepare(
+        "INSERT INTO spans (trace_id, span_id, name, start, end, attrs) VALUES ('t', ?, 'n', ?, ?, '{}')",
+      ).run(String(ts), ts, now);
+    at("scored").forEach((ts, i) => recordVerdicts(db, run(i + 1, [verdict("a")]), ts));
+
     assert.equal(prunedAt(db), 0);
-    prune(db, t0 + 31 * DAY);
-    assert.equal(count(db, "raw"), 0);
-    assert.ok(count(db, "events") > 0);
-    assert.equal(prunedAt(db), t0 + 31 * DAY);
-    prune(db, t0 + 400 * DAY);
-    assert.equal(count(db, "events") + count(db, "points") + count(db, "spans"), 0);
-    assert.ok(count(db, "weekly") > 0);
+    await prune(db, now);
+    assert.equal(prunedAt(db), now);
+    for (const [table, [time]] of Object.entries(days))
+      assert.deepEqual(
+        db
+          .prepare(`SELECT ${time} AS at FROM ${table}`)
+          .all()
+          .map((r) => r.at),
+        [at(table)[0]],
+        table,
+      );
+    assert.deepEqual(
+      db
+        .prepare("SELECT number FROM verdicts")
+        .all()
+        .map((r) => r.number),
+      [1],
+    );
+    assert.equal(count(db, "prs"), 2);
+    assert.equal(count(db, "weekly"), 1);
+    cleanup();
+  });
+
+  it("prunes a large backlog in small batches, and is done only after the last", async () => {
+    const { path, db, cleanup } = tempDb();
+    const rows = 1300;
+    db.exec("BEGIN");
+    for (let i = 0; i < rows; i++) {
+      addEvent(db, { name: "e", ts: i });
+      db.prepare("INSERT INTO raw (received_at, signal, hash, body) VALUES (0, 'logs', ?, ?)").run(
+        String(i),
+        "x".repeat(10_000),
+      );
+    }
+    db.exec("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)");
+    let walPeak = 0;
+    let turns = 0;
+    const between = setInterval(() => {
+      turns++;
+      walPeak = Math.max(walPeak, statSync(`${path}-wal`).size);
+      if (count(db, "raw") + count(db, "events")) assert.equal(prunedAt(db), 0);
+    }, 1);
+    const pruning = prune(db, t0);
+    assert.ok(count(db, "raw") > rows / 2, "the first batch leaves most rows");
+    await pruning;
+    clearInterval(between);
+    assert.equal(count(db, "raw") + count(db, "events"), 0);
+    assert.equal(prunedAt(db), t0);
+    assert.ok(turns > 10, "other work runs between batches");
+    assert.ok(walPeak < 8e6, `the WAL stays small, not ${walPeak} bytes`);
+    assert.ok(diskUse(db)!.reusable > 10e6, "the freed pages count as reusable");
+    cleanup();
+  });
+
+  it("reads the volume's size, and gives null when it can't", () => {
+    const { db, cleanup } = tempDb();
+    const statfs = (sizes: object) => (() => sizes) as unknown as typeof statfsSync;
+    const sizes = { bsize: 4096, blocks: 1000, bfree: 400, bavail: 350 };
+    assert.deepEqual(diskUse(db, statfs(sizes)), {
+      used: 600 * 4096,
+      reusable: 0,
+      total: 950 * 4096,
+    });
+    assert.equal(diskUse(db, statfs({ bsize: 4096, blocks: 0, bfree: 0, bavail: 0 })), null);
+    const failing = (() => {
+      throw new Error("ENOSYS");
+    }) as unknown as typeof statfsSync;
+    assert.equal(diskUse(db, failing), null);
+    assert.equal(diskUse(openDb(":memory:")), null);
     cleanup();
   });
 });
@@ -462,7 +562,7 @@ describe("verdicts", () => {
     cleanup();
   });
 
-  it("replaces a rescored run, counts distinct sessions per tag, and keeps clean runs", () => {
+  it("replaces a rescored run, counts distinct sessions per tag, and keeps clean runs", async () => {
     const { db, cleanup } = tempDb();
     for (const [number, session] of [
       [1, "s1"],
@@ -493,7 +593,7 @@ describe("verdicts", () => {
         },
       ],
     );
-    prune(db, t0 + 365 * DAY + 3);
+    await prune(db, t0 + 365 * DAY + 3);
     assert.equal(count(db, "scored"), 2);
     assert.deepEqual(
       db
@@ -1130,7 +1230,7 @@ describe("metrics", () => {
       { merged_at: now - 7 * DAY, cost: 5 },
       { merged_at: now - 1, cost: 7 },
     ];
-    const weeks = weeklyCostPerPr(prs, now);
+    const weeks = weeklyCostPerPr(prs, now, 8);
     assert.deepEqual(
       weeks.map((w) => w.value),
       [1, null, null, null, null, null, 3, 6],
@@ -1231,12 +1331,13 @@ describe("metrics", () => {
     for (const sql of facts) assert.match(plan(sql)[0], byFacts, sql);
     ran.length = 0;
     mergedPrs(spy, { from: 0 });
-    assert.equal(ran.length, 1);
-    const eventReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) e\b/.test(d));
+    const [prsRead, ...others] = ran.filter((sql) => !sql.includes("FROM meta"));
+    assert.equal(others.length, 0);
+    const eventReads = plan(prsRead).filter((d) => /^(SEARCH|SCAN) e\b/.test(d));
     assert.equal(eventReads.length, 4);
     for (const d of eventReads)
       assert.match(d, /USING COVERING INDEX events_share(_facts)? \(session=\?/);
-    const costReads = plan(ran[0]).filter((d) => /^(SEARCH|SCAN) pt\b/.test(d));
+    const costReads = plan(prsRead).filter((d) => /^(SEARCH|SCAN) pt\b/.test(d));
     assert.equal(costReads.length, 1);
     assert.match(
       costReads[0],
@@ -1565,6 +1666,93 @@ describe("dashboard", () => {
       assert.match(pages[path], /No sessions scored yet\./, path);
     assert.match(pages["/"], /<h2>Active time by stage, median per merged PR<\/h2>/);
     assert.doesNotMatch(pages["/metrics"], /By tier:/);
+    cleanup();
+  });
+
+  it("shows how full the disk is on every page: normal, nearly full and unknown", async () => {
+    const { db, cleanup } = await seeded();
+    const total = 2 * 2 ** 30;
+    const at = (percent: number, reusable = 0) => ({
+      used: (total * percent) / 100 + reusable,
+      reusable,
+      total,
+    });
+    const panel = (disk: { used: number; reusable: number; total: number } | null, path = "/") =>
+      render(db, path as PagePath, { ...view(), disk }).match(
+        /<div class="disk">.*?<div class="who">/s,
+      )![0];
+    for (const path of Object.keys(PAGES)) {
+      const normal = panel(at(50), path);
+      assert.match(normal, /<div class="meter"><div style="width:50\.0%">/, path);
+      assert.match(normal, />50%<\/span> used, 1\.0 GB of 2\.0 GB</, path);
+      assert.doesNotMatch(normal, /Nearly full/, path);
+      assert.match(
+        panel(at(95), path),
+        /class="meter warn".*Nearly full\. Extend the volume/s,
+        path,
+      );
+      assert.match(panel(null, path), /Disk use unknown/, path);
+      assert.doesNotMatch(panel(null, path), /meter|%/, path);
+    }
+    assert.doesNotMatch(panel(at(84.9)), /Nearly full/);
+    assert.match(panel(at(85)), /Nearly full/);
+    // A full volume whose file is mostly free pages is not filling.
+    assert.match(panel(at(40, total * 0.6)), />40%<\/span> used, 0\.8 GB of 2\.0 GB</);
+    assert.doesNotMatch(panel(at(40, total * 0.6)), /Nearly full/);
+    assert.match(
+      render(db, "/", view()),
+      /<div class="disk">.*?<div class="meter/s,
+      "reads its own",
+    );
+    cleanup();
+  });
+
+  it("shows no figure for a period whose rows are gone", async () => {
+    const { db, cleanup } = tempDb();
+    const now = t0;
+    const limit = now - RETENTION.rowDays * DAY;
+    assert.deepEqual(RANGES, [7, 30, 45]);
+    const merged = (number: number, session: string, created: number) => {
+      addPr(db, { number, session });
+      db.prepare(
+        "UPDATE prs SET created_at = ?, merged_at = ?, state = 'merged', updated_at = ? WHERE number = ?",
+      ).run(created, Math.max(created, limit) + 3 * DAY, now + number, number);
+      for (const ts of [created - 1000, created + 3 * DAY - 1000]) {
+        addEvent(db, { name: "user_prompt", session, ts });
+        addCost(db, { session, value: number, ts });
+      }
+    };
+    merged(1, "before", limit - DAY); // opened before the limit
+    merged(2, "edge", limit + DAY - 1); // its session may have begun before the limit
+    merged(3, "kept", limit + DAY);
+    merged(4, "later", limit - 2 * DAY);
+    merged(5, "later", limit + 2 * DAY); // opens before #4 merges, so its share begins where #4 opened
+    const expired = () => mergedPrs(db, { from: limit }).filter((p) => p.expired);
+    assert.deepEqual(expired(), [], "nothing is left out before the first prune");
+    await prune(db, now);
+    assert.deepEqual(
+      expired()
+        .map((p) => p.number)
+        .sort(),
+      [1, 2, 4, 5],
+    );
+    const figures = (p: MergedPr) => [p.cost, p.prompts, p.active, p.stages.working];
+    for (const prs of [mergedPrs(db, { from: limit }), recentPrs(db)])
+      for (const p of prs) {
+        if (p.number === 3) assert.ok(p.active! > 0);
+        else assert.deepEqual([p.active, p.stages.working], [null, null], `#${p.number}`);
+      }
+    for (const p of expired()) assert.deepEqual(figures(p), [null, null, null, null]);
+    const days = (n: number, path: PagePath, pr: number | null = null) =>
+      render(db, path, { login: "me", days: n, now, prNumber: pr });
+    assert.match(days(45, "/runs", 1), /past the 45 days kept, so its figures are left out/);
+    assert.doesNotMatch(days(45, "/runs", 3), /past the 45 days kept/);
+    const metrics = days(45, "/metrics");
+    assert.match(metrics, /Cost per merged PR<\/span><span class="num">\$6\.00/);
+    const chart = metrics.slice(metrics.indexOf("by week</h2>"));
+    const weeks = [...chart.matchAll(/<span>(\d\d-\d\d)<\/span>/g)].map((m) => m[1]);
+    assert.equal(weeks.length, 6);
+    assert.equal(weeks[0], iso(now - 42 * DAY).slice(5, 10));
     cleanup();
   });
 
@@ -2028,6 +2216,38 @@ describe("server", () => {
     assert.equal(calls, 2);
     ownServer.close();
     own.cleanup();
+  });
+
+  it("answers while a large prune runs, and prunes once however many requests ask", async (t) => {
+    const own = tempDb();
+    t.after(own.cleanup);
+    own.db.exec("BEGIN");
+    for (let i = 0; i < 300; i++)
+      own.db
+        .prepare("INSERT INTO raw (received_at, signal, hash, body) VALUES (0, 'logs', ?, '')")
+        .run(String(i));
+    own.db.exec("COMMIT");
+    const ownServer = createServer(
+      createApp(config, { db: own.db, readDb: openReadOnly(own.path), fetchImpl, now: () => t0 }),
+    );
+    t.after(() => ownServer.close());
+    await new Promise<void>((resolve) => ownServer.listen(0, "127.0.0.1", resolve));
+    const send = (n: number) =>
+      fetch(`http://127.0.0.1:${portOf(ownServer)}/v1/logs`, {
+        method: "POST",
+        headers: { authorization: "Bearer ingest" },
+        body: JSON.stringify({ resourceLogs: [], n }),
+      });
+    const sent = await Promise.all([send(1), send(2), send(3)]);
+    assert.deepEqual(
+      sent.map((r) => r.status),
+      [200, 200, 200],
+    );
+    // One prune has deleted one batch of 50; three at once would each have deleted one.
+    assert.equal(count(own.db, "raw"), 300 - 50 + 3);
+    assert.equal(prunedAt(own.db), 0);
+    while (!prunedAt(own.db)) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(count(own.db, "raw"), 3);
   });
 
   it("syncs stale PRs on POST /sync before it answers, and names a repo whose sync fails", async (t) => {

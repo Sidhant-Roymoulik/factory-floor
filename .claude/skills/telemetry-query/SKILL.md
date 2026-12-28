@@ -39,13 +39,16 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mts "se
 | `scored`   | PR scored by factory-floor's improvement loop, clean or not                  |
 | `verdicts` | failure the loop found in a scored PR: `tag`, `rule`, `evidence`, `pointer`  |
 | `patterns` | view: each tag's distinct sessions, projects and the sessions scored         |
-| `meta`     | `pruned_at`: when retention last ran                                         |
+| `meta`     | `pruned_at`: when retention last ran; `rows_since`: the oldest rows kept     |
 
 - `session` is the cloud session id without its `cse_`/`session_` prefix, so it equals the part
   after `session_` in a PR body's last `https://claude.ai/code/session_…` line, and `prs.session`.
   Local sessions have no `session`; use `local_session`.
 - `repo` is `owner/name` from the session's origin remote; a session outside a repo has none.
 - Times are milliseconds since the epoch.
+- `events`, `points` and `spans` rows are deleted after `RETENTION.rowDays` (`telemetry/db.ts`), so
+  a sum over an older session or PR comes out too low or empty. Rows from before `rows_since` in
+  `meta` are gone: say so rather than give the figure, or use `weekly` for a repo's total.
 - Cost is Claude Code's estimate at API prices, not the bill.
 
 ## Examples

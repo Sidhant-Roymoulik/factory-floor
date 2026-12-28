@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { statfsSync } from "node:fs";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { logRows, metricRows, redact, spanRows } from "./ingest.ts";
 import type { Otlp } from "./ingest.ts";
@@ -60,7 +63,7 @@ CREATE VIEW IF NOT EXISTS patterns AS
   FROM verdicts v JOIN scored s USING (repo, number) GROUP BY v.tag;
 `;
 
-export const RETENTION = { rawDays: 30, rowDays: 365 };
+export const RETENTION = { rawDays: 7, rowDays: 45, scoreDays: 365 };
 
 export function openDb(path: string) {
   const db = new DatabaseSync(path);
@@ -216,27 +219,67 @@ export function ingest(db: DatabaseSync, signal: Signal, text: string, now = Dat
   });
 }
 
-export function prune(db: DatabaseSync, now = Date.now(), retention = RETENTION) {
-  const rawBefore = now - retention.rawDays * DAY;
+const setMeta = (db: DatabaseSync, key: string, value: number) =>
+  db
+    .prepare(
+      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = max(value, excluded.value)",
+    )
+    .run(key, value);
+const meta = (db: DatabaseSync, key: string) =>
+  (db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value as number | undefined) ?? 0;
+
+// Rows per DELETE. A raw row holds a whole payload, so far fewer of them take as long.
+const BATCH = { raw: 50, events: 500, points: 500, spans: 500 };
+const PAUSE = 50;
+
+// node:sqlite blocks the server while it runs, so a prune deletes in small batches and lets waiting
+// requests in between them. A prune cut short leaves pruned_at alone, so the next request resumes it.
+export async function prune(db: DatabaseSync, now = Date.now(), retention = RETENTION) {
   const rowsBefore = now - retention.rowDays * DAY;
+  setMeta(db, "rows_since", rowsBefore);
+  for (const [table, time, before] of [
+    ["raw", "received_at", now - retention.rawDays * DAY],
+    ["events", "ts", rowsBefore],
+    ["points", "ts", rowsBefore],
+    ["spans", "start", rowsBefore],
+  ] as const) {
+    const batch = db.prepare(
+      `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${time} < ? LIMIT ${BATCH[table]})`,
+    );
+    while (batch.run(before).changes === BATCH[table]) await sleep(PAUSE);
+  }
+  const scoresBefore = now - retention.scoreDays * DAY;
   inTransaction(db, () => {
-    db.prepare("DELETE FROM raw WHERE received_at < ?").run(rawBefore);
-    db.prepare("DELETE FROM events WHERE ts < ?").run(rowsBefore);
-    db.prepare("DELETE FROM points WHERE ts < ?").run(rowsBefore);
-    db.prepare("DELETE FROM spans WHERE start < ?").run(rowsBefore);
     db.prepare(
       "DELETE FROM verdicts WHERE (repo, number) IN (SELECT repo, number FROM scored WHERE scored_at < ?)",
-    ).run(rowsBefore);
-    db.prepare("DELETE FROM scored WHERE scored_at < ?").run(rowsBefore);
-    db.prepare(
-      "INSERT INTO meta (key, value) VALUES ('pruned_at', ?) ON CONFLICT DO UPDATE SET value = excluded.value",
-    ).run(now);
+    ).run(scoresBefore);
+    db.prepare("DELETE FROM scored WHERE scored_at < ?").run(scoresBefore);
+    setMeta(db, "pruned_at", now);
   });
 }
 
-export function prunedAt(db: DatabaseSync): number {
-  const row = db.prepare("SELECT value FROM meta WHERE key = 'pruned_at'").get();
-  return (row?.value as number | undefined) ?? 0;
+export const prunedAt = (db: DatabaseSync) => meta(db, "pruned_at");
+/** Events, points and spans from before this time are deleted, or being deleted; 0 before any prune. */
+export const rowsSince = (db: DatabaseSync) => meta(db, "rows_since");
+
+export type Disk = { used: number; reusable: number; total: number };
+
+/** The database's volume in bytes, or null when it can't be read. `reusable` is the part of `used`
+ * that deleted rows left free inside the file: SQLite fills it before the file grows. */
+export function diskUse(db: DatabaseSync, statfs = statfsSync): Disk | null {
+  try {
+    const { bsize, blocks, bfree, bavail } = statfs(dirname(db.location()!));
+    const used = (blocks - bfree) * bsize;
+    const total = used + bavail * bsize;
+    const { reusable } = db
+      .prepare(
+        "SELECT freelist_count * page_size AS reusable FROM pragma_freelist_count, pragma_page_size",
+      )
+      .get() as { reusable: number };
+    return total > 0 ? { used, reusable, total } : null;
+  } catch {
+    return null;
+  }
 }
 
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
