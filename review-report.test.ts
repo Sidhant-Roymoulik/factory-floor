@@ -839,11 +839,17 @@ test("a complete pass keeps its first note, until another report joins the pass"
     JSON.parse(readFileSync(join(root, ".git/factory-floor-review.json"), "utf8")).reviews[
       "claude/x"
     ].passes.map((p: { note?: string | null }) => p.note);
+  run("collect", "--from", file(section("security", "pass")));
+  assert.deepEqual(saved(), [null], "tests is owed and has not reported");
   run("collect", "--from", file(section("tests", "blocking", "**should fix** x (security)")));
-  assert.deepEqual(saved(), [null]);
+  assert.deepEqual(saved(), [null], "F1 has no mark");
   const printed = run("collect", "--from", file("F1 — **Confirmed**: ran it"));
   const [first] = saved();
   assert.match(first, /^\*\*Review pass 1: blocking/);
+  assert.ok(
+    first.includes(`At ${git("rev-parse", "HEAD").slice(0, 7)}.`),
+    "no two passes read alike",
+  );
   assert.equal(printed.out.trim(), first);
 
   git("commit", "-q", "--allow-empty", "-m", "fix");

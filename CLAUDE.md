@@ -74,7 +74,8 @@ needs, are in the README's "Getting started".
 ## What the shell guard refuses
 
 `shell-guard.mts` refuses the shipping mistakes sessions make by habit: staging everything, a push
-after other work in the same command, opening a PR before `stage-release` has loaded, and, where the
+after other work in the same command, opening a PR before `stage-release` has loaded, a commit, push
+or `review-report.mts report` before the latest review pass's note is in the chat, and, where the
 project has a captain, adding `ready-to-ship` by hand. These refusals catch mistakes, not deliberate
 workarounds: they let through a command whose folder they can't tell. The gate on pushes to the
 default branch and deploys is the opposite, and asks when it can't tell.
@@ -83,9 +84,8 @@ default branch and deploys is the opposite, and asks when it can't tell.
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user
   loads the skill, and the session id outlives a compaction and a resume. A new container for the
   same session has a new clone, so the skill has to be loaded again.
-- **The review's note:** a commit, a push and `review-report.mts report` are refused while the
-  branch's latest review pass is incomplete, or its note isn't in a message the main session wrote
-  (`review-note.mts` looks in the transcript).
+- **The review's note:** `review-note.mts` looks for it in the messages the main session wrote. A
+  subagent's commands go through, since it can't write in the chat.
 - **The label:** `.claude/skills/stage-release/hand-off.mts <N>` adds it, once the body, CI and tier
   check out. It has no call that merges or pushes. Anyone can still add the label on GitHub.
 
