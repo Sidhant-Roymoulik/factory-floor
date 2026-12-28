@@ -47,6 +47,11 @@ const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
+const REVIEWERS = ["reviewers", "../../project/reviewers"]
+  .map((dir) => fileURLToPath(new URL(dir, import.meta.url)))
+  .flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []))
+  .map((file) => file.replace(/\.md$/, ""))
+  .filter((name) => name !== "common");
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
 const GRADED = `^(?:[-*]|\\d+\\.|#{3,})\\s+\\**(${SEVERITIES.join("|")})`;
 const FINDING = new RegExp(
@@ -63,6 +68,7 @@ export function parseSection(text: string): Section | string | null {
   const heading = text.match(SECTION);
   if (!heading) return null;
   const reviewer = heading[1];
+  if (!REVIEWERS.includes(reviewer)) return `"## ${reviewer}" is not a reviewer's name`;
   const lines = text
     .slice(heading.index! + heading[0].length)
     .trim()
