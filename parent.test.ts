@@ -300,6 +300,28 @@ test("the factory's own hooks work for two repos from the folder above", () => {
   assert.equal(push.permissionDecision, "ask");
   assert.match(push.permissionDecisionReason, /one gate[^]*two gate/);
 
+  const passes = [{ commit: "a", verdicts: {}, note: "Review pass 1: pass." }];
+  writeFileSync(
+    join(parent, "one/.git/one-review.json"),
+    JSON.stringify({ reviews: { "claude/x": { passes } } }),
+  );
+  const transcript_path = join(parent, "transcript.jsonl");
+  const said = (text: string) =>
+    writeFileSync(
+      transcript_path,
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }),
+    );
+  const commitIn = (name: string, rest = {}) =>
+    fire(parent, { ...bash(`cd ${name} && git commit -F m`), transcript_path, ...rest }).output;
+  said("Reviewing.");
+  const note = commitIn("one").hookSpecificOutput;
+  assert.equal(note.permissionDecision, "deny");
+  assert.match(note.permissionDecisionReason, /\n\nReview pass 1: pass\.$/);
+  assert.equal(commitIn("two"), null);
+  assert.equal(commitIn("one", { agent_id: "b" }), null);
+  said("Review pass 1: pass.");
+  assert.equal(commitIn("one"), null);
+
   writeFileSync(join(parent, "two/new.ts"), "export {};\n");
   const edit = { hook_event_name: "PostToolUse", tool_name: "Write", session_id: "s" };
   const owed = fire(parent, edit).output.systemMessage;
