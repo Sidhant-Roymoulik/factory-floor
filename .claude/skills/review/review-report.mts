@@ -4,8 +4,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
-import { git, gitDirOf, owedAt, reviewers, tier, TIERS } from "../../hooks/owed.mts";
+import { git, owedAt, reviewers, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
+import { reviewFile, reviewKey } from "../../hooks/review-note.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
 const MARKS = ["Confirmed", "Rejected", "Unverified"] as const;
@@ -30,7 +31,8 @@ export type Finding = {
   same?: string;
   private?: boolean;
 };
-export type Pass = { commit: string; verdicts: Record<string, Verdict> };
+// `note`: null until the pass is complete, then what the shell guard looks for in the chat
+export type Pass = { commit: string; verdicts: Record<string, Verdict>; note?: string | null };
 export type Review = { passes: Pass[]; findings: Finding[] };
 export type Section = {
   reviewer: string;
@@ -198,6 +200,7 @@ function addSection(review: Review, commit: string, { reviewer, verdict, finding
   if (!pass || pass.commit !== commit || reviewer in pass.verdicts)
     review.passes.push((pass = { commit, verdicts: {} }));
   pass.verdicts[reviewer] = verdict;
+  pass.note = null;
   for (const f of findings)
     review.findings.push({
       id: `F${review.findings.length + 1}`,
@@ -563,12 +566,11 @@ function local(command: string, args: string[], config: Config) {
       "The PR body lacks",
     );
 
-  const gitDir = gitDirOf(root);
-  const file = join(gitDir, `${config.slug}-review.json`);
+  const file = reviewFile(root, config.slug);
   const store: Store = existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))
     : { read: {}, reviews: {} };
-  const key = git(root, "branch", "--show-current") || "detached";
+  const key = reviewKey(root);
   const review = (store.reviews[key] ??= { passes: [], findings: [] });
   const head = git(root, "rev-parse", "HEAD");
   let problems: string[] = [];
@@ -612,14 +614,13 @@ function local(command: string, args: string[], config: Config) {
       problems.push(`${others.length} reports left out: their task doesn't name ${root}`);
     for (const s of mine) store.read[s.file] = (store.read[s.file] ?? 0) + s.texts.length;
   }
+  problems.push(...missingBeforeFixes(review, owed));
+  const pass = review.passes.at(-1);
+  if (pass?.note === null && !problems.length) pass.note = chatNote(review);
   writeFileSync(file, JSON.stringify(store, null, 2));
   const todo = review.findings.filter((f) => !f.mark && !f.same);
   if (todo.length) console.log(todo.map((f) => `${label(f)}: ${f.text}`).join("\n\n"));
-  say(
-    [...problems, ...missingBeforeFixes(review, owed)],
-    chatNote(review),
-    "Before this pass is done",
-  );
+  say(problems, chatNote(review), "Before this pass is done");
 }
 
 function main() {

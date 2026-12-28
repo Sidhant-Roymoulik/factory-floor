@@ -5,6 +5,7 @@ import { loadConfig, parseConfig } from "./config.mts";
 import type { Config } from "./config.mts";
 import { isLoaded, STAGE_RELEASE_ARGS } from "./local.mts";
 import { RULES, commonDir, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
+import { heldBy } from "./review-note.mts";
 
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -16,7 +17,8 @@ const HEREDOC = /(?<!<)<<(?!<)-?\s*([A-Za-z_]\w*)/;
 const git_ = (sub: string) => new RegExp(`\\bgit(?:\\.exe)?${FLAGS}\\s+(?:${sub})\\b`);
 const PUSH = git_("push");
 const ADD = git_("add");
-const COMMIT = git_("commit");
+const COMMIT = git_("commit(?!-)");
+const REPORT = /\breview-report\.mts\s+report\b/;
 const ADDS_ALL = /^(?:-[a-zA-Z]*[Au][a-zA-Z]*|--all|--update|\.\/?|:\/?|\*)$/;
 const COMMITS_ALL = /^(?:-[qvnsepio]*a\S*|--all)$/;
 const KEYWORDS =
@@ -63,7 +65,13 @@ type Guard = ReturnType<typeof guardFor>;
 type Branch = (dir?: string) => string | null;
 type TierOf = (sha: string) => string;
 type Check = (raw: string) => string | null | undefined;
-type Session = { ours: (dir: string) => boolean; loaded: () => boolean; config: Config };
+type Session = {
+  ours: (dir: string) => boolean;
+  loaded: () => boolean;
+  held: (dir: string) => string | null;
+  config: Config;
+};
+type Caller = { transcript?: string; agent?: string };
 export type Decision = [] | ["allow" | "ask" | "deny", string];
 
 export function guardFor(config: Config) {
@@ -243,8 +251,8 @@ const opensPr = (part: string) => OPENS_PR.test(part) || (PULLS.test(part) && wr
 
 // rule: these catch a session's habits, not a deliberate workaround, so a folder the guard can't
 // read is let through
-function shipping(command: string, { ours, loaded, config }: Session) {
-  const isOurs = (dir: Dir) => dir !== UNKNOWN && ours(dir ?? ".");
+function shipping(command: string, { ours, loaded, held, config }: Session) {
+  const isOurs = (dir: Dir): dir is string | null => dir !== UNKNOWN && ours(dir ?? ".");
   const all = steps(command).filter(({ part }) => part && !part.startsWith("#"));
   const forUs = ({ part, dir }: Step) => {
     const named =
@@ -264,6 +272,9 @@ function shipping(command: string, { ours, loaded, config }: Session) {
       all.slice(0, i).find((s) => !PUSH.test(s.part) && !READS.test(s.part.replace(KEYWORDS, "")));
     if (before && isOurs(push.dir))
       return `\`git push\` runs after \`${before.part.slice(0, 60)}\` in the same command, so it can push what that got wrong. Run that first, read its result, then push in a call of its own. Only \`cd\`, \`git fetch\` and commands that just read may come before the push.`;
+    const next = push ?? call(step, COMMIT) ?? call(step, REPORT);
+    const why = next && isOurs(next.dir) && held(next.dir ?? ".");
+    if (why) return why;
     if (opensPr(part) && forUs(step) && !loaded())
       return `opening a PR in ${config.repo} needs its \`stage-release\` skill, which this session hasn't loaded: it says what comes before the PR and what the body holds. Load it with the Skill tool, then follow it from step 1. If it can't load, read ${join(ROOT, ".claude/skills/stage-release/SKILL.md")}, then run \`node "${join(ROOT, ".claude/hooks/local.mts")}" ${STAGE_RELEASE_ARGS}\`, which prints the project's steps and records that you have them.`;
     if (config.captain && LABELS.test(part) && forUs(step))
@@ -276,6 +287,7 @@ export function check(raw: string, projectChecks: Check[] = [], session?: Partia
   const refusal = shipping(unquoted(raw), {
     ours: () => true,
     loaded: () => false,
+    held: () => null,
     config: session?.config ?? loadConfig(),
     ...session,
   });
@@ -320,6 +332,7 @@ export async function decide(
   cwd: string,
   load = loadConfig,
   session = "",
+  { transcript, agent }: Caller = {},
 ): Promise<Decision> {
   let config: Config, guard: Guard, projectChecks: Check[];
   try {
@@ -338,6 +351,8 @@ export async function decide(
   const refusal = check(command, projectChecks, {
     ours: (dir) => samePath(commonDir(resolve(cwd, dir)), (home ??= commonDir(ROOT))),
     loaded: () => isLoaded("stage-release", session),
+    // rule: a subagent can't write in the chat
+    held: (dir) => (agent ? null : heldBy(resolve(cwd, dir), config.slug, transcript)),
     config,
   });
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
@@ -355,7 +370,14 @@ function main() {
   process.stdin.on("data", (d: Buffer) => (input += d));
   process.stdin.on("end", async () => {
     // rule: unparseable input must throw, so onFailure "block" stops the command
-    const { tool_name, tool_input, cwd: given, session_id } = JSON.parse(input);
+    const {
+      tool_name,
+      tool_input,
+      cwd: given,
+      session_id,
+      transcript_path: transcript,
+      agent_id: agent,
+    } = JSON.parse(input);
     const command = tool_input?.command;
     if (typeof command !== "string") return;
     const [decision, reason] = await decide(
@@ -364,6 +386,7 @@ function main() {
       given || process.cwd(),
       loadConfig,
       session_id,
+      { transcript, agent },
     );
     if (!decision) return;
     console.log(

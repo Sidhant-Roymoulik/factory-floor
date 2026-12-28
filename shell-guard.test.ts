@@ -226,13 +226,14 @@ function project(t: TestContext) {
   mkdirSync(join(root, "other"));
   for (const dir of [root, join(root, "other")])
     execFileSync("git", ["init", "-qb", "claude/x"], { cwd: dir });
-  const guard = (command: string, session: string, cwd = root) => {
+  const guard = (command: string, session: string, cwd = root, rest: object = {}) => {
     const r = spawnSync(process.execPath, [join(root, ".claude/hooks/shell-guard.mts")], {
       input: JSON.stringify({
         tool_name: "Bash",
         tool_input: { command },
         cwd,
         session_id: session,
+        ...rest,
       }),
       encoding: "utf8",
     });
@@ -288,4 +289,134 @@ test("a load that can't be recorded still gives the skill its project steps", (t
   assert.match(r.stdout, /## Checks/);
   assert.match(r.stderr, /Not recorded as loaded/);
   assert.equal(guard("gh pr create", "s").permissionDecision, "deny");
+});
+
+const HELD = ["git commit -F m", "git push origin HEAD", "node x/review-report.mts report b"];
+const NOTE =
+  "**Review pass 1: blocking.** tests blocking.\n1 findings.\n- To fix: F1 (should fix, tests): x";
+
+function reviewed(t: TestContext) {
+  const { root, guard } = project(t);
+  const transcript = join(root, ".git/transcript.jsonl");
+  const line = (type: string, ...content: object[]) =>
+    JSON.stringify({ type, message: { content } });
+  const say = (text: string) => line("assistant", { type: "text", text });
+  const chat = (...lines: string[]) => writeFileSync(transcript, `${lines.join("\n")}\n`);
+  const passes = (...notes: (string | null | undefined)[]) =>
+    writeFileSync(
+      join(root, ".git/factory-floor-review.json"),
+      JSON.stringify({
+        read: {},
+        reviews: {
+          "claude/x": {
+            passes: notes.map((note) => ({ commit: "a", verdicts: {}, note })),
+            findings: [],
+          },
+        },
+      }),
+    );
+  const run = (command: string, rest: object = { transcript_path: transcript }, cwd = root) =>
+    guard(command, "s", cwd, rest);
+  const held = (why: RegExp | null, rest?: object) => {
+    for (const command of HELD) {
+      const said = run(command, rest);
+      if (why) {
+        assert.equal(said?.permissionDecision, "deny", command);
+        assert.match(said.permissionDecisionReason, why, command);
+      } else assert.equal(said, null, command);
+    }
+  };
+  chat(say("Reviewing."));
+  return { root, transcript, line, say, chat, passes, run, held };
+}
+
+test("a commit, a push and the report wait for the pass's note, and nothing else does", (t) => {
+  const { say, chat, passes, run, held } = reviewed(t);
+  passes(NOTE);
+  held(
+    /isn't in the chat[^]*\n\n\*\*Review pass 1: blocking[^]*To fix: F1 \(should fix, tests\): x$/,
+  );
+  for (const command of [
+    "npm test",
+    "git add a.ts",
+    "git commit-tree HEAD^{tree}",
+    "node x/review-report.mts collect",
+    "node x/review-report.mts note n.json",
+    "cd other && git commit -F m",
+    "cd $S && git commit -F m",
+  ])
+    assert.equal(run(command), null, command);
+  assert.equal(run("cd sub && git commit -F m").permissionDecision, "deny");
+  chat(say("Reviewing."), say(`Here it is:\n\n${NOTE}\n\nFixing F1.`));
+  held(null);
+});
+
+test("only the note itself, in the main session's own message, counts as sent", (t) => {
+  const { line, say, chat, passes, held } = reviewed(t);
+  passes(NOTE);
+  const sidechain = JSON.stringify({ ...JSON.parse(say(NOTE)), isSidechain: true });
+  for (const said of [
+    say("Pass 1 is blocking: F1 needs a test. Fixing it."),
+    line("user", { type: "tool_result", content: NOTE }),
+    line("user", { type: "text", text: NOTE }),
+    line("assistant", { type: "tool_use", name: "Bash", input: { command: NOTE } }),
+    sidechain,
+  ]) {
+    chat(say("Reviewing."), said);
+    held(/isn't in the chat/);
+  }
+  chat(say(`  ${NOTE.replaceAll("\n", "\n\n").replace("tests blocking", "tests\tblocking")}  `));
+  held(null);
+});
+
+test("an incomplete pass holds the commit, and each later pass needs its own note", (t) => {
+  const { say, chat, passes, held } = reviewed(t);
+  const second = NOTE.replace("pass 1", "pass 2");
+  passes(null);
+  held(/isn't complete[^]*collect[^]*note <file>/);
+  chat(say(NOTE));
+  passes(NOTE);
+  held(null);
+  passes(NOTE, null);
+  held(/isn't complete/);
+  passes(NOTE, second);
+  held(/isn't in the chat[^]*Review pass 2/);
+  chat(say(NOTE), say(second));
+  held(null);
+});
+
+test("a command goes through when there is nothing to judge the note by", (t) => {
+  const { root, transcript, chat, passes, held } = reviewed(t);
+  const withPath = { transcript_path: transcript };
+  held(null);
+  passes();
+  held(null);
+  passes(undefined);
+  held(null);
+  passes(NOTE);
+  held(null, {});
+  held(null, { ...withPath, agent_id: "a1", agent_type: "builder" });
+  held(null, { transcript_path: join(root, "missing.jsonl") });
+  held(null, { transcript_path: root });
+  chat("not json", '{"type":"assistant"');
+  held(null);
+  chat("[]", "null", '{"type":"assistant","message":{"content":"text"}}');
+  held(null);
+  writeFileSync(join(root, ".git/factory-floor-review.json"), "{");
+  held(null);
+  passes(null);
+  execFileSync("git", ["checkout", "-qb", "claude/y"], { cwd: root });
+  held(null);
+});
+
+test("the transcript is read only while a note is still to be seen", (t) => {
+  const { say, chat, passes, held } = reviewed(t);
+  passes(NOTE);
+  chat(say(NOTE));
+  held(null);
+  // a second read would now refuse
+  chat(say("Reviewing."));
+  held(null);
+  passes(`${NOTE} again`);
+  held(/isn't in the chat/);
 });

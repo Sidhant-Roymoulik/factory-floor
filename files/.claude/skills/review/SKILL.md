@@ -93,7 +93,7 @@ Write yours to a JSON file in your scratch directory and run `review-report.mts 
   security finding that was there before the diff or isn't fixed.
 
 Once every finding has its mark, the script prints the pass's note. Send it in the chat as printed,
-before any fix, on every pass.
+before any fix, on every pass; the shell guard holds the next commit until it is there.
 
 ## 4. Act on it
 

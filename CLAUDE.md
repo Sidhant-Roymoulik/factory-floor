@@ -83,6 +83,9 @@ default branch and deploys is the opposite, and asks when it can't tell.
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user
   loads the skill, and the session id outlives a compaction and a resume. A new container for the
   same session has a new clone, so the skill has to be loaded again.
+- **The review's note:** a commit, a push and `review-report.mts report` are refused while the
+  branch's latest review pass is incomplete, or its note isn't in a message the main session wrote
+  (`review-note.mts` looks in the transcript).
 - **The label:** `.claude/skills/stage-release/hand-off.mts <N>` adds it, once the body, CI and tier
   check out. It has no call that merges or pushes. Anyone can still add the label on GitHub.
 
