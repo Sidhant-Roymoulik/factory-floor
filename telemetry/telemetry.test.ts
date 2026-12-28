@@ -1731,6 +1731,11 @@ describe("dashboard", () => {
     ).run(limit - 1, limit);
     addPr(db, { number: 9 });
     db.prepare("UPDATE prs SET merged_at = ? WHERE number = 9").run(limit + 3 * DAY);
+    addPr(db, { number: 10, session: "no cost" });
+    addEvent(db, { name: "user_prompt", session: "no cost", ts: limit + 3 * DAY });
+    db.prepare(
+      "UPDATE prs SET created_at = ?, merged_at = ?, state = 'merged' WHERE number = 10",
+    ).run(limit + 3 * DAY + 1000, limit + 4 * DAY);
     const expired = () =>
       mergedPrs(db, { from: limit })
         .filter((p) => p.expired)
@@ -1740,29 +1745,24 @@ describe("dashboard", () => {
     await prune(db, now);
     assert.deepEqual(expired(), [1, 2, 4, 6, 7, 8]);
     const all = mergedPrs(db, { from: limit });
-    for (const figure of ["cost", "prompts", "active"] as const)
-      assert.deepEqual(
-        all
-          .filter((p) => p[figure] != null)
-          .map((p) => p.number)
-          .sort(),
-        [3, 5],
-        figure,
-      );
-    assert.deepEqual(
-      recentPrs(db, null, 9)
-        .filter((p) => p.active != null)
+    const having = (prs: MergedPr[], figure: "cost" | "prompts" | "active") =>
+      prs
+        .filter((p) => p[figure] != null)
         .map((p) => p.number)
-        .sort(),
-      [3, 5],
-    );
+        .sort((a, b) => a - b);
+    assert.deepEqual(having(all, "cost"), [3, 5]);
+    assert.deepEqual(having(all, "prompts"), [3, 5, 10]);
+    assert.deepEqual(having(all, "active"), [3, 5, 10]);
+    assert.deepEqual(having(recentPrs(db, null, 10), "active"), [3, 5, 10]);
     const days = (n: number, path: PagePath, pr: number | null = null) =>
       render(db, path, { login: "me", days: n, now, prNumber: pr });
     assert.match(days(45, "/runs", 1), /past the 45 days kept, so its figures are left out/);
     assert.doesNotMatch(days(45, "/runs", 3), /past the 45 days kept/);
     const metrics = days(45, "/metrics");
     assert.match(metrics, /Cost per merged PR<\/span><span class="num">\$10\.00/);
-    assert.match(metrics, /median of 2 of 9 PRs, estimated/);
+    assert.match(metrics, /median of 2 of 10 PRs, estimated/);
+    assert.match(metrics, /median of 3 of 10 PRs, idle left out/);
+    assert.match(metrics, /median of 3 of 10 PRs, incl\. automated/);
     assert.match(days(45, "/runs"), /#1 (?:(?!<\/tr>).)*<td data-label="Stages" class="ph">—</s);
     const chart = metrics.slice(metrics.indexOf("by week</h2>"));
     const weeks = [...chart.matchAll(/<span>(\d\d-\d\d)<\/span>/g)].map((m) => m[1]);

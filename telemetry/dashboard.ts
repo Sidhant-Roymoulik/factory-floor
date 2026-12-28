@@ -544,7 +544,7 @@ ${meters(
 <div class="cols" style="align-items:end;height:170px;border-bottom:1px solid var(--rule)">${weekly
     .map(
       (w) =>
-        `<div title="${w.count} PRs" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%"><span class="val" style="font-size:11px;color:var(--muted)">${usd(w.value)}</span><div style="width:100%;max-width:40px;height:${Math.round(((w.value ?? 0) / max) * 130)}px;background:var(--bar);border-radius:4px 4px 0 0"></div></div>`,
+        `<div title="${plural(w.count, "PR")}" style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%"><span class="val" style="font-size:11px;color:var(--muted)">${usd(w.value)}</span><div style="width:100%;max-width:40px;height:${Math.round(((w.value ?? 0) / max) * 130)}px;background:var(--bar);border-radius:4px 4px 0 0"></div></div>`,
     )
     .join("")}</div>
 <div class="cols" style="font-size:11px;color:var(--muted);text-align:center">${weekly
