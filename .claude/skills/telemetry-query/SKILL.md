@@ -48,8 +48,9 @@ NODE_USE_ENV_PROXY=1 node .claude/skills/telemetry-query/telemetry-query.mts "se
 - `repo` is `owner/name` from the session's origin remote; a session outside a repo has none.
 - Times are milliseconds since the epoch.
 - `events`, `points` and `spans` rows are deleted after `RETENTION.rowDays` (`telemetry/db.ts`), so
-  a sum over a session in `pruned` misses what came up to `until`: say so rather than give the
-  figure. `weekly` still has a repo's totals.
+  a sum that reaches further back is too low: say so rather than give the figure. `pruned` names the
+  cloud sessions this has touched; a local session, or a sum by time or repo, has no such mark.
+  `weekly` still has a repo's totals.
 - Cost is Claude Code's estimate at API prices, not the bill.
 
 ## Examples

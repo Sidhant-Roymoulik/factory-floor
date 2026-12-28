@@ -144,7 +144,6 @@ export function summary(
   return {
     prs,
     merged: prs.length,
-    expired: prs.filter((p) => p.expired).length,
     costPerPr: median(prs.map((p) => p.cost)),
     active: median(prs.map((p) => p.active)),
     sendBackRate: prs.length ? prs.filter((p) => p.send_backs > 0).length / prs.length : null,

@@ -28,7 +28,7 @@
     ".claude/skills/review/reviewers/visual.md": "3876e4fe01967aa5abaeda678d7ad9e6861d51f75da666808ab3be96542d8834",
     ".claude/skills/stage-release/SKILL.md": "2f2da8498fab2489157b66c0a23a172997bdefebcc6155edf565c9e71c928f11",
     ".claude/skills/stage-release/hand-off.mts": "d782a87b7f5e2031de92db77cc995590753f92a19bfec3ff5e17523d7f541e56",
-    ".claude/skills/telemetry-query/SKILL.md": "83ee39f91546a992b5e36b897ad6699944db567fb699d810ed2976f4b2e15463",
+    ".claude/skills/telemetry-query/SKILL.md": "8ed5a01bed84239d80dd7468882f358151e3bb2ed71622d5fdfdc7202a2c1f20",
     ".claude/skills/telemetry-query/telemetry-query.mts": "90077ae440f8c3355031a5a02c12d4fd4435c217a0334ac2e9c730c591156998"
   }
 }

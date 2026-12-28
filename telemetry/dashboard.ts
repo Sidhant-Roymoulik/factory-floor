@@ -240,12 +240,14 @@ function kpis(tiles: [string, string, string][]) {
     .join("")}</section>`;
 }
 
-const medianOf = (s: Summary) =>
-  s.expired ? `median of ${s.merged - s.expired} of ${plural(s.merged, "PR")}` : "median";
+function medianOf({ prs, merged }: Summary, figure: "cost" | "active" | "prompts") {
+  if (!prs.some((p) => p.expired)) return "median";
+  return `median of ${prs.filter((p) => p[figure] != null).length} of ${plural(merged, "PR")}`;
+}
 
 const headline = (s: Summary): [string, string, string][] => [
-  ["Cost per merged PR", usd(s.costPerPr), `${medianOf(s)}, estimated, split by PR`],
-  ["Active time", duration(s.active), `${medianOf(s)}, idle left out`],
+  ["Cost per merged PR", usd(s.costPerPr), `${medianOf(s, "cost")}, estimated, split by PR`],
+  ["Active time", duration(s.active), `${medianOf(s, "active")}, idle left out`],
   ["Send-back rate", pct(s.sendBackRate), "PRs sent back at least once"],
   ["Merged PRs", String(s.merged), "in range"],
 ];
@@ -514,7 +516,7 @@ function metricsBody(db: DatabaseSync, ctx: Ctx) {
   return `${titleRow(ctx, "/metrics", `Metrics, last ${ctx.days} days`, `${scope(ctx)}. Spend figures are estimates at API prices, not your bill.`)}
 ${kpis([
   ...headline(s).slice(0, 3),
-  ["Prompts per PR", num(s.promptsPerPr), `${medianOf(s)}, incl. automated`],
+  ["Prompts per PR", num(s.promptsPerPr), `${medianOf(s, "prompts")}, incl. automated`],
   [
     "Spend never shipped",
     usd(s.unshipped),
