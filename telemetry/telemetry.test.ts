@@ -1234,6 +1234,7 @@ describe("metrics", () => {
       { merged_at: now - 7 * DAY - 1, cost: 3 },
       { merged_at: now - 7 * DAY, cost: 5 },
       { merged_at: now - 1, cost: 7 },
+      { merged_at: now - 1, cost: null },
     ];
     const weeks = weeklyCostPerPr(prs, now, 8);
     assert.deepEqual(
@@ -1716,6 +1717,20 @@ describe("dashboard", () => {
     merged(3, "began on the limit", limit + 1000);
     merged(4, "two PRs", limit - 2 * DAY);
     merged(5, "two PRs", limit + 2 * DAY);
+    merged(6, "lost an event after its last lost point", limit - 2.5 * DAY);
+    merged(7, "lost an event after its last lost point", limit + DAY);
+    addEvent(db, {
+      name: "e",
+      session: "lost an event after its last lost point",
+      ts: limit - DAY,
+    });
+    merged(8, "lost only a span", limit + 2 * DAY);
+    db.prepare(
+      `INSERT INTO spans (trace_id, span_id, name, start, end, session, attrs)
+       VALUES ('t', 's', 'n', ?, ?, 'lost only a span', '{}')`,
+    ).run(limit - 1, limit);
+    addPr(db, { number: 9 });
+    db.prepare("UPDATE prs SET merged_at = ? WHERE number = 9").run(limit + 3 * DAY);
     const expired = () =>
       mergedPrs(db, { from: limit })
         .filter((p) => p.expired)
@@ -1723,27 +1738,38 @@ describe("dashboard", () => {
         .sort();
     assert.deepEqual(expired(), []);
     await prune(db, now);
-    assert.deepEqual(expired(), [1, 2, 4]);
-    for (const p of mergedPrs(db, { from: limit })) {
-      const figures = [p.cost, p.prompts, p.active, p.stages.working];
+    assert.deepEqual(expired(), [1, 2, 4, 6, 7, 8]);
+    const all = mergedPrs(db, { from: limit });
+    for (const figure of ["cost", "prompts", "active"] as const)
       assert.deepEqual(
-        figures.map((f) => f === null),
-        Array(4).fill(Boolean(p.expired)),
+        all
+          .filter((p) => p[figure] != null)
+          .map((p) => p.number)
+          .sort(),
+        [3, 5],
+        figure,
       );
-    }
-    for (const p of recentPrs(db)) assert.equal(p.active === null, Boolean(p.expired));
+    assert.deepEqual(
+      recentPrs(db, null, 9)
+        .filter((p) => p.active != null)
+        .map((p) => p.number)
+        .sort(),
+      [3, 5],
+    );
     const days = (n: number, path: PagePath, pr: number | null = null) =>
       render(db, path, { login: "me", days: n, now, prNumber: pr });
     assert.match(days(45, "/runs", 1), /past the 45 days kept, so its figures are left out/);
     assert.doesNotMatch(days(45, "/runs", 3), /past the 45 days kept/);
     const metrics = days(45, "/metrics");
     assert.match(metrics, /Cost per merged PR<\/span><span class="num">\$10\.00/);
-    assert.match(metrics, /median of 2 of 5 PRs, estimated/);
+    assert.match(metrics, /median of 2 of 9 PRs, estimated/);
     assert.match(days(45, "/runs"), /#1 (?:(?!<\/tr>).)*<td data-label="Stages" class="ph">—</s);
     const chart = metrics.slice(metrics.indexOf("by week</h2>"));
     const weeks = [...chart.matchAll(/<span>(\d\d-\d\d)<\/span>/g)].map((m) => m[1]);
     assert.equal(weeks.length, 6);
     assert.equal(weeks[0], iso(now - 42 * DAY).slice(5, 10));
+    await prune(db, now + 2 * DAY);
+    assert.deepEqual(expired(), [1, 2, 3, 4, 5, 6, 7, 8], "a later prune moves the mark on");
     cleanup();
   });
 
@@ -2222,7 +2248,11 @@ describe("server", () => {
     const old = () =>
       (own.db.prepare("SELECT COUNT(*) AS n FROM raw WHERE received_at = 0").get() as Row).n;
     const settled = async (done: () => boolean) => {
-      while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+      const deadline = Date.now() + 10_000;
+      while (!done()) {
+        assert.ok(Date.now() < deadline, "the prune never finished");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
     };
     let prunes = 0;
     let failing = false;
@@ -2262,15 +2292,17 @@ describe("server", () => {
       assert.equal(res.status, 200);
     };
 
-    addOld(120);
+    addOld(400);
     await Promise.all([send(), send(), send()]);
     assert.ok(leftAtAnswer[0] > 0, "the first answer didn't wait for the prune");
-    await settled(() => prunedAt(own.db) === clock);
+    clock += 5 * 60_000;
+    await send();
+    assert.equal(prunes, 1, "none starts while one runs, however long it takes");
+    await settled(() => prunedAt(own.db) === t0);
     assert.equal(old(), 0);
-    assert.equal(prunes, 1);
 
     addOld(1);
-    clock += DAY;
+    clock = t0 + DAY;
     await send();
     assert.equal(prunes, 1, "not due yet");
     failing = true;
