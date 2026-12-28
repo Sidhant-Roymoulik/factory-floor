@@ -171,11 +171,20 @@ export const owedAt = (cwd: string, rules = loadRules()) =>
 const key = (o: Owed) => `${o.kind}:${o.name}`;
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const PROMPTS = ".claude/skills/review/reviewers";
+const PROJECT_PROMPTS = ".claude/project/reviewers";
 const REVIEWER_FILES = [
-  (name: string) => `.claude/skills/review/reviewers/${name}.md`,
-  (name: string) => `.claude/project/reviewers/${name}.md`,
-  (name: string) => `.claude/project/reviewers/${name}.local.md`,
+  (name: string) => `${PROMPTS}/${name}.md`,
+  (name: string) => `${PROJECT_PROMPTS}/${name}.md`,
+  (name: string) => `${PROJECT_PROMPTS}/${name}.local.md`,
 ];
+
+export const reviewers = () =>
+  [PROMPTS, PROJECT_PROMPTS]
+    .map((folder) => join(ROOT, folder))
+    .flatMap((folder) => (existsSync(folder) ? readdirSync(folder) : []))
+    .map((file) => file.replace(/\.md$/, ""))
+    .filter((name) => name !== "common");
 
 const authorQuestions = (name: string) =>
   REVIEWER_FILES.flatMap((file) => {
