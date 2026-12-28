@@ -22,8 +22,9 @@ joined by colons; `<…>` is filled in from the run.
 | `other:<slug>`                | Nothing above fits                                                                                                                                                                                                                                                                      | the one it names                              |
 
 The shell guard's causes for shipping: `push-chained` (a push after other work in its command, a
-pipe included), `stage-all`, `pr-before-skill` and `label-by-hand`. A refused action that was then
-done right is only the `blocked` tag, not a `skipped-step` or `skipped-skill` one too.
+pipe included), `stage-all`, `pr-before-skill`, `label-by-hand` and `review-note` (the latest review
+pass is incomplete, or its note is not in the chat). A refused action that was then done right is
+only the `blocked` tag, not a `skipped-step` or `skipped-skill` one too.
 
 Minor review findings, and anything the user asked for, are not failures.
 

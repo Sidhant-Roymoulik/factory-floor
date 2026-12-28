@@ -6,7 +6,7 @@ import { filled, loadConfig } from "../../hooks/config.mts";
 import type { Config } from "../../hooks/config.mts";
 import { git, owedAt, reviewers, tier, TIERS } from "../../hooks/owed.mts";
 import type { Owed } from "../../hooks/owed.mts";
-import { reviewFile, reviewKey } from "../../hooks/review-note.mts";
+import { oneLine, reviewFile, reviewKey } from "../../hooks/review-note.mts";
 
 const SEVERITIES = ["minor", "should fix", "blocking"] as const;
 const MARKS = ["Confirmed", "Rejected", "Unverified"] as const;
@@ -31,7 +31,6 @@ export type Finding = {
   same?: string;
   private?: boolean;
 };
-// `note`: null until the pass is complete, then what the shell guard looks for in the chat
 export type Pass = { commit: string; verdicts: Record<string, Verdict>; note?: string | null };
 export type Review = { passes: Pass[]; findings: Finding[] };
 export type Section = {
@@ -46,7 +45,6 @@ type Store = { read: Record<string, number>; reviews: Record<string, Review> };
 
 const serious = (s: Severity = "minor") => s !== "minor";
 const open = (f: Finding) => f.mark === "Confirmed" || f.mark === "Unverified";
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 const isOneOf = <T extends string>(all: readonly T[], v: unknown): v is T => all.includes(v as T);
 
 const SECTION = /^## ([\w-]+)[ \t]*$/m;
@@ -371,7 +369,7 @@ export function chatNote(review: Review) {
   const count = (mark: Mark) => found.filter((f) => f.mark === mark).length;
   const hidden = findings.filter((f) => f.private && f.outcome);
   return [
-    `**Review pass ${n}: ${holds.length ? "blocking" : "pass"}.** ${verdicts.join(", ")}.`,
+    `**Review pass ${n}: ${holds.length ? "blocking" : "pass"}.** ${verdicts.join(", ")}. At ${pass.commit.slice(0, 7)}.`,
     found.length
       ? `${found.length} findings: ${MARKS.map((m) => `${count(m)} ${m.toLowerCase()}`).join(", ")}.`
       : "No findings.",

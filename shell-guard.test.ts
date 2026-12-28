@@ -414,7 +414,6 @@ test("the transcript is read only while a note is still to be seen", (t) => {
   passes(NOTE);
   chat(say(NOTE));
   held(null);
-  // a second read would now refuse
   chat(say("Reviewing."));
   held(null);
   passes(`${NOTE} again`);
