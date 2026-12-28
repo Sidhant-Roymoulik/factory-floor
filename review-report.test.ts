@@ -143,6 +143,23 @@ test("a section with no verdict, or one its findings contradict, is refused", ()
   assert.match(String(parseSection(section("tests", "pass", "**blocking** x"))), /don't match/);
 });
 
+test("a report is only filed under a reviewer's name", () => {
+  const hole = section("security", "blocking", "**should fix** Token in the log.");
+  for (const text of [`## Summary\n\nOne hole.\n\n${hole}`, hole.replace("## s", "## S")]) {
+    const r = review();
+    assert.match(addReports(r, "a", [from(text)]).join(), /not a reviewer's name.*Ask it/);
+    assert.deepEqual(r, review());
+  }
+  const all =
+    "performance correctness security conventions tests simplification documentation visual";
+  for (const reviewer of all.split(" "))
+    assert.deepEqual(parseSection(section(reviewer, "pass")), {
+      reviewer,
+      verdict: "pass",
+      findings: [],
+    });
+});
+
 test("the verifier's marks are read with their one-line reason", () => {
   assert.deepEqual(
     parseSettled(
@@ -794,4 +811,13 @@ test("collect reads a saved report when there is no transcript", (t) => {
   const { root, run } = project(t);
   writeFileSync(join(root, ".git/tests.md"), section("tests", "pass"));
   assert.match(run("collect", "--from", join(root, ".git/tests.md")).out, /Review pass 1: pass/);
+});
+
+test("a reviewer only the project has is read", (t) => {
+  const { root, run } = project(t);
+  mkdirSync(join(root, ".claude/project/reviewers"));
+  writeFileSync(join(root, ".claude/project/reviewers/money.md"), "");
+  const file = join(root, ".git/money.md");
+  writeFileSync(file, section("money", "blocking", "**should fix** charged twice"));
+  assert.match(run("collect", "--from", file).out, /F1 \(should fix, money\): charged twice/);
 });
