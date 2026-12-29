@@ -97,12 +97,18 @@ git switch -C ship/<N> <oid>     # a local branch of its own, never the author's
 git rebase origin/main
 gh api $R/pulls/<N> --jq .body > "$(git rev-parse --git-dir)/BODY_TMP"
 node .claude/skills/review/review-report.mts check "$(git rev-parse --git-dir)/BODY_TMP"
+M="$(git rev-parse --git-dir)/main-rules"
+rm -rf "$M" && mkdir "$M" && git archive origin/main .claude | tar -x -C "$M"
+node "$M/.claude/hooks/owed.mts" --print     # the tier by main's rules
 ```
 
 The check proves the body complete, not the review honest. A body that lacks something goes back,
-with what it printed. In a look or go-ahead tier, read the words quoted in **Tier** yourself: unless
-they approve this change, with its screens (look) or each go-ahead listed, send it back. If
-`ship/<N>` has no `review-report.mts`, the PR deletes it: send it back.
+with what it printed. The check uses the PR's own rules, which the PR may have loosened, so the last
+command gives the tier by `main`'s: a body whose **Tier** is lower goes back, naming what `main`'s
+rules owe, and so does any PR when that command prints no tier. In a look or go-ahead tier, read the
+words quoted in **Tier** yourself: unless they approve this change, with its screens (look) or each
+go-ahead either listing names, send it back. If `ship/<N>` has no `review-report.mts`, the PR
+deletes it: send it back.
 
 A conflict, or a PR GitHub reports as not mergeable (a stacked branch still carrying commits that
 already landed), goes back to its author, who rebases it: GitHub's rebase merge can't repeat a fix

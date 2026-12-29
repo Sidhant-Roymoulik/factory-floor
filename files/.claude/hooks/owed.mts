@@ -44,7 +44,7 @@ const toRule =
     contains: r.contains ? new RegExp(r.contains, "i") : undefined,
   });
 
-export const RULES = ".claude/project/owed.json";
+const RULES = ".claude/project/owed.json";
 
 export function loadRules(file = fileURLToPath(new URL(`../../${RULES}`, import.meta.url))) {
   return parseRules(readFileSync(file, "utf8"));

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -81,7 +89,7 @@ test("only a captain's merge from its ship branch skips the ask, whatever the ti
   const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${"a".repeat(40)}`;
   const withCaptain = guardFor(parse({ ...BASE, captain: { environment: "Rally" } }));
   const asks = (command: string, branch = "ship/1", guard = withCaptain) =>
-    gate(command, branch, guard) !== null;
+    gate(command, () => branch, guard) !== null;
   assert.equal(asks(merge), false);
   for (const branch of ["ship/2", "main", ""]) assert.equal(asks(merge, branch), true);
   assert.equal(asks(merge, "ship/1", guardFor(parse(BASE))), true, "no captain");
@@ -96,12 +104,62 @@ test("only a captain's merge from its ship branch skips the ask, whatever the ti
     "fly deploy -a demo",
   ])
     assert.equal(asks(command), true, command);
+  for (const read of [
+    "gh api repos/owner/demo/git/refs/heads/main",
+    "gh api -X GET repos/owner/demo/commits -f branch=main",
+  ])
+    assert.equal(asks(read), false, read);
+  const onMaster = guardFor(parse({ ...BASE, defaultBranch: "master" }));
+  const patch = (ref: string) => `gh api -X PATCH repos/owner/demo/git/refs/heads/${ref} -f sha=x`;
+  assert.equal(asks(patch("master"), "x", onMaster), true);
+  assert.equal(asks(patch("main"), "x", onMaster), false);
+});
+
+test("main's rules set the tier of a PR that drops its own", () => {
+  const root = mkdtempSync(join(tmpdir(), "tier-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const skill = read("files/.claude/skills/release-captain/SKILL.md");
+  const byMain = skill.match(/^M="[\s\S]*?--print/m)![0];
+  const tier = (command: string) =>
+    execFileSync("bash", ["-c", command], { cwd: root, encoding: "utf8" }).split(":")[0];
+  const rules = (userYes: object) =>
+    writeFileSync(
+      join(root, ".claude/project/owed.json"),
+      JSON.stringify({ reviewers: {}, userYes }),
+    );
+  try {
+    git("init", "-q", "-b", "main");
+    cpSync(new URL("files/.claude/hooks", import.meta.url), join(root, ".claude/hooks"), {
+      recursive: true,
+    });
+    mkdirSync(join(root, ".claude/project"));
+    writeFileSync(join(root, ".claude/factory.json"), JSON.stringify(BASE));
+    rules({ guardrails: { paths: [".claude/**"] } });
+    git("add", ".claude");
+    git("commit", "-qm", "main");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-qc", "ship/1");
+    rules({});
+    git("commit", "-qam", "drop the rule");
+    assert.equal(tier("node .claude/hooks/owed.mts --print"), "Tier auto");
+    assert.equal(tier(byMain), "Tier go-ahead");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a push never asks: the repository refuses one to the default branch", () => {
   const guard = guardFor(parse(BASE));
   for (const command of ["git push", "git push origin HEAD:main", "git push origin $B"])
-    assert.equal(gate(command, "main", guard), null, command);
+    assert.equal(
+      gate(command, () => "main", guard),
+      null,
+      command,
+    );
 });
 
 test("the hook reads the ship branch from the session's folder", async () => {

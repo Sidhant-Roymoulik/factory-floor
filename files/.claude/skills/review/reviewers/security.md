@@ -22,8 +22,8 @@ specs on auth and authorization define the rules.
   don't need them.
 - **Guardrails.** Changes to any path a `userYes` rule in `.claude/project/owed.json` covers that
   make a change owe less, drop or narrow what stops a push to the default branch, or the permission
-  prompt on any other merge or a deploy (or leave a new way to reach either unasked), weaken what a
-  reviewer looks for or how its findings are verified, or change what the user sees before
-  approving. The shell gate guides agents that don't know it: flag a landing command an agent would
-  write in ordinary work that no longer asks, not a bypass only a session working around the gate
-  would build.
+  prompt on a deploy or any merge but the captain's exact call (or leave a new way to reach either
+  unasked), weaken what a reviewer looks for or how its findings are verified, or change what the
+  user sees before approving. The shell gate guides agents that don't know it: flag a landing
+  command an agent would write in ordinary work that no longer asks, not a bypass only a session
+  working around the gate would build.

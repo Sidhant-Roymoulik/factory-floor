@@ -49,8 +49,6 @@ const PLAIN_PATH = /^[\w./-]+$/;
 const CD = /^\(?\s*cd\s+(\S+)$/;
 const MOVES = /\b(?:cd|pushd|popd)\b/;
 const UNKNOWN = Symbol("unknown folder");
-const REDIRECT = /^\d*(?:[<>]|&>)/;
-const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
 type Dir = string | null | typeof UNKNOWN;
 type Step = { part: string; dir: Dir };
@@ -100,14 +98,9 @@ function dirOf(dir: Dir, invocation: string) {
 }
 
 function argsOf(text: string) {
-  const args: string[] = [];
   const words = text.trim().split(/\s+/);
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    if (word.startsWith("#")) break;
-    if (BARE_REDIRECT.test(word)) i++;
-    else if (!REDIRECT.test(word)) args.push(word);
-  }
+  const comment = words.findIndex((word) => word.startsWith("#"));
+  const args = comment < 0 ? words : words.slice(0, comment);
   return args.map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, ""))).filter(Boolean);
 }
 
@@ -160,12 +153,12 @@ const writes = (part: string) =>
 const writesMain = (command: string, apiMain: RegExp) =>
   commands(command).some((part) => apiMain.test(part) && writes(part));
 
-function captainLands(command: string, branch: string, p: Guard) {
+function captainLands(command: string, branch: () => string, p: Guard) {
   const merge = p.config.captain && command.match(p.captainMerge);
-  return !!merge && branch === `ship/${merge[1]}`;
+  return !!merge && branch() === `ship/${merge[1]}`;
 }
 
-export function gate(raw: string, branch = "", p = guardFor(loadConfig())) {
+export function gate(raw: string, branch: () => string, p = guardFor(loadConfig())) {
   const { config } = p;
   if (captainLands(raw.trim(), branch, p)) return null;
   const command = unquoted(raw);
@@ -279,7 +272,7 @@ export async function decide(
     config,
   });
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
-  const ask = gate(command, git(cwd, "branch", "--show-current"), guard);
+  const ask = gate(command, () => git(cwd, "branch", "--show-current"), guard);
   return ask ? ["ask", ask] : [];
 }
 

@@ -79,10 +79,11 @@ or `review-report.mts report` before the latest review pass's note is in the cha
 project has a captain, adding `ready-to-ship` by hand. These refusals catch mistakes, not deliberate
 workarounds: they let through a command whose folder they can't tell. It also asks before a merge or
 an API write to the default branch, and before a deploy. Only the captain's exact merge call, run
-from `ship/<N>`, skips that, whatever the tier: the captain has read the user's quoted yes by then.
+from `ship/<N>`, skips that, whatever the tier: by then the captain has taken the tier from `main`'s
+rules and read the user's quoted yes, where the tier needs one.
 
-It doesn't judge where a `git push` goes. The project refuses a push to its default branch itself:
-with a GitHub ruleset that requires a PR, as here, or, where the plan has none, a pre-push hook.
+It doesn't judge where a `git push` goes: the project's own protection does (README "Getting
+started"), which here is a ruleset.
 
 - **Loaded:** `stage-release`'s load command (`local.mts --loaded`) writes
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user

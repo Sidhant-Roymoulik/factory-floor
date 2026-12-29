@@ -30,8 +30,8 @@ change's tier says so.
 
 ## What you get
 
-- **Gates that hold.** GitHub refuses a push to `main`, and hook engines guard every shell command:
-  a deploy, or a merge by anyone but the release captain, asks.
+- **Gates that hold.** The repository refuses a push to `main`, and hook engines guard every shell
+  command: a deploy, or a merge by anyone but the release captain, asks.
 - **A builder for the long stretches.** The main session plans with you and hands a settled plan, or
   a batch of review fixes, to a `builder` subagent on a cheaper model, which codes, tests, proves
   and commits.
@@ -66,9 +66,12 @@ A project that runs Prettier needs the same `*.md` override as this repo's `.pre
 (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced Markdown and
 the check reports drift.
 
-Protect the default branch with a GitHub ruleset that requires a pull request and your checks, since
-the shell guard doesn't stop a push to it. On a plan without rulesets, refuse it in a git pre-push
-hook.
+Protect the default branch before you sync, since the shell guard doesn't stop a push to it. Use a
+GitHub ruleset that requires a pull request and your checks and has no bypass actors: sessions push
+as you, so a bypass for you lets theirs through. On a plan without rulesets, refuse the push in a
+git pre-push hook that the project's setup installs in every clone, cloud containers included.
+Neither covers a remote that isn't GitHub: if pushing to one deploys, have the pre-push hook refuse
+that too.
 
 For cloud sessions, add `cloud-setup.sh` to the environment's setup script, after the line that
 installs Node, so a session that starts in the folder above its checkouts still runs each
