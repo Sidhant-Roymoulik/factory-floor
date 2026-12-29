@@ -37,8 +37,9 @@ own.
 - **Ship it:** every session ends in `stage-release`. `node .claude/hooks/owed.mts --print` says
   which reviewers and go-aheads the change owes, and its tier: auto, look or go-ahead.
 - The user approves at the end of a feature session only when the tier asks; the captain's landing
-  asks again only for go-ahead. Any push to the default branch, and a deploy, asks in a permission
-  prompt. Never route around it.
+  never asks again. Only the captain or the owner lands on the default branch. A direct push to it
+  is refused, and any other merge, or a deploy, asks in a permission prompt. Never route around
+  either.
 - **Release it:** the captain's message that a cloud session's PR landed, or the PR's merge where
   the project has no captain, is the user's instruction to archive: call `archive_session` as
   `stage-release`, "After the hand-off", says.

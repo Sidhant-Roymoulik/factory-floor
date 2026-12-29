@@ -44,7 +44,7 @@ const toRule =
     contains: r.contains ? new RegExp(r.contains, "i") : undefined,
   });
 
-export const RULES = ".claude/project/owed.json";
+const RULES = ".claude/project/owed.json";
 
 export function loadRules(file = fileURLToPath(new URL(`../../${RULES}`, import.meta.url))) {
   return parseRules(readFileSync(file, "utf8"));
@@ -126,28 +126,13 @@ export const gitDirOf = (cwd: string) =>
   git(cwd, "rev-parse", "--path-format=absolute", "--git-dir");
 const lines = (s: string) => s.split("\n").filter(Boolean);
 
-function sinceBase(cwd: string, upstream: string, tip: string, ...against: string[]) {
-  const base = git(cwd, "merge-base", upstream, tip);
-  const diff = base ? run(cwd, ["diff", "--name-only", "--no-renames", base, ...against]) : null;
-  return diff === null ? null : lines(diff);
-}
-
-export const mergedFiles = (cwd: string, main: string, sha: string) =>
-  sinceBase(cwd, main, sha, sha);
-
-export const readAt =
-  (cwd: string, sha: string): Reader =>
-  (p) =>
-    git(cwd, "rev-parse", "--verify", "--quiet", `${sha}:${p}`)
-      ? git(cwd, "show", `${sha}:${p}`)
-      : null;
-
 export function changedFiles(cwd: string, branch = loadConfig().defaultBranch) {
   const upstream = git(cwd, "rev-parse", "--verify", "--quiet", `origin/${branch}`)
     ? `origin/${branch}`
     : branch;
-  const committed = sinceBase(cwd, upstream, "HEAD");
-  return committed ? [...new Set([...committed, ...untracked(cwd)])] : [];
+  const base = git(cwd, "merge-base", upstream, "HEAD");
+  const diff = base ? run(cwd, ["diff", "--name-only", "--no-renames", base]) : null;
+  return diff === null ? [] : [...new Set([...lines(diff), ...untracked(cwd)])];
 }
 
 const untracked = (cwd: string) => lines(git(cwd, "ls-files", "--others", "--exclude-standard"));

@@ -32,10 +32,10 @@ export function claudeCodeVersion(env: NodeJS.ProcessEnv) {
 export function versionWarning(version: number[] | null, { project, policyDoc }: Label) {
   const min = MIN_CLAUDE_CODE.join(".");
   if (!version)
-    return `${project}: couldn't tell which Claude Code version this is. The push and prod gate needs v${min} or later (${policyDoc}).`;
+    return `${project}: couldn't tell which Claude Code version this is. The merge and deploy gate needs v${min} or later (${policyDoc}).`;
   const i = version.findIndex((n, j) => n !== MIN_CLAUDE_CODE[j]);
   if (i === -1 || version[i] > MIN_CLAUDE_CODE[i]) return null;
-  return `${project}: Claude Code v${version.join(".")} is older than v${min}. Its hooks can't hold the push and prod gate: a push may run without a prompt. Run \`claude update\` (${policyDoc}).`;
+  return `${project}: Claude Code v${version.join(".")} is older than v${min}. Its hooks can't hold the merge and deploy gate: either may run without a prompt. Run \`claude update\` (${policyDoc}).`;
 }
 
 export function nodeWarning(version: string, engines: string, { project, policyDoc }: Label) {

@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadConfig, parseConfig } from "./config.mts";
+import { loadConfig } from "./config.mts";
 import type { Config } from "./config.mts";
 import { isLoaded, STAGE_RELEASE_ARGS } from "./local.mts";
-import { RULES, commonDir, git, mergedFiles, owedFor, parseRules, readAt, tier } from "./owed.mts";
+import { commonDir, git } from "./owed.mts";
 import { heldBy } from "./review-note.mts";
 
 const FLAGS = "(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*";
@@ -46,24 +45,15 @@ const NAMES = "(?:github\\.com/)?([\\w.-]+/[\\w.-]+)";
 const API_REPO = new RegExp(`\\bgh\\s+api\\b.*?\\s/?repos/${NAMES}`);
 const FLAG_REPO = new RegExp(`\\bgh\\s+(?:pr|issue)\\b.*?\\s(?:-R|--repo)[\\s=]${NAMES}`);
 const SET_REPO = new RegExp(`(?:^|[\\s;&])\\w+=/?repos/${NAMES}`);
-const VALUE_FLAGS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
-const SWITCHES =
-  /^(?:-[fuqvnd46]+|--(?:force|force-with-lease|force-if-includes|set-upstream|quiet|verbose|dry-run|delete|tags|follow-tags|atomic|no-verify|verify|prune|porcelain|progress|thin|signed|no-[\w-]+)|--[\w-]+=.*)$/;
-const PLAIN_REF = /^\+?(?!.*\/\/)[\w./-]+(?::[\w./-]+)?$/;
 const PLAIN_PATH = /^[\w./-]+$/;
 const CD = /^\(?\s*cd\s+(\S+)$/;
 const MOVES = /\b(?:cd|pushd|popd)\b/;
-const SCOPED = /[(){}]|\|\|/;
 const UNKNOWN = Symbol("unknown folder");
-const REDIRECT = /^\d*(?:[<>]|&>)/;
-const BARE_REDIRECT = /^\d*(?:<|>>?|&>>?)$/;
 
 type Dir = string | null | typeof UNKNOWN;
 type Step = { part: string; dir: Dir };
 type Call = { dir: Dir; rest: string; args: string[] };
 type Guard = ReturnType<typeof guardFor>;
-type Branch = (dir?: string) => string | null;
-type TierOf = (sha: string) => string;
 type Check = (raw: string) => string | null | undefined;
 type Session = {
   ours: (dir: string) => boolean;
@@ -86,11 +76,8 @@ export function guardFor(config: Config) {
     apiMain: new RegExp(
       `\\bgh\\s+api\\b.*(?:\\/merges?\\b|refs\\/heads\\/${main}\\b|\\bbranch=${main}\\b)`,
     ),
-    toMain: new RegExp(
-      `^(?:--all|--branches|--mirror|\\+?(?:\\S*:)?(?:refs\\/)?(?:heads\\/)?${main})$`,
-    ),
     captainMerge: new RegExp(
-      `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=rebase -f sha=([0-9a-f]{40})$`,
+      `^gh api -X PUT repos\\/${escape(config.repo)}\\/pulls\\/(\\d+)\\/merge -f merge_method=rebase -f sha=[0-9a-f]{40}$`,
     ),
     allow: config.guard.allowCommands.map((a) => ({ re: new RegExp(a.pattern), reason: a.reason })),
   };
@@ -111,19 +98,14 @@ function dirOf(dir: Dir, invocation: string) {
 }
 
 function argsOf(text: string) {
-  const args: string[] = [];
   const words = text.trim().split(/\s+/);
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    if (word.startsWith("#")) break;
-    if (BARE_REDIRECT.test(word)) i++;
-    else if (!REDIRECT.test(word)) args.push(word);
-  }
+  const comment = words.findIndex((word) => word.startsWith("#"));
+  const args = comment < 0 ? words : words.slice(0, comment);
   return args.map((a) => (a.includes("''") ? a : a.replace(/["'`]|[)&;]+$/g, ""))).filter(Boolean);
 }
 
-function steps(command: string, start: Dir = null): Step[] {
-  let dir = start;
+function steps(command: string): Step[] {
+  let dir: Dir = null;
   const outer: Dir[] = [];
   return commands(command).map((part) => {
     const step: Step = { part: part.trim(), dir };
@@ -144,11 +126,6 @@ function call(step: Step, program: RegExp): Call | null {
   const rest = step.part.slice(m.index! + m[0].length);
   return { dir: dirOf(step.dir, m[0]), rest, args: argsOf(rest) };
 }
-
-const pushes = (command: string) =>
-  steps(command, SCOPED.test(command) && MOVES.test(command) ? UNKNOWN : null).flatMap(
-    (step) => call(step, PUSH) ?? [],
-  );
 
 const unquote = (text: string) =>
   text.replace(QUOTED, (_, runs: string | undefined, single?: string, double?: string) => {
@@ -176,66 +153,17 @@ const writes = (part: string) =>
 const writesMain = (command: string, apiMain: RegExp) =>
   commands(command).some((part) => apiMain.test(part) && writes(part));
 
-function tierAt(cwd: string, sha: string, config: Config) {
-  const main = git(cwd, "ls-remote", "origin", `refs/heads/${config.defaultBranch}`).split(/\s/)[0];
-  const rules = main && git(cwd, "show", `${main}:${RULES}`);
-  const mainConfig = main && git(cwd, "show", `${main}:.claude/factory.json`);
-  const files = rules && mainConfig && mergedFiles(cwd, main, sha);
-  if (!files) return "go-ahead";
-  try {
-    return tier(owedFor(parseRules(rules), files, readAt(cwd, sha)), parseConfig(mainConfig));
-  } catch {
-    return "go-ahead";
-  }
+function captainLands(command: string, branch: () => string, p: Guard) {
+  const merge = p.config.captain && command.match(p.captainMerge);
+  return !!merge && branch() === `ship/${merge[1]}`;
 }
 
-function captainLands(command: string, branch: Branch, tierOf: TierOf, p: Guard) {
-  if (!p.config.captain) return false;
-  const merge = command.match(p.captainMerge);
-  return !!merge && branch() === `ship/${merge[1]}` && tierOf(merge[2]) !== "go-ahead";
-}
-
-function target(args: string[]) {
-  const positional: string[] = [];
-  for (const [i, arg] of args.entries()) {
-    const before = args[i - 1] ?? "";
-    if (arg.startsWith("-") || VALUE_FLAGS.has(before)) continue;
-    if (before.startsWith("-") && !SWITCHES.test(before)) return "unreadable";
-    positional.push(arg);
-  }
-  const refs = positional.slice(1);
-  if (refs.some((r) => !PLAIN_REF.test(r))) return "unreadable";
-  return refs.length > 0 && !refs.some((r) => /^\+?HEAD$/.test(r)) ? "named" : "current";
-}
-
-export function gate(
-  raw: string,
-  branch: Branch = () => null,
-  tierOf: TierOf = () => "go-ahead",
-  p = guardFor(loadConfig()),
-) {
+export function gate(raw: string, branch: () => string, p = guardFor(loadConfig())) {
   const { config } = p;
-  if (captainLands(raw.trim(), branch, tierOf, p)) return null;
+  if (captainLands(raw.trim(), branch, p)) return null;
   const command = unquoted(raw);
-  const main = config.defaultBranch;
-  const from = (dir: Dir) => {
-    if (dir === UNKNOWN) return main;
-    const current = branch(dir ?? undefined);
-    return current === "" ? null : (current ?? main);
-  };
-  const lands =
-    p.lands.test(command) ||
-    writesMain(command, p.apiMain) ||
-    pushes(command).some(({ dir, args }) => {
-      const named = target(args);
-      return (
-        named === "unreadable" ||
-        args.some((a) => p.toMain.test(a)) ||
-        (named === "current" && from(dir) === main)
-      );
-    });
-  return lands
-    ? `${config.project} gate: this command can land on ${main} or deploy to prod (${config.policyDoc}).`
+  return p.lands.test(command) || writesMain(command, p.apiMain)
+    ? `${config.project} gate: this command can land on ${config.defaultBranch} or deploy to prod (${config.policyDoc}).`
     : null;
 }
 
@@ -314,18 +242,6 @@ async function projectCheck(path: string): Promise<Check> {
   return run;
 }
 
-function currentBranch(cwd: string) {
-  try {
-    return execFileSync("git", ["branch", "--show-current"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return null;
-  }
-}
-
 export async function decide(
   tool: string,
   command: string,
@@ -356,12 +272,7 @@ export async function decide(
     config,
   });
   if (refusal) return ["deny", `shell-guard: ${refusal}`];
-  const ask = gate(
-    command,
-    (dir) => currentBranch(dir ? resolve(cwd, dir) : cwd),
-    (sha) => tierAt(cwd, sha, config),
-    guard,
-  );
+  const ask = gate(command, () => git(cwd, "branch", "--show-current"), guard);
   return ask ? ["ask", ask] : [];
 }
 
