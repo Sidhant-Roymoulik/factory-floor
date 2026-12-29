@@ -77,8 +77,12 @@ needs, are in the README's "Getting started".
 after other work in the same command, opening a PR before `stage-release` has loaded, a commit, push
 or `review-report.mts report` before the latest review pass's note is in the chat, and, where the
 project has a captain, adding `ready-to-ship` by hand. These refusals catch mistakes, not deliberate
-workarounds: they let through a command whose folder they can't tell. The gate on pushes to the
-default branch and deploys is the opposite, and asks when it can't tell.
+workarounds: they let through a command whose folder they can't tell. It also asks before a merge or
+an API write to the default branch, and before a deploy. Only the captain's exact merge call, run
+from `ship/<N>`, skips that, whatever the tier: the captain has read the user's quoted yes by then.
+
+It doesn't judge where a `git push` goes. The project refuses a push to its default branch itself:
+with a GitHub ruleset that requires a PR, as here, or, where the plan has none, a pre-push hook.
 
 - **Loaded:** `stage-release`'s load command (`local.mts --loaded`) writes
   `factory-loaded-<skill>-<session>` in the git folder. It runs whether the Skill tool or the user

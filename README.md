@@ -30,8 +30,8 @@ change's tier says so.
 
 ## What you get
 
-- **Gates that hold.** Hook engines guard every shell command: a push to `main` or a deploy always
-  asks, and nothing routes around it.
+- **Gates that hold.** GitHub refuses a push to `main`, and hook engines guard every shell command:
+  a deploy, or a merge by anyone but the release captain, asks.
 - **A builder for the long stretches.** The main session plans with you and hands a settled plan, or
   a batch of review fixes, to a `builder` subagent on a cheaper model, which codes, tests, proves
   and commits.
@@ -65,6 +65,10 @@ project's side: what a change owes, reviewer additions and release steps.
 A project that runs Prettier needs the same `*.md` override as this repo's `.prettierrc`
 (`proseWrap: "always"`, `embeddedLanguageFormatting: "off"`), or it rewraps the synced Markdown and
 the check reports drift.
+
+Protect the default branch with a GitHub ruleset that requires a pull request and your checks, since
+the shell guard doesn't stop a push to it. On a plan without rulesets, refuse it in a git pre-push
+hook.
 
 For cloud sessions, add `cloud-setup.sh` to the environment's setup script, after the line that
 installs Node, so a session that starts in the folder above its checkouts still runs each

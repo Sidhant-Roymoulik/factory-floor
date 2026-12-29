@@ -296,9 +296,9 @@ test("the factory's own hooks work for two repos from the folder above", () => {
   assert.equal(fire(parent, bash("cd one && git push -u origin claude/x")).output, null);
   execFileSync("git", ["-C", join(parent, "one"), "checkout", "-q", "-b", "claude/x"]);
   assert.equal(fire(parent, bash("git push", join(parent, "one"))).output, null);
-  const push = fire(parent, bash("cd one && git push origin main")).output.hookSpecificOutput;
-  assert.equal(push.permissionDecision, "ask");
-  assert.match(push.permissionDecisionReason, /one gate[^]*two gate/);
+  const deploy = fire(parent, bash("cd one && fly deploy")).output.hookSpecificOutput;
+  assert.equal(deploy.permissionDecision, "ask");
+  assert.match(deploy.permissionDecisionReason, /one gate[^]*two gate/);
 
   const passes = [{ commit: "a", verdicts: {}, note: "Review pass 1: pass." }];
   writeFileSync(

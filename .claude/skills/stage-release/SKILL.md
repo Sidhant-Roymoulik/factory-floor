@@ -76,11 +76,9 @@ check (step 3).
 ## 6. Open a draft PR
 
 Once the change is committed and checked, rebase, run the quick check (step 3) if the rebase moved
-`HEAD`, push, and open a draft so CI runs while you pay what it owes. The gate
-(`.claude/hooks/shell-guard.mts`) asks on a push that names `main` or runs from `main`; a push to
-this task's own branch runs without asking. A push that names no branch is judged by the folder it
-runs in (its `cd` or `git -C`), and one the gate can't read asks. Never route around the gate. Write
-the body file first: what the change does (`Fixes #N`), its **Owes**
+`HEAD`, push, and open a draft so CI runs while you pay what it owes. Push only this task's own
+branch: a push to `main` is refused by GitHub or a pre-push hook, never to be skipped with
+`--no-verify`. Write the body file first: what the change does (`Fixes #N`), its **Owes**
 (`node .claude/hooks/owed.mts --print`), and any field the project's `## PR body` names. A cloud
 session ends the body with its `https://claude.ai/code/session_…` line and keeps it last through
 step 8: a send-back reaches that session through it. Steps 7 and 8 add the rest.

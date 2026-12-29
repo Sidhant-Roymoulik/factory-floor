@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -77,27 +77,44 @@ test("proof widths are the project's own list of positive whole pixels", () => {
   }
 });
 
-test("only a captain's merge skips the ask, never its push to main", () => {
-  const sha = "a".repeat(40);
-  const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${sha}`;
+test("only a captain's merge from its ship branch skips the ask, whatever the tier", () => {
+  const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${"a".repeat(40)}`;
   const withCaptain = guardFor(parse({ ...BASE, captain: { environment: "Rally" } }));
-  const without = guardFor(parse(BASE));
-  const asks = (command: string, branch = "ship/1", tier = "auto", guard = withCaptain) =>
-    gate(
-      command,
-      () => branch,
-      (at) => (at === sha ? tier : "go-ahead"),
-      guard,
-    ) !== null;
+  const asks = (command: string, branch = "ship/1", guard = withCaptain) =>
+    gate(command, branch, guard) !== null;
   assert.equal(asks(merge), false);
-  assert.equal(asks(merge, "ship/1", "look"), false);
-  assert.equal(asks(merge, "ship/1", "go-ahead"), true);
-  assert.equal(asks(merge, "ship/2"), true);
-  assert.equal(asks(merge, "main"), true);
-  assert.equal(asks(merge, "ship/1", "auto", without), true);
-  assert.equal(asks(merge.replace("rebase", "squash")), true);
-  assert.equal(asks("git push origin HEAD:main"), true);
-  assert.equal(asks("git push origin HEAD:refs/heads/claude/topic"), false);
+  for (const branch of ["ship/2", "main", ""]) assert.equal(asks(merge, branch), true);
+  assert.equal(asks(merge, "ship/1", guardFor(parse(BASE))), true, "no captain");
+  for (const command of [
+    merge.replace("rebase", "squash"),
+    merge.replace("owner/demo", "owner/other"),
+    `${merge} && npm test`,
+    "gh pr merge 1 --rebase",
+    "gh api -X POST repos/owner/demo/merges -f base=main -f head=x",
+    "gh api -X PATCH repos/owner/demo/git/refs/heads/main -f sha=x",
+    "gh api -X PUT repos/owner/demo/contents/a -f branch=main",
+    "fly deploy -a demo",
+  ])
+    assert.equal(asks(command), true, command);
+});
+
+test("a push never asks: the repository refuses one to the default branch", () => {
+  const guard = guardFor(parse(BASE));
+  for (const command of ["git push", "git push origin HEAD:main", "git push origin $B"])
+    assert.equal(gate(command, "main", guard), null, command);
+});
+
+test("the hook reads the ship branch from the session's folder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guard-"));
+  try {
+    execFileSync("git", ["init", "-q", "-b", "ship/1"], { cwd: root });
+    const merge = `gh api -X PUT repos/owner/demo/pulls/1/merge -f merge_method=rebase -f sha=${"a".repeat(40)}`;
+    const load = () => parse({ ...BASE, captain: { environment: "Rally" } });
+    assert.deepEqual(await decide("Bash", merge, root, load), []);
+    assert.equal((await decide("Bash", merge.replace("/1/", "/2/"), root, load))[0], "ask");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("generated paths owe no reviewer, but still owe the user's yes", () => {
@@ -112,168 +129,6 @@ test("generated paths owe no reviewer, but still owe the user's yes", () => {
   assert.deepEqual(owed([".claude/hooks/owed.mts"]), ["yes guardrails"]);
   assert.deepEqual(owed(["sync.ts"]), ["review correctness"]);
 });
-test("a push is judged by the branch it names, or else the branch of the folder it runs in", () => {
-  const guard = guardFor(parse(BASE));
-  const asks = (command: string, branches: Record<string, string>) =>
-    gate(
-      command,
-      (dir) => branches[dir ?? "."] ?? null,
-      () => "go-ahead",
-      guard,
-    ) !== null;
-  const onMain = { ".": "main" };
-  assert.equal(asks("git push origin claude/topic", onMain), false);
-  assert.equal(asks("git push -q -u origin claude/topic", onMain), false);
-  assert.equal(asks("git push origin HEAD:refs/heads/claude/topic", onMain), false);
-  for (const command of [
-    "git push",
-    "git push origin",
-    "git push origin HEAD",
-    "git push origin @",
-    "git push -o ci.skip origin",
-    "git push origin main",
-    "git push origin HEAD:main",
-    "git push --all origin",
-  ]) {
-    assert.equal(asks(command, onMain), true, command);
-  }
-  const elsewhere = { ".": "", "/repo/other": "claude/topic" };
-  assert.equal(asks("cd /repo/other && git push", elsewhere), false);
-  assert.equal(asks("git -C /repo/other push origin HEAD", elsewhere), false);
-  assert.equal(asks("cd /repo/other && git push", { ".": "", "/repo/other": "main" }), true);
-  assert.equal(asks("git push", { ".": "" }), false, "a detached HEAD is not main");
-  assert.equal(asks("git push", {}), true, "an unreadable branch asks");
-  assert.equal(asks("git push origin main", { ".": "claude/topic" }), true);
-});
-
-test("a push the guard can't read asks", () => {
-  const guard = guardFor(parse(BASE));
-  const asks = (command: string, branches: Record<string, string>) =>
-    gate(
-      command,
-      (dir) => branches[dir ?? "."] ?? null,
-      () => "go-ahead",
-      guard,
-    ) !== null;
-  const mainHere = { ".": "main", feat: "claude/topic", "/repo/feat": "claude/topic" };
-  for (const command of [
-    "git push --recurse-submodules check origin",
-    "B=main; git push origin $B",
-    "git push origin 'refs/heads/*:refs/heads/*'",
-    "git push origin heads/main",
-    "git push origin +HEAD",
-    "git push origin +@",
-    "git -C feat status && git push",
-    "cd feat && git push && cd .. && git push",
-    "(cd feat && git push); git push",
-    "pushd feat && git push",
-    'cd "my feat" && git push',
-  ]) {
-    assert.equal(asks(command, mainHere), true, command);
-  }
-  const featHere = { ".": "claude/topic", main: "main", "/repo/main": "main" };
-  for (const command of [
-    "cd main; git push",
-    "cd main\ngit push",
-    "(cd main && git push)",
-    "git -c a=b -C main push",
-    "git status && cd /repo/main && git push",
-    "cd feat && git -C ../main push",
-    "B=main; git push origin $B",
-    "git push origin HEAD:$B",
-    "git push origin topic:mai[n]",
-    "git push origin topic:refs/heads/ma?n",
-    "git push origin {main,x}",
-    "git push origin 'refs/heads/*:refs/heads/*'",
-    "git push --recurse-submodules check origin",
-    "(cd feat && ls) > /dev/null; git push",
-    "cd feat || git push",
-    'git -C "my feat" push',
-    "git push --branches origin",
-    "git push origin feat:refs//heads/main",
-    "git push origin feat:main:x",
-    "git push origin feat:main>/dev/null",
-    "git push origin feat:main# c",
-    'git push origin "feat:$(echo main)"',
-    "git push origin feat:main 2>&1",
-    "git push origin claude/x > out main",
-  ]) {
-    assert.equal(asks(command, featHere), true, command);
-  }
-  for (const command of [
-    "git push -o ci.skip --repo origin origin topic",
-    "git push --push-option=x -u origin topic",
-    "git push --receive-pack git-rp origin topic",
-    "git status && cd /repo/feat && git push",
-    "cd /repo && git -C feat push",
-    "git -C '/repo/feat' push",
-    "git push -u origin claude/x 2>&1",
-    "git push origin claude/x >/dev/null 2>&1",
-    "git push origin claude/x 2> err.txt",
-    "git push origin claude/x # note main",
-    "git push --no-recurse-submodules origin claude/x",
-    "git push --signed origin claude/x",
-  ]) {
-    assert.equal(asks(command, mainHere), false, command);
-  }
-  const onMaster = guardFor(parse({ ...BASE, defaultBranch: "master" }));
-  assert.notEqual(
-    gate(
-      "git push",
-      () => "master",
-      () => "go-ahead",
-      onMaster,
-    ),
-    null,
-  );
-  assert.equal(
-    gate(
-      "git push",
-      () => "main",
-      () => "go-ahead",
-      onMaster,
-    ),
-    null,
-  );
-});
-
-test("the hook resolves a push's folder against the session's folder", async () => {
-  const root = mkdtempSync(join(tmpdir(), "guard-"));
-  try {
-    const run = (cwd: string, ...args: string[]) =>
-      execFileSync("git", args, { cwd, stdio: "ignore" });
-    run(root, "init", "-q", "-b", "main");
-    run(
-      root,
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "x",
-    );
-    run(root, "worktree", "add", "-q", "-b", "claude/topic", "feat");
-    mkdirSync(join(root, "plain"));
-    const load = () => parse(BASE);
-    const decided = async (command: string, cwd = root) =>
-      (await decide("Bash", command, cwd, load))[0];
-    assert.equal(await decided("cd feat && git push"), undefined);
-    assert.equal(await decided("cd feat && git push origin HEAD 2>&1"), undefined);
-    assert.equal(await decided("git -C feat push origin HEAD"), undefined);
-    assert.equal(await decided("git push"), "ask");
-    assert.equal(await decided("cd .. && git push", join(root, "feat")), "ask");
-    assert.equal(await decided("cd plain && git push"), "ask");
-    assert.equal(await decided("git -C ../feat push origin HEAD", join(root, "plain")), undefined);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("a Node that can't strip types is told why the hooks fail, and a current one hears nothing", () => {
   const hook = fileURLToPath(new URL("files/.claude/hooks/node-version.mjs", import.meta.url));
   const run = (...flags: string[]) =>
